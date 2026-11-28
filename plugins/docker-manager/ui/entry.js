@@ -163,7 +163,7 @@ export function mountPage(root, ctx) {
     handler,
     { disabled = false, primary = false, title } = {},
   ) => {
-    const item = node("button", t(label), primary ? "dm-primary" : "");
+    const item = node("button", t(label), primary ? "lm-btn lm-btn-primary" : "lm-btn lm-btn-sm");
     item.type = "button";
     item.disabled = disabled;
     if (title) item.title = title;
@@ -172,8 +172,8 @@ export function mountPage(root, ctx) {
   };
   root.replaceChildren();
   const shell = node("section", undefined, "docker-simple");
-  const page = node("div");
-  const dialog = node("dialog");
+  const page = node("div", undefined, "lm-page");
+  const dialog = node("dialog", undefined, "lm-dialog lm-dialog--lg");
   root.append(shell);
   shell.append(page, dialog);
   dialog.addEventListener("close", () => {
@@ -181,16 +181,18 @@ export function mountPage(root, ctx) {
   });
   function show(title, body, controls = []) {
     dialog.replaceChildren();
-    const header = node("header");
-    header.append(
-      node("h2", title),
-      button("close", () => dialog.close()),
-    );
-    const bodyBox = node("div", undefined, "dm-dialog-body");
+    dialog.setAttribute("aria-label", title);
+    const header = node("header", undefined, "lm-dialog-head");
+    const close = button("close", () => dialog.close());
+    close.textContent = "×";
+    close.setAttribute("aria-label", t("close"));
+    close.classList.add("lm-btn-ghost", "lm-dialog-close");
+    header.append(node("h2", title), close);
+    const bodyBox = node("div", undefined, "lm-dialog-body dm-dialog-body");
     bodyBox.append(...body);
     dialog.append(header, bodyBox);
     if (controls.length) {
-      const footer = node("footer");
+      const footer = node("footer", undefined, "lm-dialog-foot");
       footer.append(...controls);
       dialog.append(footer);
     }
@@ -382,8 +384,13 @@ export function mountPage(root, ctx) {
     open(() => {
       const grid = node("div", undefined, "dm-form");
       const field = (label, input) => {
-        const row = node("label");
-        row.append(node("span", t(label)), input);
+        const checkbox = input.type === "checkbox";
+        const row = node("label", undefined, checkbox ? "lm-check" : "lm-field");
+        if (checkbox) row.append(input, t(label));
+        else {
+          input.classList.add("lm-input");
+          row.append(node("span", t(label), "lm-label"), input);
+        }
         grid.append(row);
       };
       const useProxy = node("input");
@@ -411,7 +418,7 @@ export function mountPage(root, ctx) {
         draft.pullTimeoutSec = timeout.valueAsNumber;
       };
       field("timeout", timeout);
-      const protection = node("div", undefined, "dm-protect");
+      const protection = node("div", undefined, "lm-actions");
       protection.append(
         button("protectAll", () => void protect(undefined, true)),
         button("unprotectAll", () => void protect(undefined, false)),
@@ -464,12 +471,12 @@ export function mountPage(root, ctx) {
         ].filter(Boolean);
         body.push(
           node("p", fields.join(" · ")),
-          node("pre", payload.lines.join("\n") || t("noLogs")),
+          node("pre", payload.lines.join("\n") || t("noLogs"), "dm-log"),
         );
         if (payload.healthLog.length)
           body.push(
             node("h3", t("healthlog")),
-            node("pre", payload.healthLog.join("\n")),
+            node("pre", payload.healthLog.join("\n"), "dm-log"),
           );
       } else
         body.push(node("p", failure ? formatError(failure) : t("loading")));
@@ -515,10 +522,13 @@ export function mountPage(root, ctx) {
     );
   }
   function badge(id) {
-    return node("span", t(id), "dm-badge dm-" + id);
+    const tone = ["updated", "restored", "running", "healthy"].includes(id) ? "is-ok"
+      : ["starting", "update_available", "locked"].includes(id) ? "is-warn"
+      : ["check_logs", "error", "failed", "unhealthy"].includes(id) ? "is-danger" : "";
+    return node("span", t(id), "lm-badge " + tone);
   }
   function filter(labels, value, onChange) {
-    const select = node("select");
+    const select = node("select", undefined, "lm-select dm-filter");
     select.setAttribute("aria-label", t(labels[0]));
     for (const label of labels) {
       const option = node("option", t(label));
@@ -549,7 +559,9 @@ export function mountPage(root, ctx) {
       else chosen.delete(row.targetKey);
       render();
     };
-    pick.append(box);
+    const pickLabel = node("label", undefined, "lm-check");
+    pickLabel.append(box);
+    pick.append(pickLabel);
     const container = node("td");
     container.append(
       node("strong", row.containerName),
@@ -609,6 +621,11 @@ export function mountPage(root, ctx) {
         () => void protect(row.targetKey, !row.protected),
         { disabled: Boolean(busy) },
       );
+      toggle.className = "lm-switch";
+      toggle.title = t(row.protected ? "yes" : "no");
+      const track = node("span", undefined, "lm-switch-track");
+      track.setAttribute("aria-hidden", "true");
+      toggle.replaceChildren(track);
       toggle.setAttribute("role", "switch");
       toggle.setAttribute("aria-checked", String(row.protected));
       toggle.setAttribute(
@@ -618,7 +635,7 @@ export function mountPage(root, ctx) {
       permission.append(toggle);
     }
     const operations = node("td");
-    const buttons = node("div", undefined, "dm-buttons");
+    const buttons = node("div", undefined, "lm-actions");
     buttons.append(
       button("update", () => confirmChange("apply_update", [row]), {
         disabled: !actionable(row) || Boolean(busy),
@@ -641,8 +658,8 @@ export function mountPage(root, ctx) {
     const activeSearch =
       document.activeElement?.classList.contains("dm-search");
     const cursor = activeSearch ? document.activeElement.selectionStart : null;
-    const head = node("header", undefined, "dm-head");
-    const controls = node("div", undefined, "dm-buttons");
+    const head = node("header", undefined, "lm-page-head");
+    const controls = node("div", undefined, "lm-actions");
     const bulk = availableRows();
     const batch = button("batch", () => confirmChange("apply_update", bulk), {
       disabled: !bulk.length || Boolean(busy),
@@ -657,9 +674,9 @@ export function mountPage(root, ctx) {
       button("settings", openSettings, { disabled: !prefs || Boolean(busy) }),
       button("reload", () => void refresh(), { disabled: Boolean(busy) }),
     );
-    head.append(node("h1", t("title")), controls);
+    head.append(node("h1", t("title"), "lm-title"), controls);
     const filters = node("div", undefined, "dm-filters");
-    const input = node("input", undefined, "dm-search");
+    const input = node("input", undefined, "lm-input dm-search");
     input.type = "search";
     input.placeholder = t("search");
     input.setAttribute("aria-label", t("search"));
@@ -709,7 +726,7 @@ export function mountPage(root, ctx) {
           a.containerName.localeCompare(b.containerName),
       );
     if (loaded && !loadError && !visible.length)
-      page.append(node("p", t("empty"), "dm-muted"));
+      page.append(node("p", t("empty"), "lm-empty"));
     const groups = new Map();
     for (const row of visible) {
       const group = row.sourceType === "compose" ? row.stack : null;
@@ -721,8 +738,9 @@ export function mountPage(root, ctx) {
       const heading = node(
         "h2",
         group ? t("compose") + " · " + group : t("standalone"),
+        "lm-card-head",
       );
-      const table = node("table");
+      const table = node("table", undefined, "lm-table dm-grid");
       const widths = node("colgroup");
       for (const token of [
         "pick",
@@ -748,7 +766,7 @@ export function mountPage(root, ctx) {
       const body = node("tbody");
       body.append(...members.map(tableRow));
       table.append(widths, header, body);
-      const scroller = node("div", undefined, "dm-table");
+      const scroller = node("div", undefined, "lm-table-wrap");
       scroller.append(table);
       section.append(heading, scroller);
       page.append(section);

@@ -20,6 +20,10 @@ const copy = {
   corpId: ["企业 ID", "Company ID"], agentId: ["应用 ID", "Agent ID"],
   url: ["地址", "Endpoint URL"], unchanged: ["已保存，留空沿用", "Stored. Leave blank to keep it."],
   weixinBind: ["扫码绑定", "Scan to bind"], weixinRebind: ["重新绑定", "Rebind"],
+  weixinRetry: ["重新获取二维码", "Get a new QR code"],
+  weixinQr: ["微信绑定二维码", "WeChat pairing QR code"],
+  weixinPollFailed: ["暂时无法查看扫码状态，正在重试。", "Could not check pairing status. Retrying."],
+  weixinQrFailed: ["二维码加载失败，请重新获取。", "Could not load the QR code. Try again."],
   weixinScan: ["请用微信扫描二维码并确认。", "Scan the QR code in WeChat and confirm."],
   weixinScanned: ["已扫码，请在微信中确认。", "Code scanned. Confirm in WeChat."],
   weixinCode: ["输入微信显示的验证码", "Enter the verification code shown in WeChat"],
@@ -65,8 +69,8 @@ export function mount(container, sdk) {
   const typeTitle = type => type === "weixin-ilink" && sdk.locale === "en" ? "WeChat iLink" : typeNames[type];
   const call = (path, method = "GET", body, signal) => sdk.apiResponse(path, { method, body }, signal).then(response => response.json());
   const notice = (key, error = false) => { message = key; messageError = error; };
-  const button = (text, attributes = "") => `<button type="button" ${attributes}>${escape(t(text))}</button>`;
-  const labelInput = (key, html) => `<label class="loom-notify-field"><span>${escape(t(key))}</span>${html}</label>`;
+  const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
+  const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
   function refresh() {
     return call("settings").then(result => { data = result; render(); });
   }
@@ -75,13 +79,17 @@ export function mount(container, sdk) {
     notice(error?.message ?? "failed", true);
     render();
   }
-  function setDialog(title, body) {
+  function setDialog(title, body, footer = "") {
     const current = container.querySelector("dialog");
     current?.close();
     current?.remove();
     const dialog = document.createElement("dialog");
-    dialog.className = "loom-notify-dialog";
-    dialog.innerHTML = `<header><h2>${escape(t(title))}</h2>${button("close", "data-close")}</header>${body}<p role="status" data-feedback></p>`;
+    dialog.className = "lm-dialog";
+    dialog.setAttribute("aria-label", t(title));
+    dialog.innerHTML = `<header class="lm-dialog-head"><h2>${escape(t(title))}</h2>
+      <button type="button" class="lm-btn lm-btn-sm lm-btn-ghost lm-dialog-close" data-close aria-label="${escape(t("close"))}">×</button>
+      </header><div class="lm-dialog-body">${body}<p role="status" data-feedback hidden></p></div>
+      ${footer ? `<footer class="lm-dialog-foot">${footer}</footer>` : ""}`;
     container.append(dialog);
     const controller = new AbortController();
     dialog.addEventListener("close", () => { controller.abort(); dialog.remove(); }, { once: true });
@@ -90,32 +98,32 @@ export function mount(container, sdk) {
     const feedback = (value, error = false) => {
       if (controller.signal.aborted) return;
       const node = dialog.querySelector("[data-feedback]");
-      node.textContent = t(value);
-      node.classList.toggle("loom-notify-danger", error);
+      node.textContent = value ? t(value) : "";
+      node.hidden = !value;
+      node.className = error ? "lm-alert is-error" : "lm-help";
     };
     return { dialog, signal: controller.signal, feedback };
   }
   function editChannel(existing) {
-    const { dialog, signal, feedback } = setDialog(existing ? "edit" : "add", `<form>
-      ${labelInput("name", `<input name="name" maxlength="80" required value="${escape(existing?.name)}">`)}
-      ${labelInput("type", `<select name="type" ${existing ? "disabled" : ""}>${Object.keys(typeNames).map(type => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
-      <div data-fields></div>
-      <label><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>
-      <footer><button class="loom-notify-primary">${escape(t("save"))}</button></footer>
-      </form>`);
+    const { dialog, signal, feedback } = setDialog(existing ? "edit" : "add", `<form id="ntf-editor" class="ntf-fields">
+      ${labelInput("name", `<input class="lm-input" name="name" maxlength="80" required value="${escape(existing?.name)}">`)}
+      ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${Object.keys(typeNames).map(type => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
+      <div data-fields class="ntf-fields"></div>
+      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>
+      </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
     const renderFields = () => {
       dialog.querySelector("[data-fields]").innerHTML = fields[select.value].map(key => {
-        if (key === "targetType") return labelInput(key, `<select name="${key}"><option value="user">${escape(t("user"))}</option><option value="group" ${existing?.config[key] === "group" ? "selected" : ""}>${escape(t("group"))}</option></select>`);
+        if (key === "targetType") return labelInput(key, `<select class="lm-select" name="${key}"><option value="user">${escape(t("user"))}</option><option value="group" ${existing?.config[key] === "group" ? "selected" : ""}>${escape(t("group"))}</option></select>`);
         const secret = secretFields.has(key);
-        return labelInput(key, `<input autocomplete="off" name="${key}" type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key])}">`);
-      }).join("") + (select.value === "qq-bot" ? `<p class="loom-notify-muted">${escape(t("qqLimit"))}</p>` : "");
+        return labelInput(key, `<input class="lm-input" autocomplete="off" name="${key}" type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key])}">`);
+      }).join("") + (select.value === "qq-bot" ? `<p class="lm-help">${escape(t("qqLimit"))}</p>` : "");
     };
     select.onchange = renderFields;
     renderFields();
     form.onsubmit = async event => {
       event.preventDefault();
-      const submit = form.querySelector("button");
+      const submit = dialog.querySelector("[form=ntf-editor]");
       submit.disabled = true;
       try {
         const type = select.value;
@@ -132,48 +140,92 @@ export function mount(container, sdk) {
       finally { submit.disabled = false; }
     };
   }
-  async function bindWeixin(id) {
+  function bindWeixin(id) {
     const { dialog, signal, feedback } = setDialog("weixinBind", `<p>${escape(t("weixinScan"))}</p>
-      <div data-qr class="loom-notify-qr"></div><form hidden data-code>
-      ${labelInput("weixinCode", '<input name="code" inputmode="numeric" maxlength="8" required>')}<button>${escape(t("save"))}</button>
-      </form>`);
-    try {
-      const response = await call(`weixin/${id}/qr`, "POST", {}, signal);
-      const qr = dialog.querySelector("[data-qr]");
-      const image = document.createElement("img");
-      image.alt = t("weixinBind");
-      image.src = await QRCode.toDataURL(response.qr, { width: 240, margin: 2 });
-      qr.append(image);
-      const form = dialog.querySelector("[data-code]");
-      let code;
-      while (!signal.aborted) {
-        const result = await call(`weixin/${id}/status`, "POST", code ? { code } : {}, signal);
-        code = undefined;
-        if (result.status === "confirmed") {
-          dialog.close();
-          await refresh();
-          activateWeixin(id);
-          return;
+      <div data-qr class="ntf-qr"></div><form hidden data-code>
+      ${labelInput("weixinCode", '<input class="lm-input" name="code" inputmode="numeric" maxlength="8" required>')}
+      <button class="lm-btn lm-btn-primary">${escape(t("save"))}</button></form>`,
+      button("weixinRetry", "data-retry"));
+    const retry = dialog.querySelector("[data-retry]");
+    const qr = dialog.querySelector("[data-qr]");
+    const form = dialog.querySelector("[data-code]");
+    let attempt;
+    async function loadQr() {
+      attempt?.abort();
+      const controller = new AbortController();
+      attempt = controller;
+      const pairingSignal = AbortSignal.any([signal, controller.signal]);
+      form.hidden = true;
+      retry.disabled = true;
+      qr.replaceChildren();
+      feedback("loading");
+      try {
+        const response = await call(`weixin/${id}/qr`, "POST", {}, pairingSignal);
+        if (typeof response.qr !== "string" || !response.qr.trim()) throw new Error("weixinQrFailed");
+        const canvas = document.createElement("canvas");
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", t("weixinQr"));
+        const modules = QRCode.create(response.qr, { errorCorrectionLevel: "M" }).modules.size;
+        const scale = Math.max(1, Math.floor(264 / (modules + 8)));
+        await QRCode.toCanvas(canvas, response.qr, { scale, margin: 4, errorCorrectionLevel: "M" });
+        if (pairingSignal.aborted) return;
+        qr.replaceChildren(canvas);
+        feedback("");
+        retry.disabled = false;
+        let code;
+        while (!pairingSignal.aborted) {
+          let result;
+          try {
+            result = await call(`weixin/${id}/status`, "POST", code ? { code } : {}, pairingSignal);
+          } catch (error) {
+            if (pairingSignal.aborted) return;
+            if (!["network_error", "timeout", "Failed to fetch"].includes(error.message)) throw error;
+            feedback("weixinPollFailed", true);
+            await new Promise(resolve => setTimeout(resolve, 1400));
+            continue;
+          }
+          feedback("");
+          code = undefined;
+          if (result.status === "confirmed") {
+            dialog.close();
+            await refresh();
+            if (!sdk.signal.aborted) activateWeixin(id);
+            return;
+          }
+          if (["expired", "verify_code_blocked", "binded_redirect"].includes(result.status)) {
+            throw new Error("weixinExpired");
+          }
+          if (["need_verifycode", "confirmed_but_need_verifycode"].includes(result.status)) {
+            form.hidden = false;
+            code = await new Promise(resolve => {
+              const abort = () => resolve(undefined);
+              form.onsubmit = event => {
+                event.preventDefault();
+                pairingSignal.removeEventListener("abort", abort);
+                resolve(form.elements.code.value);
+              };
+              pairingSignal.addEventListener("abort", abort, { once: true });
+            });
+            if (pairingSignal.aborted) return;
+            form.hidden = true;
+          }
+          if (result.status === "scaned") feedback("weixinScanned");
+          if (!pairingSignal.aborted) await new Promise(resolve => setTimeout(resolve, 800));
         }
-        if (["expired", "verify_code_blocked", "binded_redirect"].includes(result.status)) {
-          feedback("weixinExpired", true);
-          return;
-        }
-        if (["need_verifycode", "confirmed_but_need_verifycode"].includes(result.status)) {
-          form.hidden = false;
-          code = await new Promise(resolve => {
-            form.onsubmit = event => { event.preventDefault(); resolve(form.elements.code.value); };
-            signal.addEventListener("abort", () => resolve(), { once: true });
-          });
-          form.hidden = true;
-        }
-        if (result.status === "scaned") feedback("weixinScanned");
-        await new Promise(resolve => setTimeout(resolve, 1000));
+      } catch (error) {
+        if (pairingSignal.aborted) return;
+        qr.replaceChildren();
+        const problem = error?.message;
+        feedback(copy[problem] ? problem : "weixinQrFailed", true);
+      } finally {
+        if (attempt === controller) retry.disabled = false;
       }
-    } catch (error) { feedback(error.message, true); }
+    }
+    retry.onclick = () => void loadQr();
+    void loadQr();
   }
   function activateWeixin(id) {
-    const { dialog, signal, feedback } = setDialog("weixinActivate", `<p>${escape(t("weixinActivateHint"))}</p>${button("weixinActivate", "data-activate")}`);
+    const { dialog, signal, feedback } = setDialog("weixinActivate", `<p>${escape(t("weixinActivateHint"))}</p>`,button("weixinActivate", "data-activate", "lm-btn-primary"));
     const retry = dialog.querySelector("[data-activate]");
     retry.onclick = async () => {
       retry.disabled = true;
@@ -191,7 +243,7 @@ export function mount(container, sdk) {
   }
   async function bindQq(id) {
     const { dialog, signal, feedback } = setDialog("qqBind",
-      `<p>${escape(t("qqHint"))}</p><strong data-code class="loom-notify-qr"></strong><p>${escape(t("qqLimit"))}</p>`);
+      `<p>${escape(t("qqHint"))}</p><strong data-code class="ntf-pair-code"></strong><p>${escape(t("qqLimit"))}</p>`);
     try {
       const result = await call(`qq/${id}/challenge`, "POST", {}, signal);
       dialog.querySelector("[data-code]").textContent = result.code;
@@ -205,38 +257,38 @@ export function mount(container, sdk) {
   function render() {
     if (sdk.signal.aborted) return;
     const section = container.querySelector(".loom-notify") ?? container.appendChild(document.createElement("section"));
-    section.className = "loom-notify";
-    const state = message ? `<p role="status" class="${messageError ? "loom-notify-danger" : ""}">${escape(t(message))}</p>` : "";
+    section.className = "loom-notify lm-page";
+    const state = message ? `<p role="status" class="lm-alert ${messageError ? "is-error" : "is-info"}">${escape(t(message))}</p>` : "";
     if (!data) {
-      section.innerHTML = `<h1>${escape(t("title"))}</h1>${state || `<p>${escape(t("loading"))}</p>`}`;
+      section.innerHTML = `<h1 class="lm-title">${escape(t("title"))}</h1>${state || `<p>${escape(t("loading"))}</p>`}`;
       return;
     }
-    section.innerHTML = `<header><h1>${escape(t("title"))}</h1>${button("add", 'class="loom-notify-primary" data-add')}</header>
-      ${state}<section class="loom-notify-panel"><h2>${escape(t("channels"))}</h2>
-      ${data.channels.map(item => `<article class="loom-notify-row" data-id="${item.id}">
-        <div><strong>${escape(item.name)}</strong><p class="loom-notify-muted">${escape(typeTitle(item.type))}
+    section.innerHTML = `<header class="lm-page-head"><h1 class="lm-title">${escape(t("title"))}</h1>${button("add", "data-add", "lm-btn-primary")}</header>
+      ${state}<section class="lm-card"><h2 class="lm-card-head">${escape(t("channels"))}</h2>
+      ${data.channels.map(item => `<article class="lm-row" data-id="${item.id}">
+        <div class="lm-row-main"><strong>${escape(item.name)}</strong><p class="lm-help">${escape(typeTitle(item.type))}
           · ${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}</p></div>
-        <div class="loom-notify-actions">
+        <div class="lm-actions">
           ${item.type === "weixin-ilink" ? button(item.bound ? "weixinRebind" : "weixinBind", "data-weixin") : ""}
           ${item.type === "weixin-ilink" && item.bound ? button("weixinActivate", "data-activate") : ""}
           ${item.type === "qq-bot" ? button("qqBind", "data-qq") : ""}
           ${button("test", `data-test ${!item.enabled || !item.ready ? "disabled" : ""}`)}
           ${button("edit", "data-edit")}${button("remove", "data-remove")}
         </div>
-      </article>`).join("") || `<p class="loom-notify-muted">${escape(t("noChannels"))}</p>`}</section>
-      <section class="loom-notify-panel"><h2>${escape(t("sendRules"))}</h2><form data-rules>
-        <div class="loom-notify-rules">${["runFailed", "approvalRequested", "boardRuns"].map(key =>
-          `<label><input type="checkbox" name="${key}" ${data.settings[key] ? "checked" : ""}> ${escape(t(key))}</label>`).join("")}</div>
-        <div class="loom-notify-rules">${["quietStart", "quietEnd"].map(key => labelInput(key,
-          `<input type="time" name="${key}" value="${escape(data.settings[key])}">`)).join("")}
-        ${labelInput("cooldown", `<input type="number" name="cooldown" min="0" max="3600" value="${data.settings.cooldown}">`)}
-        <button>${escape(t("save"))}</button></div>
+      </article>`).join("") || `<p class="lm-help">${escape(t("noChannels"))}</p>`}</section>
+      <section class="lm-card"><h2 class="lm-card-head">${escape(t("sendRules"))}</h2><form data-rules>
+        <div class="lm-check-row">${["runFailed", "approvalRequested", "boardRuns"].map(key =>
+          `<label class="lm-check"><input type="checkbox" name="${key}" ${data.settings[key] ? "checked" : ""}> ${escape(t(key))}</label>`).join("")}</div>
+        <div class="ntf-settings-fields">${["quietStart", "quietEnd"].map(key => labelInput(key,
+          `<input class="lm-input" type="time" name="${key}" value="${escape(data.settings[key])}">`)).join("")}
+        ${labelInput("cooldown", `<input class="lm-input" type="number" name="cooldown" min="0" max="3600" value="${data.settings.cooldown}">`)}
+        <button class="lm-btn">${escape(t("save"))}</button></div>
       </form></section>
-      <section class="loom-notify-panel"><h2>${escape(t("history"))}</h2>
-      ${data.history.map(item => `<article class="loom-notify-row"><div><strong>${escape(item.name)}</strong>
-        <p class="loom-notify-muted">${escape(new Date(item.at).toLocaleString(sdk.locale))} · ${item.latencyMs} ms</p></div>
-        <span class="${item.ok ? "" : "loom-notify-danger"}">${escape(t(item.ok ? "accepted" : item.error || "failed"))}</span></article>`).join("") ||
-        `<p class="loom-notify-muted">${escape(t("noHistory"))}</p>`}</section>`;
+      <section class="lm-card"><h2 class="lm-card-head">${escape(t("history"))}</h2>
+      ${data.history.map(item => `<article class="lm-row"><div class="lm-row-main"><strong>${escape(item.name)}</strong>
+        <p class="lm-help">${escape(new Date(item.at).toLocaleString(sdk.locale))} · ${item.latencyMs} ms</p></div>
+        <span class="lm-badge ${item.ok ? "is-ok" : "is-danger"}">${escape(t(item.ok ? "accepted" : item.error || "failed"))}</span></article>`).join("") ||
+        `<p class="lm-help">${escape(t("noHistory"))}</p>`}</section>`;
     section.querySelector("[data-add]").onclick = () => editChannel();
     const rules = section.querySelector("[data-rules]");
     rules.onsubmit = async event => {
@@ -259,10 +311,20 @@ export function mount(container, sdk) {
           await refresh();
         },
         "[data-remove]": async () => {
-          if (!window.confirm(t("removeConfirm"))) return;
-          await call("channels/" + item.id, "DELETE");
-          notice("saved");
-          await refresh();
+          const { dialog, signal, feedback } = setDialog("remove", `<p>${escape(t("removeConfirm"))}</p>`,
+            button("cancel", "data-cancel") + button("remove", "data-remove-confirm", "lm-btn-danger"));
+          dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+          const confirm = dialog.querySelector("[data-remove-confirm]");
+          confirm.onclick = async () => {
+            confirm.disabled = true;
+            try {
+              await call("channels/" + item.id, "DELETE", undefined, signal);
+              dialog.close();
+              notice("saved");
+              await refresh();
+            } catch (error) { feedback(error.message, true); }
+            finally { confirm.disabled = false; }
+          };
         },
       })) {
         const action = row.querySelector(selector);

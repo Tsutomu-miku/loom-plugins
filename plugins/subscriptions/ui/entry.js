@@ -16,6 +16,8 @@ const english = {
   操作: "Actions",
   删除: "Delete",
   确认删除: "Confirm deletion",
+  关闭: "Close",
+  取消: "Cancel",
   已删除订阅: "Subscription deleted",
   已添加订阅: "Subscription added",
   "添加第一笔订阅以开始记录。": "Add your first subscription to get started.",
@@ -41,19 +43,19 @@ export function mountPage(container, ctx) {
   asset.rel = "stylesheet";
   asset.href = styleUrl;
   document.head.append(asset);
-  const root = element("section", "", "subscriptions-panel");
-  root.innerHTML = `<div class="view-head"><h1 data-label="订阅账单"></h1><p data-label="查看续费计划与原币种支出。"></p></div>
-    <form class="subscriptions-form">
-      <label><span data-label="名称"></span><input name="name" required maxlength="80" /></label>
-      <label><span data-label="金额"></span><input name="amount" required type="number" min="0" max="1000000" step="0.01" /></label>
-      <label><span data-label="币种"></span><input name="currency" required minlength="3" maxlength="3" /></label>
-      <label><span data-label="周期"></span><select name="interval"><option value="monthly" data-label="每月"></option><option value="yearly" data-label="每年"></option></select></label>
-      <label><span data-label="下次扣费日"></span><input name="next_charge" required type="date" /></label>
-      <button class="primary" type="submit" data-label="添加订阅"></button>
+  const root = element("section", "", "subscriptions-panel lm-page");
+  root.innerHTML = `<header class="lm-page-head"><div><h1 class="lm-title" data-label="订阅账单"></h1><p class="lm-subtitle" data-label="查看续费计划与原币种支出。"></p></div></header>
+    <form class="lm-card subscriptions-form">
+      <label class="lm-field"><span class="lm-label" data-label="名称"></span><input class="lm-input" name="name" required maxlength="80" /></label>
+      <label class="lm-field"><span class="lm-label" data-label="金额"></span><input class="lm-input" name="amount" required type="number" min="0" max="1000000" step="0.01" /></label>
+      <label class="lm-field"><span class="lm-label" data-label="币种"></span><input class="lm-input" name="currency" required minlength="3" maxlength="3" /></label>
+      <label class="lm-field"><span class="lm-label" data-label="周期"></span><select class="lm-select" name="interval"><option value="monthly" data-label="每月"></option><option value="yearly" data-label="每年"></option></select></label>
+      <label class="lm-field"><span class="lm-label" data-label="下次扣费日"></span><input class="lm-input" name="next_charge" required type="date" /></label>
+      <button class="lm-btn lm-btn-primary" type="submit" data-label="添加订阅"></button>
     </form>
-    <p class="subscriptions-error" role="alert" hidden></p>
-    <div class="subscriptions-metrics"></div>
-    <div class="table-wrap"><table><thead><tr><th scope="col" data-label="订阅"></th><th scope="col" data-label="金额"></th><th scope="col" data-label="周期"></th><th scope="col" data-label="下次扣费"></th><th scope="col" data-label="操作"></th></tr></thead><tbody></tbody></table></div>`;
+    <p class="lm-alert is-error" role="alert" hidden></p>
+    <div class="lm-card subscriptions-metrics"></div>
+    <div class="lm-table-wrap"><table class="lm-table"><thead><tr><th scope="col" data-label="订阅"></th><th scope="col" data-label="金额"></th><th scope="col" data-label="周期"></th><th scope="col" data-label="下次扣费"></th><th scope="col" data-label="操作"></th></tr></thead><tbody></tbody></table></div>`;
   container.append(root);
   const form = root.querySelector("form");
   const submit = form.querySelector("button");
@@ -127,26 +129,10 @@ export function mountPage(container, ctx) {
     list.replaceChildren();
     for (const item of data.items) {
       const row = element("tr");
-      const remove = element("button", message("删除"), "button");
+      const remove = element("button", message("删除"), "lm-btn lm-btn-sm lm-btn-danger");
       remove.type = "button";
       remove.setAttribute("aria-label", `${message("删除")} ${item.name}`);
-      remove.addEventListener("click", () => {
-        const firstClick = remove.textContent === message("删除");
-        if (firstClick) {
-          remove.textContent = message("确认删除");
-          remove.setAttribute(
-            "aria-label",
-            `${message("确认删除")} ${item.name}`,
-          );
-          return;
-        }
-        void mutate(async () => {
-          await ctx.apiFetch("/items/" + encodeURIComponent(item.id), {
-            method: "DELETE",
-          });
-          ctx.toast(message("已删除订阅"));
-        });
-      });
+      remove.addEventListener("click", () => confirmRemoval(item));
       const action = element("td");
       action.append(remove);
       row.append(
@@ -166,13 +152,41 @@ export function mountPage(container, ctx) {
       const empty = element(
         "td",
         message("添加第一笔订阅以开始记录。"),
-        "subscriptions-empty",
+        "lm-empty",
       );
       empty.colSpan = 5;
       const row = element("tr");
       row.append(empty);
       list.append(row);
     }
+  }
+
+  function confirmRemoval(item) {
+    const dialog = element("dialog", "", "lm-dialog");
+    dialog.setAttribute("aria-label", message("确认删除"));
+    const head = element("header", "", "lm-dialog-head");
+    const close = element("button", "×", "lm-btn lm-btn-ghost lm-btn-sm lm-dialog-close");
+    close.setAttribute("aria-label", message("关闭"));
+    head.append(element("h2", message("确认删除")), close);
+    const body = element("div", "", "lm-dialog-body");
+    body.append(element("p", item.name));
+    const foot = element("footer", "", "lm-dialog-foot");
+    const cancel = element("button", message("取消"), "lm-btn");
+    cancel.autofocus = true;
+    const remove = element("button", message("删除"), "lm-btn lm-btn-danger");
+    close.onclick = cancel.onclick = () => dialog.close();
+    remove.onclick = () => {
+      dialog.close();
+      void mutate(async () => {
+        await ctx.apiFetch("/items/" + encodeURIComponent(item.id), { method: "DELETE" });
+        ctx.toast(message("已删除订阅"));
+      });
+    };
+    foot.append(cancel, remove);
+    dialog.append(head, body, foot);
+    dialog.addEventListener("close", () => dialog.remove(), { once: true });
+    root.append(dialog);
+    dialog.showModal();
   }
 
   async function mutate(callback) {

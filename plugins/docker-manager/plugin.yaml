@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: docker-manager
 name: Docker 更新管理
-version: 2.1.0
+version: 2.1.1
 description: 通过代理更新 Compose 和独立容器，可手动切回旧版。
 tags:
   - ops

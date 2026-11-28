@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: notifier
 name: 通知中心
-version: 0.1.0
+version: 0.1.1
 description: 配置微信、QQ、飞书和 Webhook，查看 Loom 事件的投递记录。
 tags: [notifications]
 provides: [notify]
