@@ -1,0 +1,46 @@
+.subscriptions-panel .subscriptions-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 13px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-elevated);
+}
+
+.subscriptions-panel .subscriptions-form label {
+  display: grid;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.subscriptions-panel .subscriptions-form input {
+  width: 112px;
+}
+.subscriptions-panel .subscriptions-form input[name="name"] {
+  width: 170px;
+}
+.subscriptions-panel .subscriptions-form input[type="date"] {
+  min-width: 148px;
+  width: 160px;
+}
+
+.subscriptions-panel .subscriptions-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 0 9px;
+  margin: 0 0 9px;
+}
+
+.subscriptions-panel .subscriptions-error {
+  color: var(--status-danger-fg);
+  margin: 8px 0;
+}
+
+.subscriptions-panel .subscriptions-empty {
+  color: var(--text-secondary);
+}

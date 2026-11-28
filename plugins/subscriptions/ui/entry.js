@@ -1,0 +1,219 @@
+const styleUrl = new URL("./style.css", import.meta.url).href;
+const english = {
+  订阅账单: "Subscriptions",
+  "查看续费计划与原币种支出。": "Track renewals and spending by currency.",
+  名称: "Name",
+  金额: "Amount",
+  币种: "Currency",
+  周期: "Billing cycle",
+  每月: "Monthly",
+  每年: "Yearly",
+  下次扣费日: "Next charge",
+  添加订阅: "Add subscription",
+  支出概览: "Spending overview",
+  订阅: "Subscription",
+  下次扣费: "Next charge",
+  操作: "Actions",
+  删除: "Delete",
+  确认删除: "Confirm deletion",
+  已删除订阅: "Subscription deleted",
+  已添加订阅: "Subscription added",
+  "添加第一笔订阅以开始记录。": "Add your first subscription to get started.",
+  请输入订阅详情: "Enter subscription details",
+  "请检查名称、金额、币种、周期与扣费日":
+    "Review the name, amount, currency, billing cycle, and next charge date",
+  订阅未找到: "Subscription not found",
+};
+const format = (value, locale) =>
+  Number(value).toLocaleString(locale, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+export function mountPage(container, ctx) {
+  const asset = element("link");
+  asset.rel = "stylesheet";
+  asset.href = styleUrl;
+  document.head.append(asset);
+  const root = element("section", "", "subscriptions-panel");
+  root.innerHTML = `<div class="view-head"><h1 data-label="订阅账单"></h1><p data-label="查看续费计划与原币种支出。"></p></div>
+    <form class="subscriptions-form">
+      <label><span data-label="名称"></span><input name="name" required maxlength="80" /></label>
+      <label><span data-label="金额"></span><input name="amount" required type="number" min="0" max="1000000" step="0.01" /></label>
+      <label><span data-label="币种"></span><input name="currency" required minlength="3" maxlength="3" /></label>
+      <label><span data-label="周期"></span><select name="interval"><option value="monthly" data-label="每月"></option><option value="yearly" data-label="每年"></option></select></label>
+      <label><span data-label="下次扣费日"></span><input name="next_charge" required type="date" /></label>
+      <button class="primary" type="submit" data-label="添加订阅"></button>
+    </form>
+    <p class="subscriptions-error" role="alert" hidden></p>
+    <div class="subscriptions-metrics"></div>
+    <div class="table-wrap"><table><thead><tr><th scope="col" data-label="订阅"></th><th scope="col" data-label="金额"></th><th scope="col" data-label="周期"></th><th scope="col" data-label="下次扣费"></th><th scope="col" data-label="操作"></th></tr></thead><tbody></tbody></table></div>`;
+  container.append(root);
+  const form = root.querySelector("form");
+  const submit = form.querySelector("button");
+  const list = root.querySelector("tbody");
+  const metrics = root.querySelector(".subscriptions-metrics");
+  const error = root.querySelector("[role=alert]");
+  const unit = form.elements.namedItem("currency");
+  let fallback = "CNY";
+  let busy = false;
+  let locale = ctx.locale ?? "zh-CN";
+  const message = (text) => (locale === "en" ? (english[text] ?? text) : text);
+  let snapshot;
+  let lastError = "";
+  const counts = (count, singular, plural) =>
+    `${count} ${count === 1 ? singular : plural}`;
+  const localize = (language) => {
+    locale = language;
+    for (const label of root.querySelectorAll("[data-label]"))
+      label.textContent = message(label.dataset.label);
+    metrics.setAttribute("aria-label", message("支出概览"));
+    showError(lastError);
+    if (snapshot) render(snapshot);
+  };
+
+  function showError(message) {
+    if (ctx.signal.aborted) return;
+    lastError = message;
+    error.hidden = !message;
+    error.textContent =
+      locale === "en" ? (english[message] ?? message) : message;
+  }
+
+  async function refresh() {
+    const data = await ctx.apiFetch("/items");
+    if (ctx.signal.aborted) return;
+    fallback = data.default_currency;
+    if (!unit.value) unit.value = fallback;
+    snapshot = data;
+    render(data);
+  }
+
+  function render(data) {
+    metrics.replaceChildren(
+      element(
+        "strong",
+        locale === "en"
+          ? counts(data.summary.count, "subscription", "subscriptions")
+          : `${data.summary.count} 笔订阅`,
+      ),
+    );
+    for (const total of data.summary.totals)
+      metrics.append(
+        element(
+          "span",
+          `${total.currency} ${format(total.monthly, locale)} / ${locale === "en" ? "mo" : "月"} · ${format(total.annual, locale)} / ${locale === "en" ? "yr" : "年"}`,
+          "mono",
+        ),
+      );
+    metrics.append(
+      element(
+        "span",
+        locale === "en"
+          ? counts(
+              data.summary.upcoming.length,
+              "upcoming renewal",
+              "upcoming renewals",
+            )
+          : `${data.summary.upcoming.length} 笔即将扣费`,
+      ),
+    );
+    list.replaceChildren();
+    for (const item of data.items) {
+      const row = element("tr");
+      const remove = element("button", message("删除"), "button");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `${message("删除")} ${item.name}`);
+      remove.addEventListener("click", () => {
+        const firstClick = remove.textContent === message("删除");
+        if (firstClick) {
+          remove.textContent = message("确认删除");
+          remove.setAttribute(
+            "aria-label",
+            `${message("确认删除")} ${item.name}`,
+          );
+          return;
+        }
+        void mutate(async () => {
+          await ctx.apiFetch("/items/" + encodeURIComponent(item.id), {
+            method: "DELETE",
+          });
+          ctx.toast(message("已删除订阅"));
+        });
+      });
+      const action = element("td");
+      action.append(remove);
+      row.append(
+        element("td", item.name),
+        element(
+          "td",
+          `${item.currency} ${format(item.amount, locale)}`,
+          "mono",
+        ),
+        element("td", message(item.interval === "monthly" ? "每月" : "每年")),
+        element("td", item.next_charge, "mono"),
+        action,
+      );
+      list.append(row);
+    }
+    if (!data.items.length) {
+      const empty = element(
+        "td",
+        message("添加第一笔订阅以开始记录。"),
+        "subscriptions-empty",
+      );
+      empty.colSpan = 5;
+      const row = element("tr");
+      row.append(empty);
+      list.append(row);
+    }
+  }
+
+  async function mutate(callback) {
+    if (busy || ctx.signal.aborted) return;
+    showError("");
+    busy = true;
+    submit.disabled = true;
+    try {
+      await callback();
+      await refresh();
+    } catch (failure) {
+      showError(failure.message);
+    } finally {
+      busy = false;
+      submit.disabled = false;
+    }
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    void mutate(async () => {
+      await ctx.apiFetch("/items", {
+        method: "POST",
+        body: {
+          ...data,
+          amount: Number(data.amount),
+          currency: String(data.currency).toUpperCase(),
+        },
+      });
+      form.reset();
+      unit.value = fallback;
+      ctx.toast(message("已添加订阅"));
+    });
+  });
+  localize(locale);
+  const unsubscribe = ctx.onLocaleChange(localize);
+  void refresh().catch((failure) => showError(failure.message));
+  return () => {
+    unsubscribe();
+    asset.remove();
+    root.remove();
+  };
+}

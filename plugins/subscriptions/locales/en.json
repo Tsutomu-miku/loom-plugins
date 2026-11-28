@@ -1,0 +1,13 @@
+{
+  "基于微内核隔离 KV 与 L2 UI 插件实现的轻量个人订阅与续费统计插件（非 NAS 场景示范）。": "Track subscriptions, renewals and spending.",
+  "个人订阅": "Personal subscriptions",
+  "个人订阅的记录、续费日期与分币种支出汇总。": "Track renewals and spending by currency.",
+  "个人订阅账单": "Subscriptions",
+  "订阅账单": "Subscriptions",
+  "打开个人订阅账单": "Open Subscriptions",
+  "订阅支出汇总": "Summarize subscription spending",
+  "按币种汇总月均和年度支出，并列出即将扣费的订阅。": "Summarize monthly and annual spending by currency and list upcoming renewals.",
+  "币种": "Currency",
+  "订阅支出已汇总": "Subscription spending summarized",
+  "生活账单": "Bills and subscriptions"
+}

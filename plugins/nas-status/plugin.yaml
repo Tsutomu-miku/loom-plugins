@@ -1,0 +1,23 @@
+api_version: hub-plugin/v1
+id: nas-status
+name: NAS 节点
+version: 0.1.0
+description: 将 NAS 节点标识和快捷检查挂到工作台。
+tags: [nas, ops]
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    node_label: { type: string, minLength: 1, maxLength: 40, default: NAS }
+host:
+  entry: host.mjs
+ui:
+  mode: module
+  entry: entry.js
+  slots:
+    - slot: topbar.widget
+      group: "NAS 运维"
+      id: nas-status.widget
+      label: NAS 节点
+      export: mountStatus
+      order: 10

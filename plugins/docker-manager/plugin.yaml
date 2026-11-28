@@ -1,0 +1,42 @@
+api_version: hub-plugin/v1
+id: docker-manager
+name: Docker 更新管理
+version: 2.1.0
+description: 通过代理更新 Compose 和独立容器，可手动切回旧版。
+tags:
+  - ops
+  - docker
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    agent_url:
+      type: string
+    agent_token:
+      type: string
+      x-secret: true
+host:
+  entry: host.mjs
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - slot: sidebar.nav
+      group: "NAS 运维"
+      id: docker-manager.nav
+      label: Docker 更新管理
+      icon: Box
+      route: /p/docker-updates
+      order: 10
+    - slot: page
+      group: "NAS 运维"
+      id: docker-manager.page
+      label: Docker 更新管理
+      route: /p/docker-updates
+      export: mountPage
+    - slot: command
+      group: "NAS 运维"
+      id: docker-manager.open
+      label: 打开 Docker 更新管理
+      route: /p/docker-updates
