@@ -32,6 +32,10 @@ function codexArgs({ bridge, nativeId, model }) {
       "-c", "mcp_servers.loom.args=" + JSON.stringify(bridge.args),
       "-c", "mcp_servers.loom.env_vars=" + JSON.stringify(Object.keys(bridge.env)),
       "-c", "mcp_servers.loom.required=true");
+    // Loom is the approval authority for these actions, including confirm requests.
+    for (const tool of toolNames) {
+      args.push("-c", `mcp_servers.loom.tools.${tool}.approval_mode="approve"`);
+    }
   }
   if (nativeId) args.push("resume", "--json");
   if (model) args.push("--model", model);
