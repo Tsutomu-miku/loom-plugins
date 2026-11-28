@@ -1,0 +1,231 @@
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
+
+export class DeliveryError extends Error {}
+
+const qqApi = "https://api.sgroup.qq.com";
+const qqToken = "https://bots.qq.com/app/getAppAccessToken";
+export const ilinkBase = "https://ilinkai.weixin.qq.com";
+
+async function read(fetcher, url, { signal, timeout = 15000, ...options } = {}) {
+  const deadline = AbortSignal.timeout(timeout);
+  let response;
+  try {
+    response = await fetcher(url, {
+      ...options, redirect: "error",
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+    });
+    if (!response.ok) throw new DeliveryError(`HTTP ${response.status}`);
+    const reader = response.body?.getReader();
+    if (!reader) return null;
+    const decoder = new TextDecoder();
+    let text = "", size = 0;
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > 2 * 1024 * 1024) throw new DeliveryError("response_too_large");
+        text += decoder.decode(value, { stream: true });
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+    text += decoder.decode();
+    if (!text.trim()) return null;
+    try { return JSON.parse(text); } catch { return null; }
+  } catch (error) {
+    if (error instanceof DeliveryError) throw error;
+    throw new DeliveryError(deadline.aborted ? "timeout" : "network_error");
+  }
+}
+
+function post(fetcher, url, body, options = {}) {
+  return read(fetcher, url, {
+    ...options, method: "POST", body: JSON.stringify(body),
+    headers: { "content-type": "application/json", ...options.headers },
+  });
+}
+
+function check(value, ok) {
+  if (!value || !ok(value)) throw new DeliveryError("provider_rejected");
+  return value;
+}
+
+function addQuery(base, path, query) {
+  const url = new URL(path, base + "/");
+  for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
+  return url;
+}
+
+export function trustedIlink(url) {
+  const parsed = new URL(url);
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port ||
+      !(parsed.hostname === "weixin.qq.com" || parsed.hostname.endsWith(".weixin.qq.com"))) {
+    throw new DeliveryError("invalid_weixin_server");
+  }
+  return parsed.origin;
+}
+
+export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
+  const base_info = { channel_version: "2.4.10", bot_agent: "Loom" };
+  const ilinkHeaders = (token) => ({
+    AuthorizationType: "ilink_bot_token",
+    "X-WECHAT-UIN": Buffer.from(String(randomBytes(4).readUInt32BE())).toString("base64"),
+    "iLink-App-Id": "bot",
+    "iLink-App-ClientVersion": "132106",
+    ...(token ? { Authorization: "Bearer " + token } : {}),
+  });
+  const ilinkPost = (endpoint, target, body, options = {}) =>
+    post(fetcher, trustedIlink(target.baseUrl) + "/ilink/bot/" + endpoint, { ...body, base_info },
+      { ...options, headers: ilinkHeaders(target.token) });
+
+  async function qqAuth(config, signal) {
+    const result = await post(fetcher, qqToken, { appId: config.appId, clientSecret: config.appSecret }, { signal });
+    if (!result?.access_token) throw new DeliveryError("qq_auth_failed");
+    return "QQBot " + result.access_token;
+  }
+
+  return {
+    async startWeixin(channel, signal) {
+      return check(await ilinkPost("get_bot_qrcode?bot_type=3", { baseUrl: ilinkBase },
+        { local_token_list: channel?.token ? [channel.token] : [] }, { signal }),
+        value => typeof value.qrcode === "string" && typeof value.qrcode_img_content === "string");
+    },
+    async pollWeixin({ baseUrl, qrcode }, code, signal) {
+      const query = { qrcode, ...(code ? { verify_code: code } : {}) };
+      return check(await read(fetcher, addQuery(trustedIlink(baseUrl), "ilink/bot/get_qrcode_status", query),
+        { signal, timeout: 36000, headers: ilinkHeaders() }), value => typeof value.status === "string");
+    },
+    async activateWeixin(target, signal) {
+      const response = check(await ilinkPost("getupdates", target, { get_updates_buf: target.cursor ?? "" },
+        { signal, timeout: 36000 }), value => !value.ret && !value.errcode);
+      const inbound = response.msgs?.findLast(message =>
+        message.message_type === 1 && message.from_user_id === target.userId && message.context_token);
+      return {
+        cursor: typeof response.get_updates_buf === "string" ? response.get_updates_buf : target.cursor,
+        context: inbound?.context_token,
+      };
+    },
+    async bindQq(config, challenge, signal) {
+      const Authorization = await qqAuth(config, signal);
+      const gateway = await read(fetcher, qqApi + "/gateway", { signal, headers: { Authorization } });
+      const target = gateway?.url ? new URL(gateway.url) : undefined;
+      if (!target || target.protocol !== "wss:" || target.username || target.password || target.port ||
+          !(target.hostname === "qq.com" || target.hostname.endsWith(".qq.com"))) {
+        throw new DeliveryError("qq_gateway_unavailable");
+      }
+      signal?.throwIfAborted();
+      return new Promise((resolve, reject) => {
+        const socket = new Socket(target);
+        let sequence = null, heartbeat, finished = false;
+        const expiry = setTimeout(() => finish(null, new DeliveryError("qq_pairing_timeout")), 45000);
+        function finish(value, error) {
+          if (finished) return;
+          finished = true;
+          clearInterval(heartbeat);
+          clearTimeout(expiry);
+          signal?.removeEventListener("abort", abort);
+          socket.close();
+          if (error) reject(error);
+          else resolve(value);
+        }
+        const abort = () => finish(null, new DeliveryError("pairing_cancelled"));
+        signal?.addEventListener("abort", abort, { once: true });
+        const send = (op, d) => {
+          if (socket.readyState === 1) socket.send(JSON.stringify({ op, d }));
+        };
+        socket.addEventListener("message", ({ data }) => {
+          let event;
+          try { event = JSON.parse(data); } catch { return; }
+          if (event.s != null) sequence = event.s;
+          if (event.op === 10 && !heartbeat && Number(event.d?.heartbeat_interval) >= 1000) {
+            heartbeat = setInterval(() => send(1, sequence), event.d.heartbeat_interval);
+            send(2, { token: Authorization, intents: 1 << 25, shard: [0, 1] });
+          }
+          if (event.op === 1) send(1, sequence);
+          if (event.op === 9) finish(null, new DeliveryError("qq_gateway_rejected"));
+          if (event.op !== 0 || !String(event.d?.content ?? "").split(/\s+/).includes(challenge)) return;
+          const type = event.t === "C2C_MESSAGE_CREATE" ? "user" : event.t === "GROUP_AT_MESSAGE_CREATE" ? "group" : null;
+          const openid = type === "user" ? event.d.author?.user_openid : type === "group" ? event.d.group_openid : "";
+          if (typeof openid === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(openid)) finish({ type, openid });
+        });
+        socket.addEventListener("error", () => finish(null, new DeliveryError("qq_gateway_unavailable")));
+        socket.addEventListener("close", () => finish(null, new DeliveryError("qq_gateway_closed")));
+      });
+    },
+    async deliver({ type, config: c }, message, signal) {
+      const opts = { signal };
+      const text = [message.title, message.body, message.url].filter(Boolean).join("\n");
+      switch (type) {
+        case "weixin-ilink": {
+          if (!c.token || !c.userId || !c.context) throw new DeliveryError("weixin_activation_required");
+          const value = await ilinkPost("sendmessage", c, { msg: {
+            to_user_id: c.userId, from_user_id: "", client_id: randomUUID(), message_type: 2,
+            message_state: 2, context_token: c.context, item_list: [{ type: 1, text_item: { text } }],
+          } }, opts);
+          if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
+          if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
+          return;
+        }
+        case "qq-bot": {
+          if (!c.openid) throw new DeliveryError("qq_pairing_required");
+          const Authorization = await qqAuth(c, signal);
+          const scope = c.targetType === "group" ? "groups" : "users";
+          try {
+            check(await post(fetcher, qqApi + "/v2/" + scope + "/" + encodeURIComponent(c.openid) + "/messages",
+              { content: text, msg_type: 0 }, { ...opts, headers: { Authorization } }), value => !!value.id);
+          } catch (error) {
+            if (error.message === "HTTP 403") throw new DeliveryError("qq_proactive_denied");
+            throw error;
+          }
+          return;
+        }
+        case "wxpusher":
+          check(await post(fetcher, "https://wxpusher.zjiecode.com/api/send/message",
+            { appToken: c.token, content: text, contentType: 1, uids: [c.target] }, opts), value => value.code === 1000);
+          return;
+        case "pushplus":
+          check(await post(fetcher, "https://www.pushplus.plus/send",
+            { token: c.token, title: message.title, content: text, template: "txt", topic: c.target || undefined }, opts),
+          value => Number(value.code) === 200);
+          return;
+        case "serverchan":
+          check(await post(fetcher, "https://sctapi.ftqq.com/" + encodeURIComponent(c.token) + ".send",
+            { title: message.title, desp: text }, opts), value => value.code === 0);
+          return;
+        case "wecom-app": {
+          const base = c.url || "https://qyapi.weixin.qq.com";
+          const { access_token } = check(await read(fetcher, addQuery(base, "cgi-bin/gettoken",
+            { corpid: c.corpId, corpsecret: c.token }), opts), value => value.errcode === 0 && !!value.access_token);
+          check(await post(fetcher, addQuery(base, "cgi-bin/message/send", { access_token }),
+            { touser: c.target, agentid: Number(c.agentId), msgtype: "text", text: { content: text } }, opts),
+          value => value.errcode === 0 && !value.invaliduser);
+          return;
+        }
+        case "qq-onebot": {
+          const group = c.targetType === "group";
+          const kind = group ? "group" : "private";
+          check(await post(fetcher, addQuery(c.url, "send_" + kind + "_msg", {}),
+            { [group ? "group_id" : "user_id"]: Number(c.target), message: text, auto_escape: true },
+            { ...opts, headers: c.token ? { Authorization: "Bearer " + c.token } : {} }),
+          value => value.retcode === 0);
+          return;
+        }
+        case "feishu-webhook": {
+          const timestamp = String(Math.floor(Date.now() / 1000));
+          const sign = c.token ? createHmac("sha256", timestamp + "\n" + c.token).digest("base64") : undefined;
+          check(await post(fetcher, c.url, { msg_type: "text", content: { text },
+            ...(sign ? { timestamp, sign } : {}) }, opts), value => Number(value.code ?? value.StatusCode) === 0);
+          return;
+        }
+        case "generic-webhook":
+          await post(fetcher, c.url, { title: message.title, body: message.body,
+            topic: message.topic, level: message.level, url: message.url },
+          { ...opts, headers: c.token ? { Authorization: "Bearer " + c.token } : {} });
+          return;
+        default:
+          throw new DeliveryError("unsupported_channel");
+      }
+    },
+  };
+}

@@ -1,0 +1,15 @@
+{
+  "name": "loom-plugins",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "npm run lint",
+    "lint": "find plugins deploy test -type f \\( -name '*.mjs' -o -name 'entry.js' \\) -exec node --check {} \\;",
+    "test": "node --test",
+    "build": "esbuild plugins/notifier/ui/source.js --bundle --format=esm --platform=browser --minify --legal-comments=inline --outfile=plugins/notifier/ui/entry.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "qrcode": "1.5.4"
+  }
+}
