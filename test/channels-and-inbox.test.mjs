@@ -6,6 +6,8 @@ import { createTransport } from "../src/channels/transport.mjs";
 import { installChannelProvider } from "../src/channels/channel-host.mjs";
 import { installNotificationCenter } from "../plugins/notification-center/host.mjs";
 import { migrateNotifier } from "../scripts/migrate-notifier.mjs";
+import { migrateChannels } from "../scripts/migrate-channels.mjs";
+import { installChannels } from "../src/channels/entry.mjs";
 
 function fixture() {
   const stores=new Map(), live=new Map(), services=new Map(), listeners=new Map(), events=[];
@@ -164,4 +166,40 @@ test("legacy migration keeps account IDs, receipts and quiet settings and can be
   assert.equal(center.get("settings").rules[0].channels[0],"weixin:wechat-existing");
   assert.equal(center.list("notice:").length,1);
   assert.deepEqual(migrateNotifier(old,world.store),{alreadyMigrated:true});
+});
+
+test("unified channel migration preserves account IDs and routing", async () => {
+  const world = fixture();
+  const original = { id: "same-id", type: "qq-onebot", name: "QQ", enabled: true, receive: true,
+    config: { url: "http://localhost:30303", target: "42", signingSecret: "legacy-token-private" },
+    seen: ["18"], contexts: [] };
+  world.store("channel-qq").set("channel:same-id", original);
+  assert.deepEqual(migrateChannels(world.store), { accounts: 1 });
+  assert.deepEqual(migrateChannels(world.store), { accounts: 1 });
+  const unified = world.plugin("channels"), center = world.plugin("notification-center");
+  const captured = [];
+  installChannels(unified.ctx, { deliver: async (account, message) => {
+    captured.push({ name: account.name, message });
+    return "result";
+  } });
+  installNotificationCenter(center.ctx);
+  unified.start(); center.start();
+  try {
+    assert.deepEqual([...unified.actions.keys()], ["list", "send", "test"]);
+    const account = (await unified.call("GET/qq/settings")).body.channels[0];
+    assert.equal(account.channelId, "qq:same-id");
+    assert.doesNotMatch(JSON.stringify(account), /legacy-token-private/);
+    assert.equal((await unified.call("GET/weixin/settings")).body.channels.length, 0);
+    assert.equal(unified.routes.get("POST/qq/events/:id").signedWebhook({ id: "same-id" }), original.config.signingSecret);
+    assert.equal(world.services.get("channel-defaults").matches("qq:same-id", "user:42", "42"), true);
+    assert.equal(world.services.get("channel-defaults").matches("qq:same-id", "group:42", "42"), false);
+    await unified.call("POST/qq/events/:id", { post_type: "message", message_type: "private",
+      user_id: 42, self_id: 7, message_id: 19, raw_message: "hello" }, { id: "same-id" });
+    assert.equal(world.events[0].channelId, "qq:same-id");
+    assert.equal((await unified.actions.get("test").handler({ input: { channelId: "qq:same-id" } })).ok, true);
+    await center.call("PUT/preferences", { desktop: false, runFailed: false, approvalRequested: true, cooldown: 60,
+      quietStart: "", quietEnd: "", rules: [{ category: "ops", minimum: "info", channels: ["qq:same-id"] }] });
+    assert.equal((await world.services.get("notify").send({ title: "Alert", body: "Body", category: "ops" })).delivered[0].ok, true);
+    assert.equal(captured.length, 2);
+  } finally { unified.close(); center.close(); }
 });

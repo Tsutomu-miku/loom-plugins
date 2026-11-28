@@ -69,21 +69,18 @@ const secretFields = new Set(["token", "appSecret", "url", "signingSecret"]);
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char => (
   { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
 
-const typeOptions = {
+const optionsByPlatform = {
   weixin: ["weixin-ilink"],
   qq: ["qq-bot", "qq-onebot"],
   webhook: ["wxpusher", "pushplus", "serverchan", "wecom-app", "feishu-webhook", "generic-webhook"],
-}[LOOM_CHANNEL_KIND];
+};
 
-export function mount(container, sdk) {
-  const style = document.createElement("link");
-  style.rel = "stylesheet";
-  style.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(style);
+function mountProvider(container, sdk, platform) {
+  const typeOptions = optionsByPlatform[platform];
   let data, message = "", messageError = false;
   const t = key => copy[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
   const typeTitle = type => type === "weixin-ilink" && sdk.locale === "en" ? "WeChat iLink" : typeNames[type];
-  const call = (path, method = "GET", body, signal) => sdk.apiResponse(path, { method, body }, signal).then(response => response.json());
+  const call = (path, method = "GET", body, signal) => sdk.apiResponse(platform + "/" + path, { method, body }, signal).then(response => response.json());
   const notice = (key, error = false) => { message = key; messageError = error; };
   const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
   const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
@@ -126,7 +123,7 @@ export function mount(container, sdk) {
       ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${typeOptions.map(type => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
       <div data-fields class="ntf-fields"></div>
       <div class="lm-check-row">
-      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${LOOM_CHANNEL_KIND !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${existing?.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${existing?.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
       </div>
       </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
@@ -294,10 +291,10 @@ export function mount(container, sdk) {
     section.className = "loom-notify lm-page";
     const state = message ? `<p role="status" class="lm-alert ${messageError ? "is-error" : "is-info"}">${escape(t(message))}</p>` : "";
     if (!data) {
-      section.innerHTML = `<h1 class="lm-title">${escape(t(LOOM_CHANNEL_KIND + "Title"))}</h1>${state || `<p>${escape(t("loading"))}</p>`}`;
+      section.innerHTML = `<h1 class="lm-title">${escape(t(platform + "Title"))}</h1>${state || `<p>${escape(t("loading"))}</p>`}`;
       return;
     }
-    section.innerHTML = `<header class="lm-page-head"><h1 class="lm-title">${escape(t(LOOM_CHANNEL_KIND + "Title"))}</h1>${button("add", "data-add", "lm-btn-primary")}</header>
+    section.innerHTML = `<header class="lm-page-head"><h1 class="lm-title">${escape(t(platform + "Title"))}</h1>${button("add", "data-add", "lm-btn-primary")}</header>
       <p class="lm-subtitle">${escape(t("multiPurpose"))}</p>
       ${state}<section class="lm-card"><h2 class="lm-card-head">${escape(t("channels"))}</h2>
       ${data.channels.map(item => `<article class="lm-row" data-id="${item.id}">
@@ -349,5 +346,41 @@ export function mount(container, sdk) {
   }, 10000);
   render();
   void refresh().catch(report);
-  return () => { clearInterval(timer); stop(); container.querySelector("dialog")?.close(); style.remove(); container.replaceChildren(); };
+  return () => { clearInterval(timer); stop(); container.querySelector("dialog")?.close(); container.replaceChildren(); };
+}
+
+export function mount(container, sdk) {
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = new URL("./style.css", import.meta.url).href;
+  document.head.append(style);
+  const tabs = document.createElement("div");
+  tabs.className = "lm-actions";
+  tabs.setAttribute("role", "group");
+  const panel = document.createElement("div");
+  panel.style.marginTop = "14px";
+  container.replaceChildren(tabs, panel);
+  let platform, dispose, controller;
+  function show(next) {
+    if (next !== platform) {
+      controller?.abort();
+      dispose?.();
+      controller = new AbortController();
+      platform = next;
+      dispose = mountProvider(panel, { ...sdk, get locale() { return sdk.locale; }, signal: AbortSignal.any([sdk.signal, controller.signal]) }, platform);
+    }
+    tabs.replaceChildren(...Object.entries({ weixin: sdk.locale === "en" ? "WeChat" : "微信", qq: "QQ", webhook: "Webhook" }).map(([kind, label]) => {
+      const button = document.createElement("button");
+      button.className = kind === platform ? "lm-btn lm-btn-primary" : "lm-btn";
+      button.type = "button";
+      button.textContent = label;
+      button.setAttribute("aria-pressed", String(kind === platform));
+      button.classList.toggle("active", kind === platform);
+      button.onclick = () => show(kind);
+      return button;
+    }));
+  }
+  const stop = sdk.onLocaleChange(() => show(platform));
+  show("weixin");
+  return () => { stop(); controller.abort(); dispose?.(); style.remove(); container.replaceChildren(); };
 }

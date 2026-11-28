@@ -401,10 +401,10 @@ function cleanConfig(type, input, current) {
   if (result.signingSecret !== void 0 && result.signingSecret.length < 16) throw new DeliveryError("weak_signing_secret");
   return result;
 }
-function installChannelProvider(ctx, platform, transport = createTransport()) {
+function installChannelProvider(ctx, platform, transport = createTransport(), prefix = "") {
   const platformTypes = providers[platform];
   const global = new AbortController();
-  const accounts = () => ctx.kv.list("channel:").map(({ value }) => value);
+  const accounts = () => ctx.kv.list("channel:").map(({ value }) => value).filter((account) => platformTypes.includes(account.type));
   const read2 = (id) => ctx.kv.get(dataKey(id));
   const persist = (account) => ctx.kv.set(dataKey(account.id), account);
   const registrations = /* @__PURE__ */ new Map(), workers = /* @__PURE__ */ new Map(), qr = /* @__PURE__ */ new Map(), pairings = /* @__PURE__ */ new Map();
@@ -432,7 +432,7 @@ function installChannelProvider(ctx, platform, transport = createTransport()) {
       ready: ready({ type: account.type, config }),
       bound: account.type === "weixin-ilink" && !!config.token,
       connection: workers.get(account.id)?.status,
-      endpoint: account.type === "qq-onebot" && account.receive ? "/api/v1/p/channel-qq/events/" + account.id : void 0
+      endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : void 0
     };
   }
   function scoped(signal) {
@@ -576,7 +576,7 @@ function installChannelProvider(ctx, platform, transport = createTransport()) {
     return publicAccount(account);
   }
   function route(method, path, handler) {
-    ctx.registerRoute({ method, path, async handler(request) {
+    ctx.registerRoute({ method, path: prefix + path, async handler(request) {
       try {
         return { body: await handler(request) };
       } catch (error) {
@@ -722,7 +722,7 @@ function installChannelProvider(ctx, platform, transport = createTransport()) {
     });
     ctx.registerRoute({
       method: "POST",
-      path: "/events/:id",
+      path: prefix + "/events/:id",
       signedWebhook: ({ id }) => {
         const account = read2(id);
         return account?.type === "qq-onebot" && account.enabled && account.receive ? account.config.signingSecret : void 0;
@@ -748,7 +748,7 @@ function installChannelProvider(ctx, platform, transport = createTransport()) {
       }
     });
   }
-  ctx.registerAction({
+  if (!prefix) ctx.registerAction({
     id: "send",
     name: "\u53D1\u9001\u6E20\u9053\u6D88\u606F",
     description: "\u901A\u8FC7\u72EC\u7ACB\u901A\u4FE1\u6E20\u9053\u53D1\u9001\u6D88\u606F",
@@ -773,6 +773,17 @@ function installChannelProvider(ctx, platform, transport = createTransport()) {
       return { ok: data.ok, summary: data.ok ? "channel_sent" : data.error || "channel_send_failed", data };
     }
   });
+  return {
+    isDefault(id, conversationId) {
+      const account = read2(id);
+      if (!account?.enabled || !account.receive || !platformTypes.includes(account.type)) return false;
+      const { config, type } = account;
+      if (type === "weixin-ilink") return conversationId === config.userId;
+      if (type === "qq-bot") return conversationId === "user:" + config.openid && config.targetType !== "group";
+      if (type === "qq-onebot") return conversationId === "user:" + config.target && config.targetType !== "group";
+      return false;
+    }
+  };
 }
 function identifier(value, signed = false) {
   if (typeof value === "number" && !Number.isSafeInteger(value)) return void 0;
@@ -800,8 +811,65 @@ function waitForPairing(id, code, signal, pairings) {
 
 // src/channels/entry.mjs
 function apply(ctx) {
-  installChannelProvider(ctx, "webhook");
+  installChannels(ctx);
+}
+function installChannels(ctx, transport) {
+  const platforms = new Map(Object.keys(providers).map((platform) => [
+    platform,
+    installChannelProvider(ctx, platform, transport, "/" + platform)
+  ]));
+  ctx.provideService("channel-defaults", {
+    matches(channelId, conversationId, senderId) {
+      const [platform, id] = channelId.split(":");
+      return conversationId.endsWith(":" + senderId) || conversationId === senderId ? platforms.get(platform)?.isDefault(id, conversationId) === true : false;
+    }
+  });
+  const channel = { type: "string", pattern: "^(weixin|qq|webhook):[a-z0-9-]+$" };
+  const schema = (properties, required = []) => ({
+    type: "object",
+    additionalProperties: false,
+    properties,
+    required
+  });
+  const actions = [
+    ["list", "\u5217\u51FA\u901A\u4FE1\u6E20\u9053", "read", schema({}), () => ({
+      ok: true,
+      summary: "channels",
+      data: { channels: ctx.channels.list() }
+    })],
+    ["send", "\u53D1\u9001\u6E20\u9053\u6D88\u606F", "write", schema({
+      channelId: channel,
+      title: { type: "string", maxLength: 120 },
+      text: { type: "string", minLength: 1, maxLength: 4e3 },
+      url: { type: "string", maxLength: 400 },
+      conversationId: { type: "string", maxLength: 160 },
+      replyTo: { type: "string", maxLength: 160 }
+    }, ["channelId", "text"]), deliver],
+    [
+      "test",
+      "\u6D4B\u8BD5\u6E20\u9053\u6295\u9012",
+      "write",
+      schema({ channelId: channel }, ["channelId"]),
+      ({ channelId }) => deliver({ channelId, title: "Loom", text: "This is a test message from Loom." })
+    ]
+  ];
+  async function deliver({ channelId, ...message }) {
+    const data = await ctx.channels.send(channelId, message);
+    return { ok: data.ok, summary: data.ok ? "channel_sent" : data.error ?? "channel_send_failed", data };
+  }
+  for (const [id, name, risk, input_schema, handler] of actions) {
+    ctx.registerAction({
+      id,
+      name,
+      description: name,
+      risk,
+      timeout_seconds: 30,
+      input_schema,
+      handler: ({ input }) => handler(input)
+    });
+  }
 }
 export {
-  apply
+  apply,
+  installChannels
 };

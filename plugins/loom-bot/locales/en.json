@@ -1,0 +1,7 @@
+{
+  "name": "Loom Bot",
+  "description": "Continue conversations with Codex or DSH and use Loom plugins.",
+  "loom-bot.nav": "Loom Bot",
+  "loom-bot.page": "Loom Bot",
+  "AI 协作": "AI Collaboration"
+}

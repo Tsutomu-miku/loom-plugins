@@ -1,0 +1,15 @@
+api_version: hub-plugin/v1
+id: memory
+name: 长期记忆
+version: 0.1.0
+description: 查看、编辑和检索供 Loom 插件共享的长期记忆。
+tags: [ai, memory]
+provides: [memory]
+host: { entry: ./host.mjs }
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: memory.nav, label: 长期记忆, group: AI 协作, route: /p/memory, icon: Brain, order: 30 }
+    - { slot: page, id: memory.page, label: 长期记忆, route: /p/memory, export: mount }

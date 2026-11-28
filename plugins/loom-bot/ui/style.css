@@ -1,0 +1,62 @@
+.loom-bot-chat {
+  display: grid;
+  grid-template-columns: minmax(170px, 235px) minmax(0, 1fr);
+  gap: 12px;
+}
+.loom-bot-sessions, .loom-bot-conversation { min-height: 480px; }
+.loom-bot-sessions .lm-list { display: grid; gap: 4px; }
+.loom-bot-session {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+.loom-bot-session strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.loom-bot-session:hover, .loom-bot-session[aria-pressed="true"] {
+  background: var(--bg-selected);
+  border-color: var(--border-subtle);
+}
+.loom-bot-conversation {
+  display: flex;
+  flex-direction: column;
+}
+.loom-bot-conversation .lm-card-head { flex-wrap: wrap; }
+.loom-bot-messages {
+  flex: 1;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  overflow: auto;
+  max-height: min(58vh, 680px);
+  min-height: 325px;
+}
+.loom-bot-message {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+.loom-bot-message.is-user {
+  justify-self: end;
+  width: fit-content;
+  max-width: 88%;
+  background: var(--bg-selected);
+}
+.loom-bot-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 5px; }
+.loom-bot-tools { margin-top: 10px; color: var(--text-secondary); }
+.loom-bot-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 14px; }
+.loom-bot-wide { width: 100%; }
+.loom-bot-settings { display: grid; gap: 10px; }
+@media (max-width: 720px) {
+  .loom-bot-chat { grid-template-columns: minmax(0, 1fr); }
+  .loom-bot-sessions { min-height: auto; }
+}

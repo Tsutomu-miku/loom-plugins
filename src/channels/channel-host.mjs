@@ -58,10 +58,10 @@ function cleanConfig(type, input, current) {
   return result;
 }
 
-export function installChannelProvider(ctx, platform, transport = createTransport()) {
+export function installChannelProvider(ctx, platform, transport = createTransport(), prefix = "") {
   const platformTypes = providers[platform];
   const global = new AbortController();
-  const accounts = () => ctx.kv.list("channel:").map(({ value }) => value);
+  const accounts = () => ctx.kv.list("channel:").map(({ value }) => value).filter(account => platformTypes.includes(account.type));
   const read = id => ctx.kv.get(dataKey(id));
   const persist = account => ctx.kv.set(dataKey(account.id), account);
   const registrations = new Map(), workers = new Map(), qr = new Map(), pairings = new Map();
@@ -89,7 +89,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       ready: ready({ type: account.type, config }),
       bound: account.type === "weixin-ilink" && !!config.token,
       connection: workers.get(account.id)?.status,
-      endpoint: account.type === "qq-onebot" && account.receive ? "/api/v1/p/channel-qq/events/" + account.id : undefined,
+      endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : undefined,
     };
   }
   function scoped(signal) {
@@ -238,7 +238,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     return publicAccount(account);
   }
   function route(method, path, handler) {
-    ctx.registerRoute({ method, path, async handler(request) {
+    ctx.registerRoute({ method, path: prefix + path, async handler(request) {
       try { return { body: await handler(request) }; }
       catch (error) { return { status: error instanceof DeliveryError ? 422 : 500, body: { error: sanitizeError(error) } }; }
     } });
@@ -379,7 +379,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       }
     });
     ctx.registerRoute({
-      method: "POST", path: "/events/:id",
+      method: "POST", path: prefix + "/events/:id",
       signedWebhook: ({ id }) => {
         const account = read(id);
         return account?.type === "qq-onebot" && account.enabled && account.receive ? account.config.signingSecret : undefined;
@@ -404,7 +404,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     });
   }
 
-  ctx.registerAction({ id: "send", name: "发送渠道消息", description: "通过独立通信渠道发送消息", risk: "write",
+  if (!prefix) ctx.registerAction({ id: "send", name: "发送渠道消息", description: "通过独立通信渠道发送消息", risk: "write",
     timeout_seconds: 30, input_schema: {
       type: "object", additionalProperties: false, required: ["channelId", "text"],
       properties: { channelId: { type: "string", pattern: "^" + platform + ":[a-z0-9-]+$" },
@@ -417,6 +417,17 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       return { ok: data.ok, summary: data.ok ? "channel_sent" : data.error || "channel_send_failed", data };
     },
   });
+  return {
+    isDefault(id, conversationId) {
+      const account = read(id);
+      if (!account?.enabled || !account.receive || !platformTypes.includes(account.type)) return false;
+      const { config, type } = account;
+      if (type === "weixin-ilink") return conversationId === config.userId;
+      if (type === "qq-bot") return conversationId === "user:" + config.openid && config.targetType !== "group";
+      if (type === "qq-onebot") return conversationId === "user:" + config.target && config.targetType !== "group";
+      return false;
+    },
+  };
 }
 
 function identifier(value, signed = false) {
