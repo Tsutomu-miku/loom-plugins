@@ -16,6 +16,8 @@ const words = {
   write: ["允许受控写入", "Allow write actions"], rule: ["高危动作始终由 Loom 管理员审批。", "Confirm actions always require approval in Loom."],
   remember: ["自动提炼记忆", "Extract memories automatically"], installed: ["可用", "Available"],
   unavailable: ["未启用", "Unavailable"], dependencies: ["协作插件", "Companion plugins"],
+  succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"], running: ["运行中", "Running"],
+  queued: ["已排队", "Queued"], timed_out: ["超时", "Timed out"], rejected: ["已拒绝", "Rejected"],
   stopped: ["回复已停止。", "Reply stopped."], engine_timeout: ["基座响应超时。", "The engine timed out."],
   codex_authentication_required: ["需要可用的 Codex 登录凭据。", "Codex authentication is required."],
   dsh_credential_required: ["DSH 未找到 DeepSeek 凭据。", "DSH could not find DeepSeek credentials."],
@@ -53,11 +55,13 @@ export function mount(container, sdk) {
     return '<span class="lm-badge">' + h(source) + '</span>';
   }
   function renderMessage(record) {
-    const toolTags = (record.tools ?? []).map(tool => {
+    const calls = record.tools ?? [];
+    const actionCalls = calls.filter(tool => tool.tool === "invoke_action");
+    const toolTags = (actionCalls.length ? actionCalls : calls).map(tool => {
       const label = escape(tool.action ?? tool.tool);
       if (tool.status === "pending_approval") return '<div class="lm-row"><div class="lm-row-main"><strong>' + h("approval") + '</strong><br>' + label +
         ' · <code>' + escape(tool.runId) + '</code></div><a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a></div>';
-      return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ?? tool.tool) + '</span></div>';
+      return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ? t(tool.status) : tool.tool) + '</span></div>';
     });
     const tools = toolTags.length ? '<details class="loom-bot-tools"><summary>' + h("tool") + ' · ' + toolTags.length + '</summary>' + toolTags.join("") + '</details>' : "";
     return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") +
@@ -72,7 +76,8 @@ export function mount(container, sdk) {
       sessions.map(session => '<button class="loom-bot-session" data-session="' + escape(session.id) + '" aria-pressed="' +
         String(session.id === active) + '"><strong>' + escape(session.title) + '</strong>' + sources(session) + '</button>').join("") +
       '</div></aside><section class="lm-card loom-bot-conversation">' +
-      (selected ? '<div class="lm-card-head"><h2>' + escape(selected.title) + '</h2><div class="lm-actions"><select class="lm-select" data-engine aria-label="' + h("engine") + '"' +
+      (selected ? '<div class="lm-card-head"><h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
+        '</h2><div class="lm-actions"><select class="lm-select" data-engine aria-label="' + h("engine") + '"' +
         (busy ? " disabled" : "") + '>' + engineOptions(selected.engine) + '</select>' + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
         btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm") + '</div></div>' +
         '<div class="loom-bot-messages">' + thread.messages.map(renderMessage).join("") +
