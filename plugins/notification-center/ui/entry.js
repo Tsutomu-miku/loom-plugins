@@ -22,15 +22,15 @@ const copy = {
   manage:["打开插件管理","Manage plugins"], add:["添加规则","Add rule"], remove:["移除规则","Remove rule"],
   ready:["可用","Ready"], unconfigured:["待配置","Needs setup"], connecting:["连接中","Connecting"],
   inactive:["渠道已停用或卸载","Channel disabled or removed"],
-  choose:["投递到","Deliver to"], quietStart:["静默开始（UTC）","Quiet hours start (UTC)"],
-  quietEnd:["静默结束（UTC）","Quiet hours end (UTC)"], dedup:["外部投递去重（秒）","External deduplication (seconds)"],
+  choose:["投递到","Deliver to"], quietStart:["静默开始","Quiet hours start"],
+  quietEnd:["静默结束","Quiet hours end"], quietZone:["静默时区","Quiet hours time zone"], dedup:["外部投递去重（秒）","External deduplication (seconds)"],
   quietHelp:["静默时段内只发送错误通知到外部渠道。收件箱继续记录所有通知。","During quiet hours, only errors reach external channels. The inbox continues to record every notification."],
   save:["保存规则","Save rules"], saved:["规则已保存","Rules saved"], settingsFailure:["无法保存规则，请检查输入。","Could not save rules. Check your inputs."],
 };
 const signalName = "loom:notification-center-changed";
 const inboxPath = "/p/notification-center";
 const levels = ["info","warn","error"];
-const categories = ["ops","ai","billing","approval","system"];
+const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;",
 }[char]));
@@ -192,11 +192,11 @@ export function mountPage(container,sdk) {
   }
   function inboxMarkup() {
     return `<section class="lm-card"><div class="nc-filters">
-      <div class="lm-actions" role="group" aria-label="${escape(t("inbox"))}">
+      <div class="lm-segmented" role="group" aria-label="${escape(t("inbox"))}">
        ${["unread","all","archived"].map(view=>button(t(view)+(view==="unread"?` (${inbox?.unread??0})`:""),
-        `data-state="${view}" aria-pressed="${view===state}"`,view===state?"lm-btn-primary":"lm-btn-ghost")).join("")}
+        `data-state="${view}" aria-pressed="${view===state}"`,"nc-filter-segment")).join("")}
       </div>
-      ${select("category","category",["",...(inbox?.categories??categories)],category,"all")}
+      ${select("category","category",["",...(inbox?.categories??[])],category,"all")}
       ${select("level","level",["",...levels],level,"all")}
       </div>
       ${inbox?.groups.map(group=>group.items.length===1?itemRow(group.newest):
@@ -222,7 +222,7 @@ export function mountPage(container,sdk) {
       ${draft.rules.map((rule,index)=>{
         const choices=[...new Set([...names.keys(),...rule.channels])];
         return `<div class="lm-row nc-rule" data-rule="${index}">
-         ${select("category","rule-category",["*",...new Set([...categories,...(inbox?.categories??[]),...(rule.category==="*"?[]:[rule.category])])],rule.category)}
+         ${select("category","rule-category",["*",...new Set([...(preferences?.categories??[]),...(inbox?.categories??[]),...(rule.category==="*"?[]:[rule.category])])],rule.category)}
          ${select("minimum","rule-level",levels,rule.minimum)}
          <div class="nc-choose"><span class="lm-label">${escape(t("choose"))}</span><div class="lm-check-row">
          ${choices.map(id=>check(names.get(id)?.name??t("inactive")+" · "+id,rule.channels.includes(id),`data-channel="${escape(id)}"`)).join("")}</div></div>
@@ -232,6 +232,7 @@ export function mountPage(container,sdk) {
       <section class="lm-card"><div class="lm-actions nc-time">
       ${["quietStart","quietEnd"].map(key=>`<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>
       <input class="lm-input" type="time" data-pref="${key}" value="${escape(draft[key])}"></label>`).join("")}
+      ${select("quietZone","quiet-zone",[...new Set([localZone,draft.quietZone,"UTC"])],draft.quietZone)}
       <label class="lm-field"><span class="lm-label">${escape(t("dedup"))}</span>
       <input class="lm-input" type="number" data-pref="cooldown" min="0" max="3600" value="${draft.cooldown}" required></label></div>
       <p class="lm-help">${escape(t("quietHelp"))}</p></section>
@@ -242,9 +243,9 @@ export function mountPage(container,sdk) {
     root.innerHTML=`<header class="lm-page-head"><h1 class="lm-title">${escape(t("title"))}</h1>
       ${tab==="inbox"?`<div class="lm-actions">${button(t("readAll"),`data-read-all ${inbox?.unread?"":"disabled"}`)}
         ${button(t("test"),"data-test","lm-btn-primary")}</div>`:""}</header>
-      <nav class="lm-actions nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules"].map(key=>
-        button(t(key),`data-tab="${key}" aria-pressed="${key===tab}"`,key===tab?"lm-btn-primary":"lm-btn-ghost")).join("")}</nav>
-      ${error?`<p role="alert" class="lm-alert is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
+      <nav class="lm-tabs nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules"].map(key=>
+        `<button type="button" class="lm-tab" data-tab="${key}" aria-pressed="${key===tab}">${escape(t(key))}</button>`).join("")}</nav>
+      ${error?`<p role="alert" class="lm-banner is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
       ${tab==="inbox"?inboxMarkup():prefsMarkup()}`;
     for(const detail of root.querySelectorAll("[data-group]")) {
       detail.ontoggle=()=>{if(detail.open)expanded.add(detail.dataset.group);else expanded.delete(detail.dataset.group);};
@@ -264,7 +265,7 @@ export function mountPage(container,sdk) {
         if(current!==requestVersion||sdk.signal.aborted)return;
         const unchanged=preferences&&JSON.stringify(preferences.channels)===JSON.stringify(next.channels);
         preferences=next;
-        draft??=structuredClone(next.settings);
+        draft??={ ...structuredClone(next.settings), quietZone: next.settings.quietZone ?? (next.settings.quietStart && next.settings.quietEnd ? "UTC" : localZone) };
         if(unchanged&&!force&&!error)return;
       }
       error="";
@@ -317,6 +318,7 @@ export function mountPage(container,sdk) {
     const node=event.target;
     if(tab!=="rules"||!draft||!node.matches("input,select"))return;
     if(node.dataset.pref)draft[node.dataset.pref]=node.type==="checkbox"?node.checked:node.type==="number"?node.valueAsNumber:node.value;
+    if(node.name==="quiet-zone")draft.quietZone=node.value;
     const row=node.closest("[data-rule]");
     if(!row)return;
     const rule=draft.rules[Number(row.dataset.rule)];

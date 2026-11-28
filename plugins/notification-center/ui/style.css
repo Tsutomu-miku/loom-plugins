@@ -33,7 +33,7 @@
   align-items: end;
   margin-bottom: 12px;
 }
-.nc-filters .lm-actions { margin-inline-end: auto; }
+.nc-filters .lm-segmented { margin-inline-end: auto; }
 .nc-filters .lm-field { min-width: 110px; }
 .nc-meta { color: var(--text-secondary); font-size: var(--text-xs); margin-block: 5px; }
 .nc-body { margin-block: 4px 8px; white-space: pre-wrap; }

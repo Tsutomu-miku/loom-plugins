@@ -89,6 +89,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       ready: ready({ type: account.type, config }),
       bound: account.type === "weixin-ilink" && !!config.token,
       connection: workers.get(account.id)?.status,
+      receiveError: workers.get(account.id)?.error,
       endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : undefined,
     };
   }
@@ -115,6 +116,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         return {
           status: ready(current) ? "ready" : worker?.status === "connecting" ? "connecting" : "unconfigured",
           statusDetail: worker?.error,
+          receiveEnabled: current.receive === true,
         };
       },
       async send(message) {
@@ -136,6 +138,14 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     }));
   }
 
+  function isDefault(account, input) {
+    const { config, type } = account;
+    if (type === "weixin-ilink") return input.senderId === config.userId && input.conversationId === input.senderId;
+    if (config.targetType === "group") return false;
+    const bound = type === "qq-bot" ? config.openid : config.target;
+    return Boolean(bound && input.senderId === bound && input.conversationId === "user:" + bound);
+  }
+
   async function receive(id, input) {
     const account = get(id);
     if (!account.enabled || !account.receive || !input.text?.trim() || global.signal.aborted) return;
@@ -146,7 +156,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       seen: input.messageId ? [...seen, input.messageId].slice(-150) : seen,
       lastInbound: { at: input.timestamp, received: true },
     });
-    await ctx.channels.emitInbound({ ...input, channelId: advertised(id), platform });
+    await ctx.channels.emitInbound({ ...input, channelId: advertised(id), platform, isDefaultConversation: isDefault(account, input) });
   }
 
   async function weixinBatch(account, signal, dispatch) {
@@ -259,7 +269,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         typeof body.enabled !== "boolean" || !platformTypes.includes(body.type) ||
         (previous && previous.type !== body.type) ||
         (body.receive !== undefined && typeof body.receive !== "boolean")) throw new DeliveryError("invalid_channel");
-    const receive = platform !== "webhook" && (body.receive ?? previous?.receive ?? false);
+    const receive = platform !== "webhook" && (body.receive ?? previous?.receive ?? (platform === "weixin"));
     const config = cleanConfig(body.type, body.config ?? {}, previous?.config ?? {});
     if (receive && body.type === "qq-onebot" && !config.signingSecret) throw new DeliveryError("signing_secret_required");
     if (receive && body.enabled && body.type === "qq-bot" && accounts().some(account =>
@@ -275,6 +285,11 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     return edit(body);
   });
   route("PUT", "/channels/:id", ({ params, body }) => edit(body, get(params.id)));
+  route("PATCH", "/channels/:id/receive", ({ params, body }) => {
+    const current = get(params.id);
+    if (typeof body?.receive !== "boolean" || platform === "webhook") throw new DeliveryError("invalid_channel");
+    return edit({ type: current.type, name: current.name, enabled: current.enabled, receive: body.receive }, current);
+  });
   route("DELETE", "/channels/:id", ({ params }) => {
     const account = get(params.id);
     qr.delete(account.id);
@@ -323,7 +338,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         if (value.status === "confirmed") {
           if (!value.bot_token || !value.ilink_user_id) throw new DeliveryError("weixin_binding_incomplete");
           const current = get(target.id, "weixin-ilink");
-          write({ ...current, contexts: [], seen: [], config: { token: value.bot_token, userId: value.ilink_user_id,
+          write({ ...current, receive: true, contexts: [], seen: [], config: { token: value.bot_token, userId: value.ilink_user_id,
             baseUrl: trustedIlink(value.baseurl || flow.baseUrl) } });
           qr.delete(target.id);
         }
@@ -334,6 +349,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     route("POST", "/weixin/:id/activate", async ({ params, signal }) => {
       const target = get(params.id, "weixin-ilink");
       if (!target.config.token) throw new DeliveryError("weixin_binding_incomplete");
+      if (!target.receive) write({ ...target, receive: true });
       if (workers.has(target.id) || polls.has(target.id)) return { ready: ready(target) };
       polls.add(target.id);
       try { await weixinBatch(target, scoped(signal), false); }
@@ -423,19 +439,10 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         const id = advertised(account.id);
         const channel = ctx.channels.list().find(item => item.id === id);
         return channel ? { ...channel, enabled: true } : {
-          id, platform, name: account.name, enabled: false, status: "disabled",
+          id, platform, name: account.name, enabled: false, status: "disabled", receiveEnabled: false,
           capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook" },
         };
       });
-    },
-    isDefault(id, conversationId) {
-      const account = read(id);
-      if (!account?.enabled || !account.receive || !platformTypes.includes(account.type)) return false;
-      const { config, type } = account;
-      if (type === "weixin-ilink") return conversationId === config.userId;
-      if (type === "qq-bot") return conversationId === "user:" + config.openid && config.targetType !== "group";
-      if (type === "qq-onebot") return conversationId === "user:" + config.target && config.targetType !== "group";
-      return false;
     },
   };
 }

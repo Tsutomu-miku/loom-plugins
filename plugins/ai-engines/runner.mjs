@@ -3,16 +3,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const envAllowlist = /^(?:PATH|HOME|SHELL|USER|LOGNAME|LANG|LC_[A-Z_]+|TERM|TZ|CODEX_HOME|OPENAI_(?:API_KEY|BASE_URL)|DEEPSEEK_(?:API_KEY|BASE_URL)|(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
+const envAllowlist = /^(?:PATH|HOME|SHELL|USER|LOGNAME|LANG|LC_[A-Z_]+|TERM|TZ|CODEX_HOME|DSH_HOME|OPENAI_(?:API_KEY|BASE_URL)|DEEPSEEK_(?:API_KEY|BASE_URL)|(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
 const toolNames = new Set(["invoke_action", "describe_action", "catalog_list", "get_run", "list_runs"]);
 const fqnPattern = /^[a-z0-9_-]+\.[a-z0-9_-]+$/;
 const sessionId = /^[a-z0-9][a-z0-9-]{5,100}$/i;
 const modelPattern = /^[a-zA-Z0-9._/-]{1,120}$/;
-const dshRestricted = [
-  "tool-plugin-manager", "tool-bash", "tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search",
-  "tool-skill", "tool-agent-team", "tool-subagent-control", "tool-subagent",
-  "tool-subagent-fork", "tool-workflow", "tool-web", "session-log-deepseek",
-];
 
 export function engineEnvironment(env, directory) {
   return {
@@ -21,7 +16,7 @@ export function engineEnvironment(env, directory) {
   };
 }
 
-function codexArgs({ bridge, nativeId, model }) {
+function codexArgs({ bridge, nativeId, model, reasoningEffort }) {
   const args = ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ignore-user-config",
     "-c", 'approval_policy="never"', "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
     "-c", "features.skill_search=false", "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
@@ -39,16 +34,18 @@ function codexArgs({ bridge, nativeId, model }) {
   }
   if (nativeId) args.push("resume", "--json");
   if (model) args.push("--model", model);
+  if (reasoningEffort && /^[a-z0-9_-]{1,32}$/.test(reasoningEffort)) args.push("-c", "model_reasoning_effort=" + JSON.stringify(reasoningEffort));
   if (nativeId) args.push(nativeId);
   return [...args, "-"];
 }
 
-function dshArgs({ bridge, nativeId, model, directory }) {
-  const patch = dshRestricted.map(id => ({ id, disabled: true }));
+function dshArgs({ bridge, nativeId, model, directory, disabled = [] }) {
+  const patch = disabled.map(id => ({ id, disabled: true }));
   if (model) {
     const [prefix, ...name] = model.split("/");
+    if (!name.length) throw new Error("invalid_dsh_model");
     patch.push({ id: "agent-default-model", config: {
-      provider: name.length ? prefix : "deepseek", model: name.length ? name.join("/") : prefix,
+      provider: prefix, model: name.join("/"),
     } });
   }
   if (bridge) patch.push({ id: "mcp-loom", name: "@deepseek-ai/dsh-mcp-client", config: {
@@ -116,23 +113,21 @@ export function createOutputReader(engine) {
   return { state, read };
 }
 
-export async function runEngine({ root, engine, prompt, nativeId, model, bridge, signal, launch = spawn }) {
+export async function runEngine({ root, workdir, engine, prompt, nativeId, model, reasoningEffort, disabled, bridge, signal, launch = spawn }) {
   if (nativeId && !sessionId.test(nativeId)) throw new Error("invalid_engine_session");
   if (model && !modelPattern.test(model)) throw new Error("invalid_model");
   signal.throwIfAborted();
-  const sandbox = join(root, "sandbox");
+  const sandbox = workdir;
   mkdirSync(sandbox, { recursive: true, mode: 0o700 });
   const directory = mkdtempSync(join(root, "engine-"));
   try {
     const env = engineEnvironment(process.env, directory);
-    const options = { bridge, nativeId, model, directory };
+    const options = { bridge, nativeId, model, reasoningEffort, disabled, directory };
     let args;
     if (engine === "codex") {
       Object.assign(env, bridge?.env);
       args = codexArgs(options);
     } else {
-      env.DSH_HOME = join(root, "dsh-state");
-      mkdirSync(env.DSH_HOME, { recursive: true, mode: 0o700 });
       args = dshArgs(options);
     }
 

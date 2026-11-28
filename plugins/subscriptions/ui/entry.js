@@ -53,7 +53,7 @@ export function mountPage(container, ctx) {
       <label class="lm-field"><span class="lm-label" data-label="下次扣费日"></span><input class="lm-input" name="next_charge" required type="date" /></label>
       <button class="lm-btn lm-btn-primary" type="submit" data-label="添加订阅"></button>
     </form>
-    <p class="lm-alert is-error" role="alert" hidden></p>
+    <p class="lm-banner is-error" role="alert" hidden></p>
     <div class="lm-card subscriptions-metrics"></div>
     <div class="lm-table-wrap"><table class="lm-table"><thead><tr><th scope="col" data-label="订阅"></th><th scope="col" data-label="金额"></th><th scope="col" data-label="周期"></th><th scope="col" data-label="下次扣费"></th><th scope="col" data-label="操作"></th></tr></thead><tbody></tbody></table></div>`;
   container.append(root);

@@ -1,0 +1,6 @@
+.lm-memory-actions { margin-top: 8px; }
+.lm-memory-tags { margin-block: 6px; }
+.lm-memory-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-document] textarea { font-family: var(--font-mono); }
+.lm-memory-search .lm-input { width: auto; flex: 1 1 140px; }
+.lm-memory-search .lm-input[name='q'] { flex: 2 1 250px; }

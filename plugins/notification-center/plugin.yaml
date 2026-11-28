@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: notification-center
 name: 通知中心
-version: 0.1.2
+version: 0.2.0
 description: 网页收件箱、顶栏未读提醒与分类路由。
 tags: [notifications]
 provides: [notify]

@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
 import { apply as applyMemory } from "../plugins/memory/host.mjs";
-import { engineEnvironment, createOutputReader } from "../plugins/loom-bot/engine.mjs";
+import { engineEnvironment, createOutputReader } from "../plugins/ai-engines/runner.mjs";
+import { markdown } from "../plugins/loom-bot/ui/markdown.js";
+import { scopedDshConfig } from "../plugins/ai-engines/dsh-models.mjs";
 import { installBot } from "../plugins/loom-bot/host.mjs";
 
 async function fixture(t) {
@@ -18,7 +20,8 @@ async function fixture(t) {
   });
   const ctx = {
     dataDir, config: {}, kv, getService: id => services.get(id),
-    channels: { list: () => [] }, events: { on: (id, listener) => handlers.set(id, listener) },
+    channels: { list: () => [], get: () => ({ capabilities: { receive: true }, receiveEnabled: true }) },
+    engines: { list: () => [], get: () => undefined }, events: { on: (id, listener) => handlers.set(id, listener) },
     provideService: (id, service) => services.set(id, service),
     onDispose: stop => stops.push(stop),
     registerRoute: route => routes.set(route.method + route.path, route.handler),
@@ -66,22 +69,27 @@ test("Bot persists native continuity and memory, switches engine, and serializes
     deliveries.push({ id, ...message });
     return { ok: true };
   };
-  installBot(f.ctx, async request => {
-    invocations.push(request);
+  const engines = ["codex", "any-engine"].map(id => ({ id, supportsMcp: true, status: "ready" }));
+  f.ctx.engines = { list: () => engines, get: id => engines.find(engine => engine.id === id), listModels: async () => [{ id: "dynamic/model" }], async run(engine, request) {
+    if (request.prompt.startsWith("Extract only")) return { ok: true, text: "- 以后使用简洁格式" };
+    invocations.push({ ...request, engine });
     const tools = request.prompt.includes("approval-probe") ? [{ action: "ops.confirm", status: "pending_approval", runId: "run_fixture" }] : [];
-    return { text: "Acknowledged", nativeId: request.engine + "-fixture", tools };
-  });
+    return { ok: true, text: "Acknowledged", nativeSessionId: engine + "-fixture", tools };
+  } };
+  installBot(f.ctx);
   const remembered = await f.action("send_message", { text: "/remember 喜欢无糖燕麦拿铁" });
   const id = remembered.data.sessionId;
   assert.match(remembered.data.reply.content, /已记住/);
   assert.match((await f.action("send_message", { sessionId: id, text: "/memory 燕麦" })).data.reply.content, /无糖燕麦/);
   await f.action("send_message", { sessionId: id, text: "以后使用简洁格式" });
   await f.action("send_message", { sessionId: id, text: "继续 memory probe" });
-  assert.equal(invocations[1].nativeId, "codex-fixture");
-  await f.action("send_message", { sessionId: id, text: "/engine dsh" });
+  assert.equal(invocations[1].nativeSessionId, "codex-fixture");
+  await f.action("send_message", { sessionId: id, text: "/engine any-engine" });
+  await f.action("send_message", { sessionId: id, text: "/model dynamic/model" });
   const approval = await f.action("send_message", { sessionId: id, text: "approval-probe" });
-  assert.equal(invocations[2].engine, "dsh");
-  assert.equal(invocations[2].nativeId, null);
+  assert.equal(invocations[2].engine, "any-engine");
+  assert.equal(invocations[2].model, "dynamic/model");
+  assert.equal(invocations[2].nativeSessionId, null);
   assert.match(invocations[2].prompt, /继续 memory probe/);
   assert.match(invocations[2].prompt, /无糖燕麦/);
   assert.match(approval.data.reply.content, /待人工审批/);
@@ -91,15 +99,16 @@ test("Bot persists native continuity and memory, switches engine, and serializes
   assert.equal((await f.action("send_message", { text: "blocked" }, "agent:plugin:loom-bot")).ok, false);
   assert.equal(revoked, 4);
 
-  await f.call("PUT/settings", { enabledChannels: ["weixin:one", "qq:other"], allowedSenders: ["user-id"] });
+  await f.call("PUT/settings", { enabledChannels: ["telegram:one"], allowedSenders: ["user-id"] });
   const inbound = f.handlers.get("channel.message.received");
-  const message = { platform: "weixin", channelId: "weixin:one", senderId: "stranger", conversationId: "conversation", text: "blocked" };
+  const message = { platform: "telegram", channelId: "telegram:one", senderId: "stranger", conversationId: "conversation", text: "blocked" };
   inbound({ payload: message });
-  assert.equal(f.kv.get("denied").count, 1);
+  assert.equal(f.kv.get("diagnostic:telegram:one").rejected, 1);
   for (const messageId of ["first", "second"]) inbound({ payload: { ...message, senderId: "user-id", messageId, contextToken: "context" } });
   for (let i = 0; i < 50 && deliveries.length < 2; i++) await pause(10);
   assert.deepEqual(deliveries.map(item => item.replyTo), ["first", "second"]);
   assert.equal(deliveries[0].contextToken, "context");
+  assert.ok(f.kv.get("diagnostic:telegram:one").reply);
   assert.equal((await f.action("list_sessions", {})).data.sessions.filter(item => item.source === "channel").length, 1);
 });
 
@@ -116,4 +125,26 @@ test("missing memory degrades, and runner output captures only safe MCP metadata
   } }));
   assert.equal(state.tools[0].status, "pending_approval");
   assert.doesNotMatch(JSON.stringify(state.tools), /not-retained/);
+});
+
+test("DSH discovery uses the configured provider and inherited credential home", () => {
+  const raw = "- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: deepseek-flash\n- id: tool-bash\n- id: tool-executor-native\n- id: injected-server\n  name: '@deepseek-ai/dsh-mcp-client'\n";
+  const { models, disabled } = scopedDshConfig(raw);
+  assert.equal(models[0].id, "deepseek-official/deepseek-flash");
+  assert.equal(models[0].isDefault, true);
+  assert.deepEqual(disabled, ["tool-bash", "injected-server"]);
+  const env = engineEnvironment({ HOME: "/profile", DSH_HOME: "/persistent", MULTICA_TOKEN: "fixture" }, "/temp");
+  assert.equal(env.DSH_HOME, "/persistent");
+  assert.equal(env.MULTICA_TOKEN, undefined);
+});
+
+test("assistant markdown escapes hostile markup and preserves ordinary content", () => {
+  const body = "<img src=x onerror=alert(1)>\n# Hello\n\nsaved\n- **one**\n- [good](https://example.test/a)\n[bad](javascript:alert)\n" +
+    "\x60\x60\x60html\n<script>alert(1)</script>\n\x60\x60\x60";
+  const rendered = markdown(body);
+  assert.match(rendered, /<h2>Hello<\/h2>/);
+  assert.match(rendered, /<p>saved<\/p>/);
+  assert.match(rendered, /<li><strong>one<\/strong><\/li>/);
+  assert.match(rendered, /href="https:\/\/example\.test\/a"/);
+  assert.doesNotMatch(rendered, /<img|<script|href="javascript:/);
 });

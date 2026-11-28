@@ -196,11 +196,12 @@ test("unified channel migration preserves account IDs and routing", async () => 
     const listed = (await unified.actions.get("list").handler({ input: {} })).data.channels;
     assert.deepEqual(listed.map(item => [item.id, item.status]), [["weixin:offline-id", "disabled"], ["qq:same-id", "ready"]]);
     assert.equal(unified.routes.get("POST/qq/events/:id").signedWebhook({ id: "same-id" }), original.config.signingSecret);
-    assert.equal(world.services.get("channel-defaults").matches("qq:same-id", "user:42", "42"), true);
-    assert.equal(world.services.get("channel-defaults").matches("qq:same-id", "group:42", "42"), false);
+    assert.equal(world.services.has("channel-defaults"), false);
+    assert.equal(listed.find(item => item.id === "qq:same-id").receiveEnabled, true);
     await unified.call("POST/qq/events/:id", { post_type: "message", message_type: "private",
       user_id: 42, self_id: 7, message_id: 19, raw_message: "hello" }, { id: "same-id" });
     assert.equal(world.events[0].channelId, "qq:same-id");
+    assert.equal(world.events[0].isDefaultConversation, true);
     assert.equal((await unified.actions.get("test").handler({ input: { channelId: "qq:same-id" } })).ok, true);
     await center.call("PUT/preferences", { desktop: false, runFailed: false, approvalRequested: true, cooldown: 60,
       quietStart: "", quietEnd: "", rules: [{ category: "ops", minimum: "info", channels: ["qq:same-id"] }] });
@@ -213,4 +214,40 @@ test("unified channel migration preserves account IDs and routing", async () => 
     });
     assert.equal((await center.call("GET/inbox")).body.unread, 1);
   } finally { unified.close(); center.close(); }
+});
+
+test("WeChat activation enables inbound polling for a previously paused binding", async t => {
+  const world = fixture(), provider = world.plugin("channels");
+  provider.ctx.kv.set("channel:paused", { id: "paused", enabled: true, name: "WeChat", type: "weixin-ilink", receive: false,
+    config: { token: "fixture", userId: "paired", context: "context" } });
+  installChannelProvider(provider.ctx, "weixin", {
+    async receiveWeixin(_config, signal) { await delay(60000, undefined, { signal }); },
+  }, "/weixin");
+  provider.start();
+  t.after(provider.close);
+  assert.equal(provider.ctx.channels.list()[0].receiveEnabled, false);
+  await provider.call("POST/weixin/weixin/:id/activate", {}, { id: "paused" }, {}, AbortSignal.timeout(25));
+  assert.equal(provider.ctx.channels.list()[0].receiveEnabled, true);
+});
+
+test("custom notification categories route using the configured local time zone", async () => {
+  const world = fixture(), center = world.plugin("center");
+  let attempted = 0;
+  installNotificationCenter(center.ctx, () => Date.parse("2026-11-28T16:30:00Z"));
+  installChannelProvider(center.ctx, "webhook", { deliver: async () => { attempted++; return "ok"; } });
+  center.start();
+  try {
+    const { body: { channelId } } = await center.call("POST/channels", { name:"local", type:"generic-webhook", enabled:true,
+      config:{ url:"http://127.0.0.1:31888" } });
+    const { body: { settings } } = await center.call("GET/preferences");
+    const prefs = { ...settings, quietZone: "Asia/Shanghai", quietStart: "00:00", quietEnd: "07:00",
+      rules: [{ minimum: "warn", category: "calendar", channels: [channelId] }] };
+    assert.equal((await center.call("PUT/preferences", prefs)).body.ok, true);
+    const notify = world.services.get("notify");
+    await notify.send({ title:"Quiet", body:"", category:"calendar", level: "warn" });
+    assert.equal(attempted, 0);
+    await notify.send({ title:"Urgent", body:"", category:"calendar", level: "error" });
+    assert.equal(attempted, 1);
+    assert.ok((await center.call("GET/preferences")).body.categories.includes("calendar"));
+  } finally { center.close(); }
 });

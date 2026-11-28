@@ -15,7 +15,7 @@ const allowedUrl = value => typeof value === "string" && value.length <= 400 &&
   !/[\u0000-\u0020\\]/.test(value) && (/^\/(?!\/)/.test(value) || /^https:\/\//i.test(value));
 
 function quiet(settings, date) {
-  const minute = date.toISOString().slice(11, 16);
+  const minute = new Intl.DateTimeFormat("en-GB", { timeZone: settings.quietZone ?? "UTC", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
   const { quietStart: start, quietEnd: end } = settings;
   if (!start || !end || start === end) return false;
   return start < end ? minute >= start && minute < end : minute >= start || minute < end;
@@ -61,6 +61,11 @@ function parseSettings(input) {
   }
   if (!Number.isInteger(input.cooldown) || input.cooldown < 0 || input.cooldown > 3600) throw new Error("invalid_settings");
   if (!Array.isArray(input.rules) || input.rules.length > 32) throw new Error("invalid_rules");
+  if (input.quietZone !== undefined) {
+    if (typeof input.quietZone !== "string" || input.quietZone.length > 80) throw new Error("invalid_settings");
+    try { values.quietZone = new Intl.DateTimeFormat("en", { timeZone: input.quietZone }).resolvedOptions().timeZone; }
+    catch { throw new Error("invalid_settings"); }
+  }
   values.cooldown = input.cooldown;
   values.rules = input.rules.map(rule => {
     if (!isObject(rule) || (rule.category !== "*" && !validCategory(rule.category)) || !levels.includes(rule.minimum) ||
@@ -208,7 +213,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
   // The sample action is confined to the web inbox, including when delivery rules are configured.
   route("POST", "/test", () => notify({ title: "Loom 测试通知", body: "网页收件箱与顶栏铃铛已就绪。",
     level: "info", category: "system", source: "Loom", channels: [] }));
-  route("GET", "/preferences", () => ({ settings: settings(), channels: ctx.channels.list() }));
+  route("GET", "/preferences", () => ({ settings: settings(), channels: ctx.channels.list(), categories: snapshot().categories }));
   route("PUT", "/preferences", ({ body }) => {
     const updated = parseSettings(body);
     if (settings().legacyBoardMuted) updated.legacyBoardMuted = true;

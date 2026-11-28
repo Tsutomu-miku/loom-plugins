@@ -14,6 +14,8 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 }[char]));
 
 export function mount(container, sdk) {
+  const style = document.createElement("link");
+  style.rel = "stylesheet"; style.href = new URL("./style.css", import.meta.url).href; document.head.append(style);
   let tab = "core", core, daily = [], results = [], searched = false, status = "", verify = null;
   let search = { q: "", source: "", tags: "" }, timer, revision = 0;
   const t = key => translations[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
@@ -25,17 +27,17 @@ export function mount(container, sdk) {
   function items(rows, empty, remove = false) {
     if (!rows.length) return '<p class="lm-empty">' + esc(t(empty)) + '</p>';
     return rows.map(item =>
-      '<article class="lm-row"><div class="lm-row-main"><strong>' + esc(item.title) + '</strong><div class="lm-actions" style="margin-block:6px">' +
+      '<article class="lm-row"><div class="lm-row-main"><strong>' + esc(item.title) + '</strong><div class="lm-actions lm-memory-tags">' +
       [item.date, item.source, ...item.tags, item.score !== undefined ? t("rank") + " " + item.score.toFixed(2) : null]
         .filter(Boolean).map(label => '<span class="lm-badge">' + esc(label) + '</span>').join("") +
-      '</div><div style="white-space:pre-wrap;overflow-wrap:anywhere">' + esc(item.content) + '</div></div>' +
+      '</div><div class="lm-memory-text">' + esc(item.content) + '</div></div>' +
       (remove ? button("remove", 'data-remove="' + esc(item.id) + '"', "lm-btn-sm") : "") + '</article>').join("");
   }
   function quickNote() {
     return '<form class="lm-card" data-add><div class="lm-card-head"><h2>' + esc(t("add")) + '</h2></div>' +
       '<textarea name="content" class="lm-textarea" rows="2" maxlength="4000" required aria-label="' + esc(t("placeholder")) +
-      '" placeholder="' + esc(t("placeholder")) + '" style="width:100%"></textarea>' +
-      '<div class="lm-actions" style="margin-top:8px"><label class="lm-actions">' + esc(t("target")) +
+      '" placeholder="' + esc(t("placeholder")) + '"></textarea>' +
+      '<div class="lm-actions lm-memory-actions"><label class="lm-actions">' + esc(t("target")) +
       '<select class="lm-select" name="target">' + [tab === "daily" ? "daily" : "memory", ...(tab === "daily" ? ["memory", "user"] : ["user", "daily"])]
         .map(key => '<option value="' + key + '">' + esc(t(key)) + '</option>').join("") +
       '</select></label><input class="lm-input" name="tags" placeholder="' + esc(t("tags")) + '" aria-label="' + esc(t("tags")) +
@@ -43,19 +45,18 @@ export function mount(container, sdk) {
   }
   function panel() {
     if (tab === "daily") return quickNote() + '<section class="lm-card lm-list">' + items(daily, "empty", true) + '</section>';
-    if (tab === "search") return '<form class="lm-card lm-actions" data-search>' +
-      ["q", "source", "tags"].map(key => '<input class="lm-input" style="width:auto;flex:' +
-        (key === "q" ? "2 1 260px" : "1 1 137px") + '" name="' + key + '" aria-label="' + esc(t(key === "q" ? "query" : key)) +
+    if (tab === "search") return '<form class="lm-card lm-actions lm-memory-search" data-search>' +
+      ["q", "source", "tags"].map(key => '<input class="lm-input" name="' + key + '" aria-label="' + esc(t(key === "q" ? "query" : key)) +
         '" placeholder="' + esc(t(key === "q" ? "query" : key)) + '" value="' + esc(search[key]) + '">').join("") +
       '<button class="lm-btn lm-btn-primary">' + esc(t("search")) + '</button></form><section class="lm-card lm-list" data-results>' +
       items(results, searched ? "none" : "type") + '</section>';
-    return ["user", "memory"].map(target =>
+    return '<div class="lm-grid-2">' + ["user", "memory"].map(target =>
       '<form class="lm-card" data-document="' + target + '"><div class="lm-card-head"><h2>' +
       (target === "user" ? "USER.md" : "MEMORY.md") + ' · ' + esc(t(target)) + '</h2><small data-count>' +
       (core?.[target]?.length ?? 0) + '</small></div><textarea class="lm-textarea" aria-label="' + esc(t(target)) +
-      '" name="content" style="width:100%;font-family:var(--font-mono)" rows="6"' + (core ? "" : " disabled") + '>' +
-      esc(core?.[target]) + '</textarea><div class="lm-actions" style="margin-top:8px"><button class="lm-btn lm-btn-primary"' +
-      (core ? "" : " disabled") + '>' + esc(t("save")) + '</button></div></form>').join("") + quickNote();
+      '" name="content" rows="11"' + (core ? "" : " disabled") + '>' +
+      esc(core?.[target]) + '</textarea><div class="lm-actions lm-memory-actions"><button class="lm-btn lm-btn-primary"' +
+      (core ? "" : " disabled") + '>' + esc(t("save")) + '</button></div></form>').join("") + "</div>" + quickNote();
   }
   async function refresh() {
     if (tab === "daily") daily = (await call("daily")).items;
@@ -75,10 +76,10 @@ export function mount(container, sdk) {
   function render() {
     if (sdk.signal.aborted) return;
     container.innerHTML = '<section class="lm-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
-      '</h1><p class="lm-subtitle">' + esc(t("about")) + '</p></div></header><nav class="lm-actions" aria-label="' + esc(t("title")) + '">' +
-      ["core", "daily", "search"].map(key => button(key, 'data-tab="' + key + '" aria-pressed="' + String(key === tab) + '"',
-        key === tab ? "lm-btn-primary" : "")).join("") +
-      '</nav><div role="status"' + (status ? "" : " hidden") + '>' + esc(t(status)) + '</div>' + panel() +
+      '</h1><p class="lm-subtitle">' + esc(t("about")) + '</p></div></header><nav class="lm-tabs" aria-label="' + esc(t("title")) + '">' +
+      ["core", "daily", "search"].map(key => '<button type="button" class="lm-tab" data-tab="' + key +
+        '" aria-pressed="' + String(key === tab) + '">' + esc(t(key)) + '</button>').join("") +
+      '</nav><div class="lm-banner ' + (["saved", "removed", "duplicate"].includes(status) ? "is-ok" : "is-error") + '" role="status"' + (status ? "" : " hidden") + '>' + esc(t(status)) + '</div>' + panel() +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + esc(t("remove")) +
       '</h2></div><div class="lm-dialog-body">' + esc(t("confirm")) + '</div><div class="lm-dialog-foot">' +
       '<button value="cancel" class="lm-btn">' + (sdk.locale === "en" ? "Cancel" : "取消") + '</button>' +
@@ -130,5 +131,5 @@ export function mount(container, sdk) {
   const off = sdk.onLocaleChange(render);
   render();
   refresh().catch(error);
-  return () => { off(); clearTimeout(timer); container.replaceChildren(); };
+  return () => { off(); clearTimeout(timer); style.remove(); container.replaceChildren(); };
 }

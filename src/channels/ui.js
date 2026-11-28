@@ -4,7 +4,11 @@ const copy = {
   weixinTitle: ["微信渠道", "WeChat channel"],
   qqTitle: ["QQ 渠道", "QQ channel"],
   webhookTitle: ["Webhook 渠道", "Webhook channels"],
-  receive: ["接收入站消息", "Receive inbound messages"],
+  receive: ["入站接收", "Receive messages"],
+  listening: ["正在监听入站", "Listening for messages"],
+  receiveOff: ["未开启入站", "Receiving is off"],
+  waitingReceive: ["正在连接", "Connecting"],
+  mainTitle: ["通信渠道", "Channels"],
   signingSecret: ["OneBot 上报签名密钥", "OneBot event signing secret"],
   onebotHint: ["将下方上报地址填入 OneBot，配置相同的签名密钥。", "Configure the reporting URL and the same signing secret in OneBot."],
   weak_signing_secret: ["签名密钥至少 16 个字符", "Use a signing secret of at least 16 characters"],
@@ -113,7 +117,7 @@ function mountProvider(container, sdk, platform) {
       const node = dialog.querySelector("[data-feedback]");
       node.textContent = value ? t(value) : "";
       node.hidden = !value;
-      node.className = error ? "lm-alert is-error" : "lm-help";
+      node.className = error ? "lm-banner is-error" : "lm-help";
     };
     return { dialog, signal: controller.signal, feedback };
   }
@@ -123,7 +127,7 @@ function mountProvider(container, sdk, platform) {
       ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${typeOptions.map(type => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
       <div data-fields class="ntf-fields"></div>
       <div class="lm-check-row">
-      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${existing?.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${(existing?.receive ?? platform === "weixin") ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
       </div>
       </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
@@ -289,24 +293,24 @@ function mountProvider(container, sdk, platform) {
     if (sdk.signal.aborted) return;
     const section = container.querySelector(".loom-notify") ?? container.appendChild(document.createElement("section"));
     section.className = "loom-notify lm-page";
-    const state = message ? `<p role="status" class="lm-alert ${messageError ? "is-error" : "is-info"}">${escape(t(message))}</p>` : "";
+    const state = message ? `<p role="status" class="lm-banner ${messageError ? "is-error" : "is-info"}">${escape(t(message))}</p>` : "";
     if (!data) {
-      section.innerHTML = `<h1 class="lm-title">${escape(t(platform + "Title"))}</h1>${state || `<p>${escape(t("loading"))}</p>`}`;
+      section.innerHTML = `${state || `<p>${escape(t("loading"))}</p>`}`;
       return;
     }
-    section.innerHTML = `<header class="lm-page-head"><h1 class="lm-title">${escape(t(platform + "Title"))}</h1>${button("add", "data-add", "lm-btn-primary")}</header>
-      <p class="lm-subtitle">${escape(t("multiPurpose"))}</p>
-      ${state}<section class="lm-card"><h2 class="lm-card-head">${escape(t("channels"))}</h2>
+    section.innerHTML = `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
       ${data.channels.map(item => `<article class="lm-row" data-id="${item.id}">
         <div class="lm-row-main"><strong>${escape(item.name)}</strong>
           <p class="lm-help">${escape(typeTitle(item.type))}
           · ${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}
-          ${item.connection === "connecting" ? " · " + escape(t("connecting")) : ""}</p>
+          ${platform !== "webhook" ? " · " + escape(t(!item.receive ? "receiveOff" : item.connection === "ready" || item.type === "qq-onebot" ? "listening" : "waitingReceive")) : ""}</p>
+          ${item.receiveError ? `<p class="lm-help">${escape(t(item.receiveError))}</p>` : ""}
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin+item.endpoint)}</code>` : ""}
           ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} · ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} · ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} · ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}
         </div>
         <div class="lm-actions">
+          ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
           ${item.type === "weixin-ilink" ? button(item.bound ? "weixinRebind" : "weixinBind", "data-weixin") : ""}
           ${item.type === "weixin-ilink" && item.bound ? button("weixinActivate", "data-activate") + button("unbind", "data-unbind") : ""}
           ${item.type === "qq-bot" ? button("qqBind", "data-qq") : ""}
@@ -317,6 +321,12 @@ function mountProvider(container, sdk, platform) {
     section.querySelector("[data-add]").onclick = () => editChannel();
     for (const row of section.querySelectorAll("[data-id]")) {
       const item = data.channels.find(channel => channel.id === row.dataset.id);
+      const receive = row.querySelector("[data-receive]");
+      if (receive) receive.onchange = async () => {
+        receive.disabled = true;
+        try { await call("channels/" + item.id + "/receive", "PATCH", { receive: receive.checked }); await refresh(); }
+        catch (failure) { receive.checked = item.receive; report(failure); }
+      };
       for (const [selector, handler] of Object.entries({
         "[data-edit]": () => editChannel(item),
         "[data-weixin]": () => bindWeixin(item.id),
@@ -355,13 +365,18 @@ export function mount(container, sdk) {
   style.href = new URL("./style.css", import.meta.url).href;
   document.head.append(style);
   const tabs = document.createElement("div");
-  tabs.className = "lm-actions";
+  tabs.className = "lm-tabs";
   tabs.setAttribute("role", "group");
   const panel = document.createElement("div");
-  panel.style.marginTop = "14px";
-  container.replaceChildren(tabs, panel);
+  const page = document.createElement("section");
+  page.className = "lm-page";
+  const header = document.createElement("header"), title = document.createElement("h1"), subtitle = document.createElement("p");
+  title.className = "lm-title"; subtitle.className = "lm-subtitle";
+  header.append(title, subtitle); page.append(header, tabs, panel); container.replaceChildren(page);
   let platform, dispose, controller;
   function show(next) {
+    const language = sdk.locale === "en" ? 1 : 0;
+    title.textContent = copy.mainTitle[language]; subtitle.textContent = copy.multiPurpose[language];
     if (next !== platform) {
       controller?.abort();
       dispose?.();
@@ -371,7 +386,7 @@ export function mount(container, sdk) {
     }
     tabs.replaceChildren(...Object.entries({ weixin: sdk.locale === "en" ? "WeChat" : "微信", qq: "QQ", webhook: "Webhook" }).map(([kind, label]) => {
       const button = document.createElement("button");
-      button.className = kind === platform ? "lm-btn lm-btn-primary" : "lm-btn";
+      button.className = "lm-tab";
       button.type = "button";
       button.textContent = label;
       button.setAttribute("aria-pressed", String(kind === platform));

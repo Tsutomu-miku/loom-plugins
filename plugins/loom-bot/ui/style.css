@@ -1,9 +1,13 @@
 .loom-bot-chat {
   display: grid;
-  grid-template-columns: minmax(170px, 235px) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: 248px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
-.loom-bot-sessions, .loom-bot-conversation { min-height: 480px; }
+.loom-bot-sessions, .loom-bot-conversation { min-height: 0; border-radius: 0; border-width: 0; }
+.loom-bot-sessions { overflow: auto; border-right-width: 1px; }
+.loom-bot-conversation { background: var(--bg-surface); }
 .loom-bot-sessions .lm-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .loom-bot-session {
   display: flex;
@@ -38,15 +42,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.loom-bot-conversation [data-engine] { width: auto; }
+.loom-bot-conversation :is([data-engine], [data-model]) { width: auto; max-width: 190px; }
 .loom-bot-messages {
   flex: 1;
   display: grid;
   align-content: start;
   gap: 14px;
   overflow: auto;
-  max-height: min(58vh, 680px);
-  min-height: 325px;
+  min-height: 0;
 }
 .loom-bot-message {
   min-width: 0;
@@ -61,12 +64,20 @@
   max-width: 88%;
   background: var(--bg-selected);
 }
-.loom-bot-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 5px; }
+.loom-bot-text { margin-top: 5px; }
 .loom-bot-tools { margin-top: 10px; color: var(--text-secondary); }
 .loom-bot-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; margin-top: 14px; }
 .loom-bot-wide { width: 100%; }
-.loom-bot-settings { display: grid; gap: 10px; }
+.loom-bot-settings { display: grid; gap: 12px; }
+.loom-bot-workspace > .lm-page-head { padding: 16px 20px 6px; }
+.loom-bot-workspace > :is(.lm-tabs, .lm-banner) { padding-inline: 20px; }
+.loom-bot-workspace > .lm-banner { margin: 8px 20px; }
+.loom-bot-panel { min-height: 0; flex: 1; overflow: auto; padding: 16px 20px; display: grid; align-content: start; gap: 14px; }
+.loom-bot-form-actions { margin-top: 8px; }
+.loom-bot-diagnostics { display: grid; gap: 5px; margin-bottom: 0; }
+.loom-bot-diagnostics > div { display: flex; gap: 8px; flex-wrap: wrap; color: var(--text-secondary); }
+.loom-bot-diagnostics dd { margin: 0; }
 @media (max-width: 720px) {
-  .loom-bot-chat { grid-template-columns: minmax(0, 1fr); }
-  .loom-bot-sessions { min-height: auto; }
+  .loom-bot-chat { grid-template-columns: minmax(130px, 29%) minmax(0, 1fr); }
+  .loom-bot-conversation { padding: 10px; }
 }

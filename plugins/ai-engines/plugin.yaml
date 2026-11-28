@@ -1,0 +1,14 @@
+api_version: hub-plugin/v1
+id: ai-engines
+name: AI 引擎
+version: 0.1.0
+description: 从本机发现 AI 引擎、模型与推理档位，并提供统一执行能力。
+tags: [ai]
+host: { entry: ./host.mjs }
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: ai-engines.nav, label: AI 引擎, group: AI 协作, route: /p/ai-engines, icon: Cpu, order: 35 }
+    - { slot: page, id: ai-engines.page, label: AI 引擎, route: /p/ai-engines, export: mount }

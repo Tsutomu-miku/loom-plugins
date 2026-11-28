@@ -9,6 +9,7 @@
 | `subscriptions` | 管理订阅和续费 |
 | `notification-center` | 网页收件箱、顶栏铃铛、分类聚合与外部投递规则 |
 | `channels` | 微信 iLink、QQ Bot / OneBot 与 Webhook 统一收发 |
+| `ai-engines` | 本机 AI 引擎、模型目录与隔离执行 |
 | `memory` | Markdown 核心记忆、情景日志与中文全文检索 |
 | `loom-bot` | Codex / DSH 连续对话、渠道接管与受控 Loom MCP |
 

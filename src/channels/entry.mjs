@@ -8,14 +8,6 @@ export function installChannels(ctx, transport) {
   const platforms = new Map(Object.keys(providers).map(platform => [
     platform, installChannelProvider(ctx, platform, transport, "/" + platform),
   ]));
-  ctx.provideService("channel-defaults", {
-    matches(channelId, conversationId, senderId) {
-      const [platform, id] = channelId.split(":");
-      return conversationId.endsWith(":" + senderId) || conversationId === senderId
-        ? platforms.get(platform)?.isDefault(id, conversationId) === true
-        : false;
-    },
-  });
   const channel = { type: "string", pattern: "^(weixin|qq|webhook):[a-z0-9-]+$" };
   const schema = (properties, required = []) => ({
     type: "object", additionalProperties: false, properties, required,

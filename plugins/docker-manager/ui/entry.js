@@ -589,7 +589,7 @@ export function mountPage(root, ctx) {
         node(
           "small",
           t("previous") + " " + short(row.previousVersion),
-          "dm-muted",
+          "lm-banner is-error",
         ),
       );
     const progress = node("td");
@@ -700,7 +700,7 @@ export function mountPage(root, ctx) {
     );
     page.replaceChildren(head, filters);
     if (busy === "check_updates")
-      page.append(node("p", t("loading"), "dm-muted"));
+      page.append(node("p", t("loading"), "lm-banner is-info"));
     if (loadError)
       page.append(
         node(
@@ -709,7 +709,7 @@ export function mountPage(root, ctx) {
           "dm-muted",
         ),
       );
-    if (!loaded && !loadError) page.append(node("p", t("loading"), "dm-muted"));
+    if (!loaded && !loadError) page.append(node("p", t("loading"), "lm-banner is-info"));
     if (activeSearch) {
       input.focus();
       try {
