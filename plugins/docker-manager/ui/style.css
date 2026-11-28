@@ -39,7 +39,12 @@
 .docker-simple .dm-col-actions { width: 25%; }
 
 .docker-simple .dm-grid code {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   font: var(--text-xs) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .docker-simple .dm-grid .lm-badge {
