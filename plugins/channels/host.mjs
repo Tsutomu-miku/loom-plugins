@@ -774,6 +774,20 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     }
   });
   return {
+    list() {
+      return accounts().map((account) => {
+        const id = advertised(account.id);
+        const channel = ctx.channels.list().find((item) => item.id === id);
+        return channel ? { ...channel, enabled: true } : {
+          id,
+          platform,
+          name: account.name,
+          enabled: false,
+          status: "disabled",
+          capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook" }
+        };
+      });
+    },
     isDefault(id, conversationId) {
       const account = read2(id);
       if (!account?.enabled || !account.receive || !platformTypes.includes(account.type)) return false;
@@ -835,7 +849,7 @@ function installChannels(ctx, transport) {
     ["list", "\u5217\u51FA\u901A\u4FE1\u6E20\u9053", "read", schema({}), () => ({
       ok: true,
       summary: "channels",
-      data: { channels: ctx.channels.list() }
+      data: { channels: [...platforms.values()].flatMap((provider) => provider.list()) }
     })],
     ["send", "\u53D1\u9001\u6E20\u9053\u6D88\u606F", "write", schema({
       channelId: channel,

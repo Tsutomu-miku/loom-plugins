@@ -418,6 +418,16 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     },
   });
   return {
+    list() {
+      return accounts().map(account => {
+        const id = advertised(account.id);
+        const channel = ctx.channels.list().find(item => item.id === id);
+        return channel ? { ...channel, enabled: true } : {
+          id, platform, name: account.name, enabled: false, status: "disabled",
+          capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook" },
+        };
+      });
+    },
     isDefault(id, conversationId) {
       const account = read(id);
       if (!account?.enabled || !account.receive || !platformTypes.includes(account.type)) return false;

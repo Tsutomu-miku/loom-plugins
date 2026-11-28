@@ -174,8 +174,11 @@ test("unified channel migration preserves account IDs and routing", async () => 
     config: { url: "http://localhost:30303", target: "42", signingSecret: "legacy-token-private" },
     seen: ["18"], contexts: [] };
   world.store("channel-qq").set("channel:same-id", original);
-  assert.deepEqual(migrateChannels(world.store), { accounts: 1 });
-  assert.deepEqual(migrateChannels(world.store), { accounts: 1 });
+  world.store("channel-weixin").set("channel:offline-id", {
+    id: "offline-id", name: "Disabled WeChat", type: "weixin-ilink", enabled: false, config: {},
+  });
+  assert.deepEqual(migrateChannels(world.store), { accounts: 2 });
+  assert.deepEqual(migrateChannels(world.store), { accounts: 2 });
   const unified = world.plugin("channels"), center = world.plugin("notification-center");
   const captured = [];
   installChannels(unified.ctx, { deliver: async (account, message) => {
@@ -189,7 +192,9 @@ test("unified channel migration preserves account IDs and routing", async () => 
     const account = (await unified.call("GET/qq/settings")).body.channels[0];
     assert.equal(account.channelId, "qq:same-id");
     assert.doesNotMatch(JSON.stringify(account), /legacy-token-private/);
-    assert.equal((await unified.call("GET/weixin/settings")).body.channels.length, 0);
+    assert.equal((await unified.call("GET/weixin/settings")).body.channels.length, 1);
+    const listed = (await unified.actions.get("list").handler({ input: {} })).data.channels;
+    assert.deepEqual(listed.map(item => [item.id, item.status]), [["weixin:offline-id", "disabled"], ["qq:same-id", "ready"]]);
     assert.equal(unified.routes.get("POST/qq/events/:id").signedWebhook({ id: "same-id" }), original.config.signingSecret);
     assert.equal(world.services.get("channel-defaults").matches("qq:same-id", "user:42", "42"), true);
     assert.equal(world.services.get("channel-defaults").matches("qq:same-id", "group:42", "42"), false);

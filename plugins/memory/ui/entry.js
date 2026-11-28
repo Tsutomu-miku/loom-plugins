@@ -44,7 +44,8 @@ export function mount(container, sdk) {
   function panel() {
     if (tab === "daily") return quickNote() + '<section class="lm-card lm-list">' + items(daily, "empty", true) + '</section>';
     if (tab === "search") return '<form class="lm-card lm-actions" data-search>' +
-      ["q", "source", "tags"].map(key => '<input class="lm-input" name="' + key + '" aria-label="' + esc(t(key === "q" ? "query" : key)) +
+      ["q", "source", "tags"].map(key => '<input class="lm-input" style="width:auto;flex:' +
+        (key === "q" ? "2 1 260px" : "1 1 137px") + '" name="' + key + '" aria-label="' + esc(t(key === "q" ? "query" : key)) +
         '" placeholder="' + esc(t(key === "q" ? "query" : key)) + '" value="' + esc(search[key]) + '">').join("") +
       '<button class="lm-btn lm-btn-primary">' + esc(t("search")) + '</button></form><section class="lm-card lm-list" data-results>' +
       items(results, searched ? "none" : "type") + '</section>';

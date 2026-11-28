@@ -22,7 +22,7 @@ export function installChannels(ctx, transport) {
   });
   const actions = [
     ["list", "列出通信渠道", "read", schema({}), () => ({
-      ok: true, summary: "channels", data: { channels: ctx.channels.list() },
+      ok: true, summary: "channels", data: { channels: [...platforms.values()].flatMap(provider => provider.list()) },
     })],
     ["send", "发送渠道消息", "write", schema({
       channelId: channel, title: { type: "string", maxLength: 120 },
