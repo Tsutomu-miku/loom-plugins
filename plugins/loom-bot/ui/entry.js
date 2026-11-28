@@ -3,6 +3,7 @@ import { markdown } from "./markdown.js";
 const words = {
   chat: ["对话", "Chat"], persona: ["人设与指令", "Persona and commands"], security: ["渠道与安全", "Channels and safety"],
   title: ["Loom Bot", "Loom Bot"], about: ["延续网页、微信和 QQ 对话，按需要调用已装插件。", "Continue conversations across web, WeChat and QQ and use installed plugins."],
+  switching: ["正在切换引擎…", "Changing engine…"],
   add: ["新建对话", "New conversation"], empty: ["选一个对话，或新建一个开始聊天。", "Select or create a conversation."],
   message: ["输入消息", "Message"], send: ["发送", "Send"], stop: ["停止", "Stop"], working: ["正在生成回复…", "Writing a reply…"],
   archive: ["归档记忆并开新会话", "Archive memories and start fresh"], remove: ["删除对话", "Delete conversation"],
@@ -56,7 +57,7 @@ export function mount(container, sdk) {
   style.href = new URL("./style.css", import.meta.url).href;
   document.head.append(style);
   let view = "chat", notice = "", sessions = [], active, thread, settingsData, version = 0;
-  const sending = new Set();
+  const sending = new Set(), configuring = new Set();
   const drafts = new Map(), models = new Map();
   let engines = [];
   const t = key => words[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
@@ -100,7 +101,8 @@ export function mount(container, sdk) {
   }
   function chat() {
     const selected = thread?.session?.id === active ? thread?.session : undefined;
-    const busy = active && (sending.has(active) || thread?.busy);
+    const changing = active && configuring.has(active);
+    const busy = active && (sending.has(active) || thread?.busy || changing);
     return '<div class="loom-bot-chat"><aside class="lm-card loom-bot-sessions"><div class="lm-card-head">' +
       btn("add", "data-create", "lm-btn-primary") + '</div><div class="lm-list">' +
       sessions.map(session => '<button class="loom-bot-session" data-session="' + escape(session.id) + '" aria-pressed="' +
@@ -114,10 +116,10 @@ export function mount(container, sdk) {
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
         btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm") + '</div></div>' +
         '<div class="loom-bot-messages">' + thread.messages.map(renderMessage).join("") +
-        (busy ? '<p class="lm-banner is-info" role="status">' + h("working") + '</p>' : "") + '</div>' +
+        (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div>' +
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
-        '</textarea><div class="lm-actions">' + (busy ? btn("stop", "data-stop") : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
+        '</textarea><div class="lm-actions">' + (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
         '</div></form>' : '<p class="lm-empty">' + h("empty") + '</p>') + '</section></div>';
   }
   function settingsPanel() {
@@ -185,7 +187,7 @@ export function mount(container, sdk) {
   }
   async function send(text) {
     const id = active;
-    if (!id || sending.has(id) || !text.trim()) return;
+    if (!id || configuring.has(id) || sending.has(id) || !text.trim()) return;
     sending.add(id);
     drafts.delete(id);
     notice = "";
@@ -244,7 +246,17 @@ export function mount(container, sdk) {
     }
     const engine = container.querySelector("[data-engine]");
     const model = container.querySelector("[data-model]");
-    const change = (engine, model) => query(sessionPath(active) + "/engine", "PATCH", { engine, model }).then(() => loadChat()).catch(error);
+    const change = async (engine, model) => {
+      const id = active;
+      if (!id || configuring.has(id)) return;
+      configuring.add(id);
+      render();
+      try {
+        await query(sessionPath(id) + "/engine", "PATCH", { engine, model });
+        await loadChat(active);
+      } catch (failure) { error(failure); }
+      finally { configuring.delete(id); render(); }
+    };
     if (engine) engine.onchange = () => change(engine.value, "");
     if (model) model.onchange = () => change(engine.value, model.value);
     bind("[data-refresh-chat]", async () => { await loadModels(engine.value, true); render(); });
