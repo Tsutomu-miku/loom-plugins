@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+import { createTransport } from "../src/channels/transport.mjs";
+import { installChannelProvider } from "../src/channels/channel-host.mjs";
+import { installNotificationCenter } from "../plugins/notification-center/host.mjs";
+import { migrateNotifier } from "../scripts/migrate-notifier.mjs";
+
+function fixture() {
+  const stores=new Map(), live=new Map(), services=new Map(), listeners=new Map(), events=[];
+  const store=id=>{
+    if (stores.has(id)) return stores.get(id);
+    const records=new Map();
+    const kv={
+      get: key=>structuredClone(records.get(key)), set: (key,value)=>records.set(key,structuredClone(value)),
+      delete: key=>records.delete(key), list: prefix=>[...records].sort(([a],[b])=>a.localeCompare(b)).filter(([key])=>key.startsWith(prefix)).map(([key,value])=>({key,value:structuredClone(value)})),
+    };
+    stores.set(id,kv);
+    return kv;
+  };
+  function plugin(id) {
+    const routes=new Map(), actions=new Map(), dispose=[], start=[];
+    const ctx={
+      kv:store(id),
+      registerRoute: route=>routes.set(route.method+route.path,route),
+      registerAction: action=>actions.set(action.id,action),
+      onActivate: fn=>start.push(fn), onDispose: fn=>dispose.push(fn),
+      events:{on: (event, handler)=>listeners.set(event,handler)},
+      registerChannel(registration){
+        assert.ok(!live.has(registration.id));
+        live.set(registration.id,registration);
+        return ()=>live.delete(registration.id);
+      },
+      provideService: (name,value)=>services.set(name,value),
+      channels:{
+        list:()=>[...live.values()].map(({id,platform,capabilities,name,getStatus})=>({id,platform,capabilities,name,...getStatus()})),
+        send: async (id,message)=>live.get(id)?.send(message) ?? {ok:false,error:"channel_not_found",latencyMs:0},
+        emitInbound: async message=>events.push(message),
+      },
+    };
+    return {ctx, routes, actions, start:()=>start.forEach(fn=>fn()), close:()=>dispose.forEach(fn=>fn()),
+      call: (route,body,params={},query={})=>routes.get(route).handler({body,params,query})};
+  }
+  return {store,plugin,services,events,listeners};
+}
+
+test("web inbox works alone and groups, filters, marks, archives, and caps retained notices", async () => {
+  const world=fixture(), center=world.plugin("center");
+  let now=Date.parse("2026-01-01T18:00:00Z");
+  installNotificationCenter(center.ctx,()=>now++);
+  center.start();
+  const service=world.services.get("notify");
+  const notice={title:"Ops report",body:"QNAP is available",topic:"docker.update",groupKey:"qnap"};
+  const id=(await service.send(notice)).id;
+  await service.send(notice);
+  await service.send({title:"Invoice",body:"Due tomorrow",category:"billing"});
+  let data=(await center.call("GET/inbox")).body;
+  assert.equal(data.unread,3);
+  assert.equal(data.groups.length,2);
+  assert.equal(data.groups.find(g=>g.newest.category==="ops").items.length,2);
+  assert.equal((await center.call("GET/inbox",undefined,{}, {category:"billing"})).body.groups.length,1);
+  await center.call("PATCH/inbox/:id",{status:"archived"},{id});
+  await center.call("POST/read-all",{});
+  assert.equal((await center.call("GET/unread")).body.count,0);
+  assert.equal((await center.call("GET/inbox",undefined,{}, {status:"archived"})).body.groups[0].newest.id,id);
+  for(let i=0;i<500;i++) await service.send({title:"Retention",body:""});
+  assert.equal(world.store("center").list("notice:").length,500);
+  center.close();
+});
+
+test("matching routes send a real webhook and quiet hours and dedup apply to external delivery only", async t => {
+  const inbox=[];
+  const server=createServer(async(req,res)=>{
+    let body="";
+    for await(const chunk of req)body+=chunk;
+    inbox.push({body:JSON.parse(body),auth:req.headers.authorization});
+    res.writeHead(204).end();
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
+  t.after(()=>server.close());
+  const world=fixture(), center=world.plugin("center"), webhook=world.plugin("channel-webhook");
+  let now=Date.parse("2026-01-01T18:00:00Z");
+  installNotificationCenter(center.ctx,()=>now++);
+  installChannelProvider(webhook.ctx,"webhook",createTransport());
+  center.start(); webhook.start();
+  t.after(()=>{center.close();webhook.close();});
+  const account=(await webhook.call("POST/channels",{name:"Fixture",enabled:true,type:"generic-webhook",
+    config:{url:"http://127.0.0.1:"+server.address().port+"/inbox",token:"fixture-secret"}})).body;
+  assert.doesNotMatch(JSON.stringify(account),/fixture-secret|127\.0\.0\.1/);
+  const channel=account.channelId;
+  await center.call("PUT/preferences",{desktop:false,runFailed:true,approvalRequested:true,quietStart:"23:00",quietEnd:"02:00",
+    cooldown:60,rules:[{category:"ops",minimum:"warn",channels:[channel]}]});
+  assert.equal((await center.call("GET/preferences")).body.channels.length,1);
+  const notify=world.services.get("notify").send;
+  assert.equal((await notify({title:"Ignored outside",body:"",category:"ops",level:"info"})).delivered.length,0);
+  const message={title:"Alert",body:"QA",category:"ops",level:"warn",dedupKey:"same"};
+  assert.equal((await notify(message)).delivered[0].ok,true);
+  assert.equal((await notify(message)).delivered.length,0);
+  now=Date.parse("2026-01-02T00:00:00Z");
+  assert.equal((await notify({...message,dedupKey:"quiet"})).delivered.length,0);
+  assert.equal((await notify({...message,dedupKey:"urgent",level:"error"})).delivered[0].ok,true);
+  assert.equal(inbox.length,2);
+  assert.equal(inbox[1].auth,"Bearer fixture-secret");
+  assert.equal((await center.call("GET/unread")).body.count,5);
+  await webhook.call("PUT/channels/:id",{name:"Fixture",enabled:false,type:"generic-webhook",config:{}},{id:account.id});
+  assert.equal((await center.call("GET/preferences")).body.channels.length,0);
+});
+
+test("iLink stores reply context, QQ Gateway emits inbound, and OneBot has a per-account signed endpoint", async t => {
+  const world=fixture();
+  const weixin=world.plugin("channel-weixin"), qq=world.plugin("channel-qq");
+  const controller=new AbortController();
+  let stats=0, delivered;
+  t.after(()=>{controller.abort();weixin.close();qq.close();});
+  const transport={
+    async receiveWeixin(_config,signal) {
+      if (stats++) { await delay(60000,undefined,{signal}); return; }
+      return {cursor:"new-cursor",messages:[{from_user_id:"owner", message_id:"w1",context_token:"wx-context",
+        item_list:[{type:1,text_item:{text:"WeChat event"}}]}]};
+    },
+    async deliver(account,message){delivered={account,message};return "new-message";},
+    async listenQq(_config,onEvent,signal,onReady){
+      onReady();
+      await onEvent({type:"group",openid:"g1",sender:"q1",text:"QQ event",messageId:"q-msg"});
+      await delay(60000,undefined,{signal});
+    },
+  };
+  const wechatId="weixin-fixture";
+  weixin.ctx.kv.set("channel:"+wechatId,{id:wechatId,name:"wx",type:"weixin-ilink",enabled:true,receive:true,
+    config:{token:"fixture-private",userId:"owner",baseUrl:"https://ilinkai.weixin.qq.com"}});
+  installChannelProvider(weixin.ctx,"weixin",transport);
+  installChannelProvider(qq.ctx,"qq",transport);
+  const qqBot=(await qq.call("POST/channels",{name:"QQ",enabled:true,receive:true,type:"qq-bot",
+    config:{appId:"test-app",appSecret:"fixture-private"}})).body;
+  const onebot=(await qq.call("POST/channels",{name:"OneBot",enabled:true,receive:true,type:"qq-onebot",
+    config:{url:"http://127.0.0.1:3000",target:"123",signingSecret:"fixture-onebot-signing"}})).body;
+  const endpoint=qq.routes.get("POST/events/:id");
+  assert.equal(endpoint.signedWebhook({id:onebot.id}),"fixture-onebot-signing");
+  assert.equal(endpoint.signedWebhook({id:qqBot.id}),undefined);
+  weixin.start();qq.start();
+  assert.equal((await endpoint.handler({params:{id:onebot.id},body:{post_type:"message",message_type:"private",
+    self_id:1,user_id:123,message_id:-2,raw_message:"OneBot event"}})).status,204);
+  await delay(20,undefined,{signal:controller.signal});
+  const wechat=world.events.find(item=>item.channelId==="weixin:"+wechatId);
+  assert.equal(wechat.contextToken,"wx-context");
+  assert.equal(wechat.text,"WeChat event");
+  assert.ok(world.events.some(item=>item.channelId===qqBot.channelId && item.conversationId==="group:g1"));
+  assert.ok(world.events.some(item=>item.channelId===onebot.channelId && item.conversationId==="user:123"));
+  await weixin.ctx.channels.send("weixin:"+wechatId,{text:"Reply",conversationId:"owner"});
+  assert.equal(delivered.message.contextToken,"wx-context");
+  assert.doesNotMatch(JSON.stringify((await weixin.call("GET/settings")).body),/wx-context|fixture-private/);
+});
+
+test("legacy migration keeps account IDs, receipts and quiet settings and can be rerun", () => {
+  const world=fixture(), old=world.store("notifier");
+  old.set("channel:wechat-existing",{id:"wechat-existing",type:"weixin-ilink",name:"wx",enabled:true,config:{token:"fixture-private"}});
+  old.set("settings",{quietStart:"23:00",quietEnd:"07:00",cooldown:200});
+  old.set("history",[{at:Date.parse("2026-01-01"),channelId:"wechat-existing",type:"weixin-ilink",ok:true,latencyMs:42}]);
+  assert.deepEqual(migrateNotifier(old,world.store),{preservedAccounts:1,preservedReceipts:1});
+  assert.equal(world.store("channel-weixin").get("channel:wechat-existing").config.token,"fixture-private");
+  const center=world.store("notification-center");
+  assert.equal(center.get("settings").cooldown,200);
+  assert.equal(center.get("settings").rules[0].channels[0],"weixin:wechat-existing");
+  assert.equal(center.list("notice:").length,1);
+  assert.deepEqual(migrateNotifier(old,world.store),{alreadyMigrated:true});
+});

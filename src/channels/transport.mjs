@@ -32,7 +32,8 @@ async function read(fetcher, url, { signal, timeout = 15000, ...options } = {}) 
     }
     text += decoder.decode();
     if (!text.trim()) return null;
-    try { return JSON.parse(text); } catch { return null; }
+    try { return JSON.parse(text, (key, value, source) =>
+      key === "message_id" && typeof value === "number" ? (source?.source ?? String(value)) : value); } catch { return null; }
   } catch (error) {
     if (error instanceof DeliveryError) throw error;
     throw new DeliveryError(deadline.aborted ? "timeout" : "network_error");
@@ -66,6 +67,13 @@ export function trustedIlink(url) {
   return parsed.origin;
 }
 
+function destination(conversation, defaultType, defaultId) {
+  if (!conversation) return [defaultType ?? "user", defaultId];
+  const parsed = /^(user|group):([a-zA-Z0-9_-]{1,128})$/.exec(conversation);
+  if (!parsed) throw new DeliveryError("invalid_target");
+  return [parsed[1], parsed[2]];
+}
+
 export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
   const base_info = { channel_version: "2.4.10", bot_agent: "Loom" };
   const ilinkHeaders = (token) => ({
@@ -85,6 +93,74 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
     return "QQBot " + result.access_token;
   }
 
+  async function listenQq(config, onMessage, signal, onReady = () => {}, { challenge } = {}) {
+    const Authorization = await qqAuth(config, signal);
+    const gateway = await read(fetcher, qqApi + "/gateway", { signal, headers: { Authorization } });
+    const target = gateway?.url ? new URL(gateway.url) : undefined;
+    if (!target || target.protocol !== "wss:" || target.username || target.password || target.port ||
+        !(target.hostname === "qq.com" || target.hostname.endsWith(".qq.com"))) {
+      throw new DeliveryError("qq_gateway_unavailable");
+    }
+    signal?.throwIfAborted();
+    return new Promise((resolve, reject) => {
+      const socket = new Socket(target);
+      let sequence = null, heartbeat, finished = false, acknowledged = true;
+      const expiry = setTimeout(() => finish(new DeliveryError(challenge ? "qq_pairing_timeout" : "qq_gateway_timeout")), challenge ? 45000 : 20000);
+      function finish(error, value) {
+        if (finished) return;
+        finished = true;
+        clearInterval(heartbeat);
+        clearTimeout(expiry);
+        signal?.removeEventListener("abort", abort);
+        socket.close();
+        if (error) reject(error);
+        else resolve(value);
+      }
+      const abort = () => finish(new DeliveryError("pairing_cancelled"));
+      signal?.addEventListener("abort", abort, { once: true });
+      const send = (op, d) => {
+        if (socket.readyState === 1) socket.send(JSON.stringify({ op, d }));
+      };
+      const beat = () => {
+        if (!acknowledged) return finish(new DeliveryError("qq_gateway_timeout"));
+        acknowledged = false;
+        send(1, sequence);
+      };
+      socket.addEventListener("message", ({ data }) => {
+        if (finished || typeof data !== "string" || data.length > 1000000) return;
+        let event;
+        try { event = JSON.parse(data); } catch { return; }
+        if (event.s != null) sequence = event.s;
+        if (event.op === 10 && !heartbeat && Number(event.d?.heartbeat_interval) >= 1000) {
+          heartbeat = setInterval(beat, event.d.heartbeat_interval);
+          send(2, { token: Authorization, intents: 1 << 25, shard: [0, 1] });
+        }
+        if (event.op === 1) send(1, sequence);
+        if (event.op === 11) acknowledged = true;
+        if (event.op === 7 || event.op === 9) return finish(new DeliveryError("qq_gateway_reconnect"));
+        if (event.op !== 0) return;
+        if (event.t === "READY") {
+          if (!challenge) clearTimeout(expiry);
+          onReady();
+          return;
+        }
+        const type = event.t === "C2C_MESSAGE_CREATE" ? "user" :
+          ["GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE"].includes(event.t) ? "group" : null;
+        const sender = type === "user" ? event.d?.author?.user_openid : event.d?.author?.member_openid;
+        const openid = type === "user" ? sender : type === "group" ? event.d?.group_openid : "";
+        if (typeof openid !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(openid)) return;
+        if (challenge) {
+          if (String(event.d?.content ?? "").split(/\s+/).includes(challenge)) finish(undefined, { type, openid });
+        } else if (sender && typeof event.d?.content === "string") {
+          Promise.resolve(onMessage({ type, openid, sender, text: event.d.content,
+            messageId: event.d.id, timestamp: event.d.timestamp })).catch(() => {});
+        }
+      });
+      socket.addEventListener("error", () => finish(new DeliveryError("qq_gateway_unavailable")));
+      socket.addEventListener("close", () => finish(new DeliveryError("qq_gateway_closed")));
+    });
+  }
+
   return {
     async startWeixin(channel, signal) {
       return check(await ilinkPost("get_bot_qrcode?bot_type=3", { baseUrl: ilinkBase },
@@ -96,84 +172,48 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       return check(await read(fetcher, addQuery(trustedIlink(baseUrl), "ilink/bot/get_qrcode_status", query),
         { signal, timeout: 36000, headers: ilinkHeaders() }), value => typeof value.status === "string");
     },
-    async activateWeixin(target, signal) {
+    async receiveWeixin(target, signal) {
       const response = check(await ilinkPost("getupdates", target, { get_updates_buf: target.cursor ?? "" },
         { signal, timeout: 36000 }), value => !value.ret && !value.errcode);
-      const inbound = response.msgs?.findLast(message =>
-        message.message_type === 1 && message.from_user_id === target.userId && message.context_token);
       return {
         cursor: typeof response.get_updates_buf === "string" ? response.get_updates_buf : target.cursor,
-        context: inbound?.context_token,
+        messages: Array.isArray(response.msgs) ? response.msgs.filter(message =>
+          message.message_type === 1 && typeof message.from_user_id === "string" && message.from_user_id) : [],
       };
     },
-    async bindQq(config, challenge, signal) {
-      const Authorization = await qqAuth(config, signal);
-      const gateway = await read(fetcher, qqApi + "/gateway", { signal, headers: { Authorization } });
-      const target = gateway?.url ? new URL(gateway.url) : undefined;
-      if (!target || target.protocol !== "wss:" || target.username || target.password || target.port ||
-          !(target.hostname === "qq.com" || target.hostname.endsWith(".qq.com"))) {
-        throw new DeliveryError("qq_gateway_unavailable");
-      }
-      signal?.throwIfAborted();
-      return new Promise((resolve, reject) => {
-        const socket = new Socket(target);
-        let sequence = null, heartbeat, finished = false;
-        const expiry = setTimeout(() => finish(null, new DeliveryError("qq_pairing_timeout")), 45000);
-        function finish(value, error) {
-          if (finished) return;
-          finished = true;
-          clearInterval(heartbeat);
-          clearTimeout(expiry);
-          signal?.removeEventListener("abort", abort);
-          socket.close();
-          if (error) reject(error);
-          else resolve(value);
-        }
-        const abort = () => finish(null, new DeliveryError("pairing_cancelled"));
-        signal?.addEventListener("abort", abort, { once: true });
-        const send = (op, d) => {
-          if (socket.readyState === 1) socket.send(JSON.stringify({ op, d }));
-        };
-        socket.addEventListener("message", ({ data }) => {
-          let event;
-          try { event = JSON.parse(data); } catch { return; }
-          if (event.s != null) sequence = event.s;
-          if (event.op === 10 && !heartbeat && Number(event.d?.heartbeat_interval) >= 1000) {
-            heartbeat = setInterval(() => send(1, sequence), event.d.heartbeat_interval);
-            send(2, { token: Authorization, intents: 1 << 25, shard: [0, 1] });
-          }
-          if (event.op === 1) send(1, sequence);
-          if (event.op === 9) finish(null, new DeliveryError("qq_gateway_rejected"));
-          if (event.op !== 0 || !String(event.d?.content ?? "").split(/\s+/).includes(challenge)) return;
-          const type = event.t === "C2C_MESSAGE_CREATE" ? "user" : event.t === "GROUP_AT_MESSAGE_CREATE" ? "group" : null;
-          const openid = type === "user" ? event.d.author?.user_openid : type === "group" ? event.d.group_openid : "";
-          if (typeof openid === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(openid)) finish({ type, openid });
-        });
-        socket.addEventListener("error", () => finish(null, new DeliveryError("qq_gateway_unavailable")));
-        socket.addEventListener("close", () => finish(null, new DeliveryError("qq_gateway_closed")));
-      });
+    async activateWeixin(target, signal) {
+      const received = await this.receiveWeixin(target, signal);
+      const inbound = received.messages.findLast(message => message.from_user_id === target.userId && message.context_token);
+      return { cursor: received.cursor, context: inbound?.context_token };
     },
+    listenQq,
+    bindQq: (config, challenge, signal) => listenQq(config, undefined, signal, undefined, { challenge }),
     async deliver({ type, config: c }, message, signal) {
       const opts = { signal };
-      const text = [message.title, message.body, message.url].filter(Boolean).join("\n");
+      const text = [message.title, message.markdown || message.text || message.body, message.url].filter(Boolean).join("\n");
       switch (type) {
         case "weixin-ilink": {
-          if (!c.token || !c.userId || !c.context) throw new DeliveryError("weixin_activation_required");
+          const target = message.conversationId || c.userId;
+          const context = message.contextToken || (target === c.userId ? c.context : undefined);
+          if (!c.token || !target || !context) throw new DeliveryError("weixin_activation_required");
           const value = await ilinkPost("sendmessage", c, { msg: {
-            to_user_id: c.userId, from_user_id: "", client_id: randomUUID(), message_type: 2,
-            message_state: 2, context_token: c.context, item_list: [{ type: 1, text_item: { text } }],
+            to_user_id: target, from_user_id: "", client_id: randomUUID(), message_type: 2,
+            message_state: 2, context_token: context, item_list: [{ type: 1, text_item: { text } }],
           } }, opts);
           if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
           if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
-          return;
+          return String(value.message_id);
         }
         case "qq-bot": {
-          if (!c.openid) throw new DeliveryError("qq_pairing_required");
+          const [type, openid] = destination(message.conversationId, c.targetType, c.openid);
+          if (!openid) throw new DeliveryError("qq_pairing_required");
           const Authorization = await qqAuth(c, signal);
-          const scope = c.targetType === "group" ? "groups" : "users";
+          const scope = type === "group" ? "groups" : "users";
           try {
-            check(await post(fetcher, qqApi + "/v2/" + scope + "/" + encodeURIComponent(c.openid) + "/messages",
-              { content: text, msg_type: 0 }, { ...opts, headers: { Authorization } }), value => !!value.id);
+            const result = check(await post(fetcher, qqApi + "/v2/" + scope + "/" + encodeURIComponent(openid) + "/messages",
+              { content: text, msg_type: 0, ...(message.replyTo ? { msg_id: message.replyTo } : {}) },
+              { ...opts, headers: { Authorization } }), value => !!value.id);
+            return String(result.id);
           } catch (error) {
             if (error.message === "HTTP 403") throw new DeliveryError("qq_proactive_denied");
             throw error;
@@ -203,13 +243,15 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
           return;
         }
         case "qq-onebot": {
-          const group = c.targetType === "group";
+          const [type, target] = destination(message.conversationId, c.targetType, c.target);
+          if (!/^[1-9]\d{0,14}$/.test(target ?? "")) throw new DeliveryError("invalid_target");
+          const group = type === "group";
           const kind = group ? "group" : "private";
-          check(await post(fetcher, addQuery(c.url, "send_" + kind + "_msg", {}),
-            { [group ? "group_id" : "user_id"]: Number(c.target), message: text, auto_escape: true },
+          const sent = check(await post(fetcher, addQuery(c.url, "send_" + kind + "_msg", {}),
+            { [group ? "group_id" : "user_id"]: Number(target), message: text, auto_escape: true },
             { ...opts, headers: c.token ? { Authorization: "Bearer " + c.token } : {} }),
           value => value.retcode === 0);
-          return;
+          return sent.data?.message_id ? String(sent.data.message_id) : undefined;
         }
         case "feishu-webhook": {
           const timestamp = String(Math.floor(Date.now() / 1000));
@@ -219,7 +261,7 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
           return;
         }
         case "generic-webhook":
-          await post(fetcher, c.url, { title: message.title, body: message.body,
+          await post(fetcher, c.url, { title: message.title, body: message.text ?? message.body,
             topic: message.topic, level: message.level, url: message.url },
           { ...opts, headers: c.token ? { Authorization: "Bearer " + c.token } : {} });
           return;

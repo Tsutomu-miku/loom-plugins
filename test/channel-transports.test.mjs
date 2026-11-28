@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import test from "node:test";
-import { installNotifier } from "../plugins/notifier/host.mjs";
-import { createTransport, ilinkBase } from "../plugins/notifier/transport.mjs";
+import { createTransport, ilinkBase } from "../src/channels/transport.mjs";
 
 test("official transports use scoped credentials and bind recipients", async () => {
   let retained;
@@ -98,55 +96,4 @@ test("HTTP adapters recognize provider results and redact upstream failures", as
   assert.equal(calls.length, 8);
   await assert.rejects(transport.deliver({ type: "generic-webhook", config: { url: "https://example.test/error" } }, message),
     error => error.message === "HTTP 403");
-});
-
-test("required notification policies and host actions share real webhook delivery with encrypted-host KV semantics", async (t) => {
-  const inbox = [];
-  const server = createServer(async (request, response) => {
-    let text = "";
-    for await (const chunk of request) text += chunk;
-    inbox.push({ message: JSON.parse(text), authorization: request.headers.authorization });
-    response.writeHead(204).end();
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => server.close());
-  const routes = new Map(), actions = new Map(), events = new Map(), storage = new Map();
-  let notify;
-  let now = Date.parse("2026-01-01T00:01:00Z");
-  installNotifier({
-    kv: {
-      get: key => structuredClone(storage.get(key)),
-      set: (key, value) => storage.set(key, structuredClone(value)),
-      delete: key => storage.delete(key),
-      list: prefix => [...storage].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value })),
-    },
-    registerRoute: entry => routes.set(entry.method + entry.path, entry.handler),
-    registerAction: definition => actions.set(definition.id, definition),
-    registerSecret() {},
-    events: { on: (name, handler) => events.set(name, handler) },
-    provideService(name, value) { assert.equal(name, "notify"); notify = value; },
-    onDispose: fn => t.after(fn),
-  }, createTransport(), () => now);
-  const call = async (route, body, params) => routes.get(route)({ body, params, signal: t.signal });
-  const { body: channel } = await call("POST/channels", { name: "Local", enabled: true, type: "generic-webhook",
-    config: { url: "http://127.0.0.1:" + server.address().port + "/inbox", token: "fixture-secret" } });
-  assert.equal(channel.type, "generic-webhook");
-  assert.deepEqual(channel.stored.sort(), ["token", "url"]);
-  assert.doesNotMatch(JSON.stringify(channel), /fixture-secret|127\.0\.0\.1/);
-  const send = { title: "Loom", body: "Fixture", dedupKey: "test" };
-  assert.equal((await notify.send(send)).delivered.length, 1);
-  assert.equal((await notify.send(send)).skipped, "duplicate");
-  const flags = { runFailed: true, approvalRequested: true, boardRuns: true, quietStart: "23:00", quietEnd: "02:00", cooldown: 60 };
-  assert.ok((await call("PUT/settings", flags)).body.saved);
-  assert.equal((await notify.send(send)).skipped, "muted");
-  const action = await actions.get("test_channel").handler({ input: { channel_id: channel.id } }, { signal: t.signal });
-  assert.equal(action.ok, true);
-  now += 3 * 60 * 60 * 1000;
-  await events.get("core.run.failed")({ source: "core", payload: { run_id: "run-fixture", action: "other.do" } });
-  assert.equal(inbox.length, 3);
-  assert.equal(inbox[2].message.topic, "core.run.failed");
-  assert.equal(inbox[2].authorization, "Bearer fixture-secret");
-  const status = await call("GET/settings");
-  assert.equal(status.body.history.length, 3);
-  assert.doesNotMatch(JSON.stringify(status.body), /fixture-secret|127\.0\.0\.1|run-fixture/);
 });

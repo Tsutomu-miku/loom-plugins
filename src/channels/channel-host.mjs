@@ -1,0 +1,445 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import { createTransport, DeliveryError, ilinkBase, trustedIlink } from "./transport.mjs";
+
+export const providers = {
+  weixin: ["weixin-ilink"],
+  qq: ["qq-bot", "qq-onebot"],
+  webhook: ["wxpusher", "pushplus", "serverchan", "wecom-app", "feishu-webhook", "generic-webhook"],
+};
+const fields = {
+  "weixin-ilink": {},
+  "qq-bot": { appId: true, appSecret: true, openid: false, targetType: false },
+  "qq-onebot": { url: true, token: false, target: true, targetType: false, signingSecret: false },
+  wxpusher: { token: true, target: true },
+  pushplus: { token: true, target: false },
+  serverchan: { token: true },
+  "wecom-app": { corpId: true, agentId: true, token: true, target: true, url: false },
+  "feishu-webhook": { url: true, token: false },
+  "generic-webhook": { url: true, token: false },
+};
+const sensitive = new Set(["appSecret", "token", "signingSecret", "context", "url", "cursor"]);
+const dataKey = id => "channel:" + id;
+const object = input => input && typeof input === "object" && !Array.isArray(input);
+const sanitizeError = error => error instanceof DeliveryError && /^(?:[a-z0-9_]+|HTTP \d{3})$/.test(error.message)
+  ? error.message : "channel_operation_failed";
+function timestamp(value) {
+  const date = new Date(value ?? Date.now());
+  return (Number.isFinite(date.getTime()) ? date : new Date()).toISOString();
+}
+
+function cleanConfig(type, input, current) {
+  if (!object(input)) throw new DeliveryError("invalid_channel");
+  if (type === "weixin-ilink") return current;
+  const result = {};
+  for (const [key, required] of Object.entries(fields[type])) {
+    let value = input[key] === undefined ? current[key] : input[key];
+    if (typeof value === "string") value = value.trim();
+    if (value === undefined || value === "") {
+      if (required) throw new DeliveryError("missing_" + key.toLowerCase());
+      continue;
+    }
+    if (typeof value !== "string" || value.length > 2048 || /[\u0000-\u001f\u007f]/.test(value)) throw new DeliveryError("invalid_field");
+    if (key === "url") {
+      let parsed;
+      try { parsed = new URL(value); } catch { throw new DeliveryError("invalid_url"); }
+      if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.hash) throw new DeliveryError("invalid_url");
+      value = parsed.href.replace(/\/$/, "");
+    }
+    result[key] = value;
+  }
+  if (result.targetType && !["user", "group"].includes(result.targetType)) throw new DeliveryError("invalid_target");
+  if (result.openid && !/^[a-zA-Z0-9_-]{1,128}$/.test(result.openid)) throw new DeliveryError("invalid_target");
+  if ((type === "qq-onebot" && !/^[1-9]\d{0,14}$/.test(result.target)) ||
+      (type === "wecom-app" && !/^\d{1,12}$/.test(result.agentId))) throw new DeliveryError("invalid_target");
+  if (type === "qq-bot" && (result.appId !== current.appId || result.appSecret !== current.appSecret) &&
+    input.openid === undefined) delete result.openid;
+  if (result.signingSecret !== undefined && result.signingSecret.length < 16) throw new DeliveryError("weak_signing_secret");
+  return result;
+}
+
+export function installChannelProvider(ctx, platform, transport = createTransport()) {
+  const platformTypes = providers[platform];
+  const global = new AbortController();
+  const accounts = () => ctx.kv.list("channel:").map(({ value }) => value);
+  const read = id => ctx.kv.get(dataKey(id));
+  const persist = account => ctx.kv.set(dataKey(account.id), account);
+  const registrations = new Map(), workers = new Map(), qr = new Map(), pairings = new Map();
+  const polls = new Set();
+  const advertised = id => platform + ":" + id;
+  let active = false;
+
+  function get(id, type) {
+    const account = read(id);
+    if (!account || !platformTypes.includes(account.type) || (type && account.type !== type)) {
+      throw new DeliveryError("channel_not_found");
+    }
+    return account;
+  }
+  function ready({ type, config }) {
+    if (type === "weixin-ilink") return !!(config.token && config.context && config.userId);
+    if (type === "qq-bot") return !!config.openid;
+    return true;
+  }
+  function publicAccount({ config, seen: _seen, contexts: _contexts, ...account }) {
+    return {
+      ...account, channelId: advertised(account.id),
+      config: Object.fromEntries(Object.entries(config).filter(([key]) => Object.hasOwn(fields[account.type], key) && !sensitive.has(key))),
+      stored: Object.keys(config).filter(key => sensitive.has(key) && !!config[key] && Object.hasOwn(fields[account.type],key)),
+      ready: ready({ type: account.type, config }),
+      bound: account.type === "weixin-ilink" && !!config.token,
+      connection: workers.get(account.id)?.status,
+      endpoint: account.type === "qq-onebot" && account.receive ? "/api/v1/p/channel-qq/events/" + account.id : undefined,
+    };
+  }
+  function scoped(signal) {
+    return signal ? AbortSignal.any([signal, global.signal]) : global.signal;
+  }
+  function diagnostic(accountId, key, next) {
+    const current = read(accountId);
+    if (current && !global.signal.aborted) persist({ ...current, [key]: next });
+  }
+
+  function synchronize(account) {
+    registrations.get(account.id)?.();
+    registrations.delete(account.id);
+    if (account.enabled) registrations.set(account.id, ctx.registerChannel({
+      id: advertised(account.id),
+      platform,
+      name: account.name,
+      capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook" },
+      secrets: Object.entries(account.config).filter(([key]) => sensitive.has(key)).map(([, value]) => value),
+      getStatus() {
+        const current = get(account.id);
+        const worker = workers.get(account.id);
+        return {
+          status: ready(current) ? "ready" : worker?.status === "connecting" ? "connecting" : "unconfigured",
+          statusDetail: worker?.error,
+        };
+      },
+      async send(message) {
+        const current = get(account.id);
+        const options = { ...message };
+        if (current.type === "weixin-ilink" && !options.contextToken && options.conversationId) {
+          options.contextToken = current.contexts?.find(item => item.id === options.conversationId)?.token;
+        }
+        let result;
+        try {
+          const messageId = await transport.deliver(current, options, global.signal);
+          result = { ok: true, messageId };
+        } catch (error) {
+          result = { ok: false, error: sanitizeError(error) };
+        }
+        diagnostic(current.id, "lastOutbound", { at: timestamp(), ok: result.ok, error: result.error });
+        return { ...result, latencyMs: 0 };
+      },
+    }));
+  }
+
+  async function receive(id, input) {
+    const account = get(id);
+    if (!account.enabled || !account.receive || !input.text?.trim() || global.signal.aborted) return;
+    const seen = account.seen ?? [];
+    if (input.messageId && seen.includes(input.messageId)) return;
+    persist({
+      ...account,
+      seen: input.messageId ? [...seen, input.messageId].slice(-150) : seen,
+      lastInbound: { at: input.timestamp, received: true },
+    });
+    await ctx.channels.emitInbound({ ...input, channelId: advertised(id), platform });
+  }
+
+  async function weixinBatch(account, signal, dispatch) {
+    const batch = await transport.receiveWeixin(account.config, signal);
+    signal.throwIfAborted();
+    let current = get(account.id, "weixin-ilink");
+    if (current.config.token !== account.config.token) return;
+    const owner = current.config.userId;
+    const contexts = new Map((current.contexts ?? []).map(value => [value.id, value]));
+    let context = current.config.context;
+    for (const message of batch.messages) {
+      const id = message.from_user_id;
+      if (typeof message.context_token !== "string" || !message.context_token || message.context_token.length > 4096) continue;
+      contexts.delete(id);
+      contexts.set(id, { id, token: message.context_token });
+      if (id === owner) context = message.context_token;
+    }
+    persist({ ...current, config: { ...current.config, context }, contexts: [...contexts.values()].slice(-100) });
+    if (dispatch) {
+      for (const message of batch.messages) {
+        signal.throwIfAborted();
+        const text = (Array.isArray(message.item_list) ? message.item_list : [])
+          .map(item => item.type === 1 ? item.text_item?.text : undefined).filter(value => typeof value === "string").join("\n");
+        await receive(account.id, {
+          senderId: message.from_user_id,
+          conversationId: message.from_user_id,
+          text: text.slice(0, 16000),
+          contextToken: typeof message.context_token === "string" ? message.context_token.slice(0, 4096) : undefined,
+          messageId: message.message_id == null ? undefined : String(message.message_id),
+          timestamp: timestamp(message.create_time_ms),
+        });
+      }
+    }
+    current = get(account.id);
+    if (current.config.token === account.config.token) persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+  }
+
+
+  function updateWorker(account) {
+    workers.get(account.id)?.controller.abort();
+    workers.delete(account.id);
+    if (!active || !account.enabled || !account.receive ||
+        (account.type === "weixin-ilink" && !account.config.token) ||
+        !["weixin-ilink", "qq-bot"].includes(account.type)) return;
+    const worker = { controller: new AbortController(), status: "connecting" };
+    workers.set(account.id, worker);
+    const signal = scoped(worker.controller.signal);
+    void (async () => {
+      let backoff = 1000;
+      while (!signal.aborted) {
+        try {
+          const latest = get(account.id);
+          if (latest.type === "weixin-ilink") {
+            await weixinBatch(latest, signal, true);
+            worker.status = "ready";
+            worker.error = undefined;
+            backoff = 1000;
+            await delay(400, undefined, { signal });
+          } else {
+            await transport.listenQq(latest.config, async event => {
+              if (signal.aborted) return;
+              const pairing = pairings.get(latest.id);
+              if (pairing?.accept(event)) return;
+              await receive(latest.id, {
+                senderId: String(event.sender), conversationId: event.type + ":" + event.openid,
+                messageId: event.messageId == null ? undefined : String(event.messageId),
+                text: event.text.slice(0, 16000), timestamp: timestamp(event.timestamp),
+              });
+            }, signal, () => {
+              worker.status = "ready";
+              worker.error = undefined;
+              backoff = 1000;
+            });
+          }
+        } catch (error) {
+          if (signal.aborted) return;
+          worker.status = "connecting";
+          worker.error = sanitizeError(error);
+          await delay(backoff, undefined, { signal });
+          backoff = Math.min(backoff * 2, 60000);
+        }
+      }
+    })().catch(() => {});
+  }
+  function write(account) {
+    persist(account);
+    synchronize(account);
+    updateWorker(account);
+    return publicAccount(account);
+  }
+  function route(method, path, handler) {
+    ctx.registerRoute({ method, path, async handler(request) {
+      try { return { body: await handler(request) }; }
+      catch (error) { return { status: error instanceof DeliveryError ? 422 : 500, body: { error: sanitizeError(error) } }; }
+    } });
+  }
+  ctx.onActivate(() => {
+    active = true;
+    for (const account of accounts()) updateWorker(account);
+  });
+  ctx.onDispose(() => {
+    active = false;
+    global.abort();
+    qr.clear();
+  });
+  for (const account of accounts()) synchronize(account);
+
+  function edit(body, previous) {
+    if (!object(body) || typeof body.name !== "string" || !body.name.trim() || body.name.length > 80 ||
+        typeof body.enabled !== "boolean" || !platformTypes.includes(body.type) ||
+        (previous && previous.type !== body.type) ||
+        (body.receive !== undefined && typeof body.receive !== "boolean")) throw new DeliveryError("invalid_channel");
+    const receive = platform !== "webhook" && (body.receive ?? previous?.receive ?? false);
+    const config = cleanConfig(body.type, body.config ?? {}, previous?.config ?? {});
+    if (receive && body.type === "qq-onebot" && !config.signingSecret) throw new DeliveryError("signing_secret_required");
+    if (receive && body.enabled && body.type === "qq-bot" && accounts().some(account =>
+      account.id !== previous?.id && account.enabled && account.receive &&
+      account.type === "qq-bot" && account.config.appId === config.appId
+    )) throw new DeliveryError("duplicate_qq_listener");
+    return write({ ...previous, id: previous?.id ?? randomUUID(), type: body.type, name: body.name.trim(), enabled: body.enabled, receive, config });
+  }
+
+  route("GET", "/settings", () => ({ channels: accounts().map(publicAccount) }));
+  route("POST", "/channels", ({ body }) => {
+    if (accounts().length >= 30) throw new DeliveryError("channel_limit");
+    return edit(body);
+  });
+  route("PUT", "/channels/:id", ({ params, body }) => edit(body, get(params.id)));
+  route("DELETE", "/channels/:id", ({ params }) => {
+    const account = get(params.id);
+    qr.delete(account.id);
+    registrations.get(account.id)?.();
+    registrations.delete(account.id);
+    workers.get(account.id)?.controller.abort();
+    workers.delete(account.id);
+    ctx.kv.delete(dataKey(account.id));
+    ctx.kv.delete("qq-challenge:" + account.id);
+    return { removed: true };
+  });
+  const test = id => ctx.channels.send(advertised(get(id).id), { title: "Loom", text: "This is a test message from Loom." });
+  route("POST", "/channels/:id/test", ({ params }) => test(params.id));
+
+  if (platform === "weixin") {
+    route("POST", "/weixin/:id/qr", async ({ params, signal }) => {
+      const target = get(params.id, "weixin-ilink");
+      const value = await transport.startWeixin(target.config, scoped(signal));
+      get(target.id, "weixin-ilink");
+      qr.set(target.id, { qrcode: value.qrcode, baseUrl: ilinkBase, expires: Date.now() + 5 * 60000 });
+      return { qr: value.qrcode_img_content };
+    });
+    route("POST", "/weixin/:id/status", async ({ params, body, signal }) => {
+      const target = get(params.id, "weixin-ilink");
+      const flow = qr.get(target.id);
+      if (!flow || flow.expires <= Date.now()) {
+        qr.delete(target.id);
+        return { status: "expired" };
+      }
+      if (flow.polling) return { status: "wait" };
+      const code = body?.code;
+      if (code !== undefined && !/^\d{4,8}$/.test(code)) throw new DeliveryError("invalid_weixin_code");
+      flow.polling = true;
+      try {
+        let value;
+        try { value = await transport.pollWeixin(flow, code, scoped(signal)); }
+        catch (error) {
+          if (error.message === "timeout") return { status: "wait" };
+          throw error;
+        }
+        if (qr.get(target.id) !== flow) return { status: "expired" };
+        if (value.status === "scaned_but_redirect" && value.redirect_host) {
+          flow.baseUrl = trustedIlink("https://" + value.redirect_host);
+          return { status: "scaned" };
+        }
+        if (value.status === "confirmed") {
+          if (!value.bot_token || !value.ilink_user_id) throw new DeliveryError("weixin_binding_incomplete");
+          const current = get(target.id, "weixin-ilink");
+          write({ ...current, contexts: [], seen: [], config: { token: value.bot_token, userId: value.ilink_user_id,
+            baseUrl: trustedIlink(value.baseurl || flow.baseUrl) } });
+          qr.delete(target.id);
+        }
+        if (value.status === "expired") qr.delete(target.id);
+        return { status: value.status };
+      } finally { flow.polling = false; }
+    });
+    route("POST", "/weixin/:id/activate", async ({ params, signal }) => {
+      const target = get(params.id, "weixin-ilink");
+      if (!target.config.token) throw new DeliveryError("weixin_binding_incomplete");
+      if (workers.has(target.id) || polls.has(target.id)) return { ready: ready(target) };
+      polls.add(target.id);
+      try { await weixinBatch(target, scoped(signal), false); }
+      catch (error) {
+        if (error.message === "timeout") return { ready: false };
+        throw error;
+      } finally { polls.delete(target.id); }
+      return { ready: ready(get(target.id)) };
+    });
+    route("POST", "/weixin/:id/unbind", ({ params }) => {
+      const target = get(params.id, "weixin-ilink");
+      qr.delete(target.id);
+      return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: undefined, lastOutbound: undefined });
+    });
+  }
+
+  if (platform === "qq") {
+    route("POST", "/qq/:id/challenge", ({ params }) => {
+      const target = get(params.id, "qq-bot");
+      const code = "LOOM-" + randomBytes(5).toString("hex");
+      ctx.kv.set("qq-challenge:" + target.id, { code, expires: Date.now() + 90000 });
+      return { code };
+    });
+    route("POST", "/qq/:id/bind", async ({ params, signal }) => {
+      const target = get(params.id, "qq-bot");
+      const challenge = ctx.kv.get("qq-challenge:" + target.id);
+      if (!challenge || challenge.expires <= Date.now() || pairings.has(target.id)) throw new DeliveryError("qq_pairing_expired");
+      const pairingSignal = scoped(signal);
+      pairings.set(target.id, { accept: () => false });
+      let destination;
+      try {
+        if (workers.has(target.id)) destination = await waitForPairing(target.id, challenge.code, pairingSignal, pairings);
+        else destination = await transport.bindQq(target.config, challenge.code, pairingSignal);
+        const current = get(target.id, "qq-bot");
+        if (target.config.appSecret !== current.config.appSecret || target.config.appId !== current.config.appId) {
+          throw new DeliveryError("channel_changed");
+        }
+        persist({ ...current, config: { ...current.config, openid: destination.openid, targetType: destination.type } });
+        return { bound: true };
+      } finally {
+        pairings.delete(target.id);
+        if (!global.signal.aborted && ctx.kv.get("qq-challenge:" + target.id)?.code === challenge.code) ctx.kv.delete("qq-challenge:" + target.id);
+      }
+    });
+    ctx.registerRoute({
+      method: "POST", path: "/events/:id",
+      signedWebhook: ({ id }) => {
+        const account = read(id);
+        return account?.type === "qq-onebot" && account.enabled && account.receive ? account.config.signingSecret : undefined;
+      },
+      async handler({ params, body }) {
+        if (body?.post_type !== "message" || body.self_id === body.user_id || !["private", "group"].includes(body.message_type)) {
+          return { status: 204, body: undefined };
+        }
+        const group = body.message_type === "group";
+        const sender = identifier(body.user_id);
+        const conversation = identifier(group ? body.group_id : body.user_id);
+        if (sender && conversation && typeof body.raw_message === "string") {
+          await receive(params.id, {
+            senderId: sender, conversationId: (group ? "group:" : "user:") + conversation,
+            messageId: identifier(body.message_id, true), text: body.raw_message.slice(0, 16000),
+            senderName: typeof body.sender?.nickname === "string" ? body.sender.nickname.slice(0, 160) : undefined,
+            timestamp: timestamp(Number.isFinite(body.time) ? body.time * 1000 : undefined),
+          });
+        }
+        return { status: 204, body: undefined };
+      },
+    });
+  }
+
+  ctx.registerAction({ id: "send", name: "发送渠道消息", description: "通过独立通信渠道发送消息", risk: "write",
+    timeout_seconds: 30, input_schema: {
+      type: "object", additionalProperties: false, required: ["channelId", "text"],
+      properties: { channelId: { type: "string", pattern: "^" + platform + ":[a-z0-9-]+$" },
+        title: { type: "string", maxLength: 120 }, text: { type: "string", minLength: 1, maxLength: 4000 },
+        conversationId: { type: "string", maxLength: 160 }, replyTo: { type: "string", maxLength: 160 },
+        url: { type: "string", maxLength: 400 } },
+    }, async handler({ input }) {
+      const { channelId, ...message } = input;
+      const data = await ctx.channels.send(channelId, message);
+      return { ok: data.ok, summary: data.ok ? "channel_sent" : data.error || "channel_send_failed", data };
+    },
+  });
+}
+
+function identifier(value, signed = false) {
+  if (typeof value === "number" && !Number.isSafeInteger(value)) return undefined;
+  return (signed ? /^-?\d{1,18}$/ : /^\d{1,18}$/).test(String(value)) ? String(value) : undefined;
+}
+
+function waitForPairing(id, code, signal, pairings) {
+  return new Promise((resolve, reject) => {
+    const expiry = setTimeout(() => finish(new DeliveryError("qq_pairing_timeout")), 45000);
+    const abort = () => finish(new DeliveryError("pairing_cancelled"));
+    function finish(error, data) {
+      clearTimeout(expiry);
+      signal.removeEventListener("abort", abort);
+      if (error) reject(error);
+      else resolve(data);
+    }
+    if (signal.aborted) return abort();
+    signal.addEventListener("abort", abort, { once: true });
+    pairings.set(id, { accept(event) {
+      if (!event.text.split(/\s+/).includes(code)) return false;
+      finish(undefined, { type: event.type, openid: event.openid });
+      return true;
+    } });
+  });
+}

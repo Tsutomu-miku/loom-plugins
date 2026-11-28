@@ -1,33 +1,14 @@
-.loom-notify [data-rules],
 .ntf-fields {
   display: grid;
   gap: 10px;
 }
-
-.ntf-settings-fields {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.ntf-settings-fields .lm-input[type="time"] {
-  width: 140px;
-}
-
-.ntf-settings-fields .lm-input[type="number"] {
-  width: 120px;
-}
-
 .ntf-qr:empty {
   display: none;
 }
-
 .ntf-qr {
   display: grid;
   justify-content: center;
 }
-
 .ntf-qr > canvas {
   display: block;
   max-width: 100%;
@@ -37,7 +18,6 @@
   background: var(--qr-paper, white);
   image-rendering: pixelated;
 }
-
 .ntf-pair-code {
   padding-block: 10px;
   text-align: center;
