@@ -206,5 +206,11 @@ test("unified channel migration preserves account IDs and routing", async () => 
       quietStart: "", quietEnd: "", rules: [{ category: "ops", minimum: "info", channels: ["qq:same-id"] }] });
     assert.equal((await world.services.get("notify").send({ title: "Alert", body: "Body", category: "ops" })).delivered[0].ok, true);
     assert.equal(captured.length, 2);
+    const preferences = (await center.call("GET/preferences")).body.settings;
+    await center.call("PUT/preferences", { ...preferences, runFailed: true });
+    await world.listeners.get("core.run.failed")({
+      source: "core", payload: { action: "channels.send", run_id: "channel-delivery-failure" },
+    });
+    assert.equal((await center.call("GET/inbox")).body.unread, 1);
   } finally { unified.close(); center.close(); }
 });

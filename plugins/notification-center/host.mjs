@@ -182,7 +182,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
     ["core.approval.requested", "approvalRequested", "Loom 有待审批运行", "approval", "warn", "/approvals"],
   ]) {
     ctx.events.on(event, ({ source, payload }) => {
-      if (source !== "core" || !settings()[flag] || /^(notification-center|channel-[^.]+)\./.test(String(payload.action))) return;
+      if (source !== "core" || !settings()[flag] || /^(notification-center|channels|channel-[^.]+)\./.test(String(payload.action))) return;
       return notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
         groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url });
     });
