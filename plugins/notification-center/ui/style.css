@@ -46,8 +46,17 @@
   padding: 10px 0;
   cursor: pointer;
 }
-.nc-group summary::before { content: "▸"; color: var(--text-secondary); }
-.nc-group[open] summary::before { content: "▾"; }
+.nc-group summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  flex: none;
+  margin-inline: 2px 3px;
+  border-right: 1px solid var(--text-secondary);
+  border-bottom: 1px solid var(--text-secondary);
+  transform: rotate(-45deg);
+}
+.nc-group[open] summary::before { transform: rotate(45deg); }
 .nc-group > div { padding-inline-start: 12px; border-inline-start: 1px solid var(--border-subtle); }
 .nc-rules { display: grid; gap: 12px; }
 .nc-rules .lm-help { margin-top: 6px; }
