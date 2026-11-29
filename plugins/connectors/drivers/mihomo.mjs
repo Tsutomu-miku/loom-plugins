@@ -4,6 +4,14 @@ import { assertion, list, metric, number, object, optional, string } from "./com
 const defaultTest = "https://www.gstatic.com/generate_204";
 const groupTypes = new Set(["Selector", "URLTest", "Fallback", "LoadBalance", "Relay"]);
 
+export const apiCatalog = [
+  { id: "proxies", name: "代理组", en: "Proxy groups", path: "/proxies" },
+  { id: "connections", name: "活跃连接", en: "Active connections", path: "/connections" },
+  { id: "rules", name: "路由规则", en: "Routing rules", path: "/rules" },
+  { id: "providers", name: "代理提供方", en: "Proxy providers", path: "/providers/proxies" },
+  { id: "configs", name: "运行配置", en: "Runtime config", path: "/configs" },
+  { id: "version", name: "版本", en: "Version", path: "/version" },
+];
 export function mihomo(record, client) {
   const token = record.secrets.secret;
   const request = (path, options = {}) => client.request(path, { ...options,
@@ -36,7 +44,7 @@ export function mihomo(record, client) {
       delay: delay(data[row?.now]) ?? delay(row) };
   }
   return {
-    check,
+    check, request,
     async summary(signal) {
       const { group, selected, mode, connections, delay, version } = await details(signal);
       return { status: "ok", subtitle: version, metrics: [
@@ -54,6 +62,7 @@ export function mihomo(record, client) {
         const selection = group === undefined ? ordered.slice(0, limit ?? 12) : all.filter(([name]) => name === group);
         return { ...info, groupCount: all.length, groups: selection.map(([name, row]) => ({
           name: string(name, 150), type: row.type, selected: string(row.now, 150), delay: delay(data[row.now]) ?? delay(row),
+          alive: row.alive, hidden: row.hidden,
           optionCount: row.all.length, options: row.all.slice(0, group === undefined ? 3 : 25)
             .map(option => string(option, 100)).filter(Boolean),
         })) };

@@ -20,7 +20,7 @@ export function connectorEditor(t, record, submit, onClose, errorText) {
   const modal = document.createElement("dialog");
   modal.className = "lm-dialog lm-dialog--lg con-dialog";
   modal.setAttribute("aria-labelledby", "con-editor-title");
-  const autofocus = () => modal.querySelector('[name="name"]')?.focus();
+  const autofocus = endpoints => modal.querySelector(endpoints ? "[data-endpoint-add]" : '[name="name"]')?.focus();
   const onCancel = () => { if (!busy) modal.close(); };
   modal.addEventListener("cancel", event => { event.preventDefault(); onCancel(); });
   modal.addEventListener("close", () => { modal.remove(); onClose(); }, { once: true });
@@ -84,7 +84,7 @@ export function connectorEditor(t, record, submit, onClose, errorText) {
       box(t("离线通知", "Offline alerts"), "alertOnOffline", data.alertOnOffline) +
       box(t("经环境代理访问", "Use environment proxy"), "useProxy", data.useProxy) +
       box(t("允许写操作", "Allow write actions"), "allowWrites", data.allowWrites) + "</div>" +
-      (data.driver === "custom-http" ? endpoints() : "") + '</div><footer class="lm-dialog-foot">' +
+      endpoints() + '</div><footer class="lm-dialog-foot">' +
       action(t("取消", "Cancel"), "dismiss") + '<button class="lm-btn lm-btn-primary" type="submit">' + t("保存连接器", "Save connector") +
       "</button></footer></form>";
     for (const field of modal.querySelectorAll('[name^="secret-"]')) field.value = secrets[field.name.slice(7)] ?? "";

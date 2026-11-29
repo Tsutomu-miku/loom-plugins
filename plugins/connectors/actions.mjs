@@ -5,6 +5,9 @@ const connectorId = { type: "string", format: "uuid" };
 const query = { type: "object", maxProperties: 24,
   additionalProperties: { anyOf: ["string", "number", "boolean"].map(type => ({ type })) }, "x-secret": true };
 const endpointId = { type: "string", pattern: "^[a-z][a-z0-9_-]{0,39}$" };
+const scalar = { anyOf: [{ type: "boolean" }, { type: "number" }, { type: "string", maxLength: 500 }] };
+const filter = { type: "object", additionalProperties: false, required: ["field"],
+  properties: { field: string(64), equals: scalar, contains: string(500) } };
 
 const row = (driver, id, risk, name, en, description, properties = {}, required = []) => ({
   driver, id, risk, name, en, description,
@@ -12,6 +15,9 @@ const row = (driver, id, risk, name, en, description, properties = {}, required 
 });
 
 export const definitions = [
+  row(null, "query", "read", "试跑连接器只读查询", "Run read-only connector query",
+    "复用已启用连接器的认证执行 GET。先用 connectors.list 获取 connectorId 和端点模板，describe_action 查看 API 指南。MoviePilot 整理失败查询用 /api/v1/history/transfer，filter={field:'status',equals:false}，失败原因是 errmsg。pagesScanned 与 scanComplete 表示扫描范围。",
+    { path: string(500), query, filter, limit: int(1, 100) }, ["connectorId", "path"]),
   row("qbittorrent", "qbit_status", "read", "查询 qBittorrent", "Read qBittorrent status", "查询传输速率、限速与任务列表。",
     { filter: enumeration("all", "downloading", "seeding", "paused", "active", "errored"), limit: int(1, 50) }),
   row("qbittorrent", "qbit_control", "write", "控制 qBittorrent", "Control qBittorrent", "暂停、恢复、设定限速或切换备用限速。暂停和恢复需提供任务哈希，全部任务使用单个 all。",
@@ -37,8 +43,8 @@ export const definitions = [
   row("moviepilot", "moviepilot_subscribe", "write", "添加 MoviePilot 订阅", "Add MoviePilot subscription", "新增影视订阅。",
     { name: string(160), year: int(1880, 2200), type: enumeration("movie", "tv"),
       tmdbid: int(1, 2147483647), doubanid: string(32) }, ["name"]),
-  row("custom-http", "http_read", "read", "调用声明式 HTTP 查询", "Call declared HTTP read", "仅调用连接器管理员已声明的 GET 端点。",
+  row(null, "http_read", "read", "调用声明式 HTTP 查询", "Call declared HTTP read", "仅调用连接器管理员已声明的 GET 端点。",
     { endpointId, query }, ["endpointId"]),
-  row("custom-http", "http_write", "write", "调用声明式 HTTP 写入", "Call declared HTTP write", "仅调用连接器管理员已声明的 POST 或 PUT 端点。",
+  row(null, "http_write", "write", "调用声明式 HTTP 写入", "Call declared HTTP write", "仅调用连接器管理员已声明的 POST 或 PUT 端点。",
     { endpointId, query, body: { "x-secret": true } }, ["endpointId"]),
 ];

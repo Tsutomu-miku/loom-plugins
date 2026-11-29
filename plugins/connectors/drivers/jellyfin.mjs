@@ -1,5 +1,14 @@
 import { assertion, list, metric, number, string } from "./common.mjs";
 
+export const apiCatalog = [
+  { id: "system", name: "系统信息", en: "System info", path: "/System/Info" },
+  { id: "counts", name: "媒体统计", en: "Media counts", path: "/Items/Counts" },
+  { id: "sessions", name: "播放会话", en: "Playback sessions", path: "/Sessions" },
+  { id: "items", name: "媒体列表", en: "Media items", path: "/Items", defaultQuery: {
+    Recursive: true, IncludeItemTypes: "Movie,Series", SortBy: "DateCreated", SortOrder: "Descending", Fields: "MediaStreams,Path", Limit: 20,
+  } },
+  { id: "libraries", name: "媒体库", en: "Libraries", path: "/Library/VirtualFolders" },
+];
 export function jellyfin(record, client) {
   const token = record.secrets.apiKey;
   const request = (path, options = {}) => client.request(path, { ...options, headers: {
@@ -20,14 +29,15 @@ export function jellyfin(record, client) {
     return { ...system, counts: { movies: number(counts.body.MovieCount), series: number(counts.body.SeriesCount),
       songs: number(counts.body.SongCount), albums: number(counts.body.AlbumCount) },
       playing: sessions.body.flatMap(row => row.NowPlayingItem ? [{ user: string(row.UserName),
-        name: string(row.NowPlayingItem.Name), paused: row.PlayState?.IsPaused === true }] : []).slice(0, 50),
+        name: string(row.NowPlayingItem.Name), paused: row.PlayState?.IsPaused === true,
+        playState: row.PlayState, transcoding: row.TranscodingInfo }] : []).slice(0, 50),
       playingCount: sessions.body.filter(row => row.NowPlayingItem).length,
       recent: list(items?.body?.Items).slice(0, input.limit ?? 10).map(row => ({
         id: string(row.Id), name: string(row.Name), type: string(row.Type), year: number(row.ProductionYear),
       })) };
   }
   return {
-    check,
+    check, request,
     async summary(signal) {
       const data = await status({}, signal, false);
       return { status: "ok", metrics: [metric("电影", "Movies", data.counts.movies), metric("剧集", "Series", data.counts.series),

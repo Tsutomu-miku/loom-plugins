@@ -12,7 +12,7 @@ export class ConnectorError extends Error {
   }
 }
 
-export const sensitiveKey = /(?:^|[-_])(?:authorization|cookie|password|passwd|secret|token|api[-_]?key|jwt|credentials?)(?:$|[-_])|(?:apiKey|accessToken|refreshToken|apiToken|sessionId|clientSecret|cookie|password|jwt)$/i;
+export const sensitiveKey = /authorization|authentication|cookie|password|passwd|secret|(?:api|private)[-_]?key|token|passkey|credential|jwt|sessionId/i;
 const maxBody = 2 * 1024 * 1024;
 const blocked = new BlockList(), privateNetworks = new BlockList(), routable6 = new BlockList();
 for (const [ip, prefix] of [["0.0.0.0", 8], ["127.0.0.0", 8], ["169.254.0.0", 16], ["224.0.0.0", 3], ["100.64.0.0", 10]])
@@ -166,8 +166,8 @@ export function createClient(record, { resolve = lookup, env = process.env } = {
   return { request, close() { stop.abort(); agent.destroy(); } };
 }
 
-const inlineSecret = /\b(Bearer |Basic )[^\s"',;]+|\b((?:[\w-]*)(?:password|token|secret|api[-_]?key|cookie|jwt)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi;
-export function redactor(values) {
+const inlineSecret = /\b(Bearer |Basic )[^\s"',;]+|\b((?:[\w-]*)(?:password|passwd|token|secret|(?:api|private)[-_]?key|passkey|cookie|jwt)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi;
+export function redactor(values, { upstream = false } = {}) {
   const known = [...new Set(values.filter(Boolean).flatMap(value =>
     [value, encodeURIComponent(value), new URLSearchParams({ x: value }).toString().slice(2)]))].sort((a, b) => b.length - a.length);
   const text = raw => {
@@ -180,8 +180,9 @@ export function redactor(values) {
     if (!input || typeof input !== "object") return input;
     if (depth >= 30) return null;
     if (Array.isArray(input)) return input.map(item => redact(item, depth + 1));
-    return Object.fromEntries(Object.entries(input).map(([key, value]) =>
-      [text(key), sensitiveKey.test(key) ? "[REDACTED]" : redact(value, depth + 1)]));
+    return Object.fromEntries(Object.entries(input).map(([key, value]) => [text(key),
+      sensitiveKey.test(key) && (upstream || !["needsCredentials", "authentication"].includes(key)) ?
+        "[REDACTED]" : redact(value, depth + 1)]));
   }
   return redact;
 }

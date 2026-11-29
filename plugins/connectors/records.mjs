@@ -1,6 +1,7 @@
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import { ConnectorError, checkPath, urlFor } from "./client.mjs";
 import { assertion, object, string } from "./drivers/common.mjs";
+import { queryPath } from "./query.mjs";
 
 export const kinds = ["qbittorrent", "jellyfin", "mihomo", "moviepilot", "custom-http"];
 export const credentialFields = {
@@ -26,21 +27,24 @@ function customConfig(raw) {
     try { validateHeaderName(headerName); } catch { throw new ConnectorError("invalid_header"); }
     assertion(!unsafeHeader.test(headerName), "invalid_header");
   }
-  const endpoints = raw.endpoints ?? [];
+  return { authentication, ...(authentication === "header" && { headerName }),
+    ...(authentication === "basic" && { username: string(raw.username, 120) }),
+    healthPath: raw.healthPath ? endpointPath(raw.healthPath) : "" };
+}
+
+function configuredEndpoints(raw, kind, base) {
+  const endpoints = raw ?? [];
   assertion(Array.isArray(endpoints) && endpoints.length <= 20, "invalid_endpoints");
   const ids = new Set();
-  const cleaned = endpoints.map(row => {
+  return endpoints.map(row => {
     assertion(object(row) && typeof row.id === "string" && endpointId.test(row.id) &&
       !ids.has(row.id) && string(row.name, 80), "invalid_endpoints");
     ids.add(row.id);
     const { method, risk } = row;
     assertion(method === "GET" && risk === "read" || ["POST", "PUT"].includes(method) && risk === "write", "invalid_endpoint_risk");
     return { id: row.id, name: string(row.name, 80), description: string(row.description, 320),
-      method, risk, path: endpointPath(row.path) };
+      method, risk, path: queryPath(endpointPath(row.path), kind, risk === "write", base.pathname) };
   });
-  return { authentication, ...(authentication === "header" && { headerName }),
-    ...(authentication === "basic" && { username: string(raw.username, 120) }),
-    healthPath: raw.healthPath ? endpointPath(raw.healthPath) : "", endpoints: cleaned };
 }
 
 function configuration(kind, raw) {
@@ -104,7 +108,8 @@ export function cleanRecord(id, body, old) {
   };
   const base = urlFor(body.baseUrl);
   const webUrl = body.webUrl ? urlFor(body.webUrl, { web: true }).href : undefined;
-  const config = configuration(body.driver, object(body.config) ? body.config : {});
+  const raw = object(body.config) ? body.config : {};
+  const config = { ...configuration(body.driver, raw), endpoints: configuredEndpoints(raw.endpoints, body.driver, base) };
   const record = {
     id, name: string(body.name, 80), driver: body.driver, baseUrl: base.href, webUrl,
     enabled: bool("enabled", true), showInDashboard: bool("showInDashboard", true),

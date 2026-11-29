@@ -247,6 +247,122 @@ test("Custom HTTP enforces declared methods, retains only same-origin credential
   assert.doesNotMatch(JSON.stringify(await f.call("list")), /custom-fixture-key/);
 });
 
+test("raw and declared reads reuse all five managed transports", async t => {
+  const mock = harness(t);
+  const scenarios = [
+    ["qbittorrent", "/api/v2/torrents/trackers", [{ url: "https://tracker.example/announce", status: 4, msg: "Not registered" }],
+      { config: { username: "fixture" }, secrets: { password: "qbit-fixture" } }, "cookie", "SID=fixture-session"],
+    ["jellyfin", "/Items", { Items: [{ Name: "Fixture", Path: "/library/a", MediaStreams: [{ Type: "Subtitle" }] }], TotalRecordCount: 1 },
+      { secrets: { apiKey: "jelly-fixture" } }, "authorization", 'MediaBrowser Token="jelly-fixture"'],
+    ["moviepilot", "/api/v1/history/transfer", { success: true, message: "", data: { total: 1, list: [transfer(false)] } },
+      { config: { authentication: "token" }, secrets: { apiToken: "movie-fixture" } }, "x-api-key", "movie-fixture"],
+    ["mihomo", "/connections", { downloadTotal: 2048, uploadTotal: 128,
+      connections: [{ metadata: { host: "service.example" }, chains: ["DIRECT"], rule: "Domain", rulePayload: "service.example" }] },
+      { secrets: { secret: "mihomo-fixture" } }, "authorization", "Bearer mihomo-fixture"],
+    ["custom-http", "/health", { ok: true },
+      { config: { authentication: "header", headerName: "X-Fixture" }, secrets: { token: "http-fixture" } }, "x-fixture", "http-fixture"],
+  ];
+  for (const [driver, path, body, fields, header, expected] of scenarios) {
+    let released = 0;
+    const base = await server(t, (req, url) => {
+      if (url.pathname === "/api/v2/auth/login" && driver === "qbittorrent") {
+        assert.equal(req.method, "POST");
+        return { body: "Ok.", headers: { "set-cookie": "SID=fixture-session; HttpOnly" } };
+      }
+      assert.equal(req.method, "GET");
+      assert.equal(url.pathname, path);
+      assert.equal(req.headers[header], expected);
+      released++;
+      return { body };
+    });
+    const row = await mock.add(driver, base, { ...fields, allowWrites: false, config: {
+      ...fields.config, endpoints: [{ id: "diag", name: "Diagnostics", path, risk: "read", method: "GET" }],
+    } });
+    const raw = (await mock.call("query", { connectorId: row.id, path })).data;
+    const declared = await mock.call("http_read", { connectorId: row.id, endpointId: "diag" });
+    assert.deepEqual(raw.data, body);
+    assert.deepEqual(declared.data.body, body);
+    assert.equal(released, 2);
+    assert.equal(row.actions.find(action => action.id === "connectors.query").risk, "read");
+    assert.equal(row.actions.some(action => action.id === "connectors.http_write"), false);
+  }
+});
+
+// MoviePilot v3 /history/transfer schema confirmed by a read-only QNAP probe.
+// Replace private titles, paths, and error text with examples, keeping field types.
+function transfer(status) {
+  return { id: status ? 2 : 1, title: "Fixture title", status,
+    src: "/downloads/fixture.mkv", dest: status ? "/library/fixture.mkv" : null,
+    type: "电影", mode: "link", date: "2026-11-29 12:10:00",
+    errmsg: status ? "" : "Cannot create hard link", failure_stage: status ? null : "transfer",
+    recovery_action: status ? null : "retry", retry_count: 0, retry_exhausted: false, auto_paused: false };
+}
+
+test("filtered MoviePilot queries scan real-shaped envelopes without losing false or diagnostic fields", async t => {
+  let pages = [];
+  const base = await server(t, (req, url) => {
+    const path = url.pathname;
+    if (path === "/api/v1/subscribe/list") return { body: { success: true, message: "", data: [] } };
+    if (path !== "/api/v1/history/transfer") return { status: 404 };
+    const page = Number(url.searchParams.get("page") ?? 1);
+    pages.push(page);
+    const row = transfer(page === 1);
+    if (!row.status) row.errmsg += " (api_key=runtime-fixture)";
+    const list = [{ ...row, debug: { privateKey: "never-return", password: "never-return" } }];
+    return { body: { success: true, message: "", data: { total: 30, list } } };
+  });
+  const f = harness(t);
+  const record = await f.add("moviepilot", base, { secrets: { apiToken: "runtime-fixture" } });
+  const common = { connectorId: record.id, path: "/api/v1/history/transfer", query: { page: 1, count: 1 }, limit: 2 };
+  const filters = { field: "status", equals: false };
+  const { data } = await f.call("query", { ...common, filter: filters });
+  assert.deepEqual(pages, [1, 2, 3]);
+  assert.deepEqual([data.pagesScanned, data.scannedRows, data.returnedRows, data.upstreamTotal, data.scanComplete],
+    [3, 3, 2, 30, false]);
+  assert.equal(data.data.data.list[0].failure_stage, "transfer");
+  assert.deepEqual(data.data.data.list.map(row => [row.status, row.src, row.dest]),
+    [[false, "/downloads/fixture.mkv", null], [false, "/downloads/fixture.mkv", null]]);
+  assert.match(data.data.data.list[0].errmsg, /Cannot create hard link/);
+  assert.doesNotMatch(JSON.stringify(data), /never-return|runtime-fixture/);
+  assert.deepEqual(data.data.data.list[0].debug, { privateKey: "[REDACTED]", password: "[REDACTED]" });
+  pages = [];
+  const noHits = await f.call("query", { ...common, filter: { field: "errmsg", contains: "does not match" } });
+  assert.equal(noHits.data.returnedRows, 0);
+  assert.deepEqual(pages, [1, 2, 3, 4, 5]);
+  const route = await f.route("POST", "/connections/:id/query", { ...common, filter: filters }, record.id);
+  assert.equal(route.body.data.data.list[0].status, false);
+  pages = [];
+  const summary = (await f.call("moviepilot_status", { connectorId: record.id })).data;
+  assert.equal(summary.transfers[0].status, true);
+  assert.equal(summary.totals.transfers, 30);
+});
+
+test("raw GET guard rejects sensitive, mutating and traversing endpoints and limits intact records", async t => {
+  let calls = 0;
+  const base = await server(t, (req, url) => {
+    calls++;
+    assert.equal(req.method, "GET");
+    assert.equal(url.pathname, "/connections");
+    return { body: { downloadTotal: 2048, connections: Array.from({ length: 50 }, (_, id) =>
+      ({ id: String(id), metadata: { host: "a".repeat(1500) }, rule: "Match" })) } };
+  });
+  const f = harness(t);
+  const row = await f.add("mihomo", base);
+  const request = (path, params = {}) => f.call("query", { connectorId: row.id, path, ...params });
+  for (const path of ["//other", "/%2e%2e/admin", "/%2561uth/login", "/%61uth/token",
+    "/api/v2/app/preferences", "/%63onfigs/secrets", "/connections;method=DELETE", "/filePrio", "/renameFile"])
+    assert.equal((await request(path)).ok, false, path);
+  assert.equal((await request("/connections", { method: "POST" })).ok, false);
+  assert.equal((await request("/connections", { query: { _method: "DELETE" } })).ok, false);
+  assert.equal((await request("/connections", { filter: { field: "token", equals: false } })).ok, false);
+  assert.equal(calls, 0);
+  const { data } = await request("/connections", { limit: 50 });
+  assert.ok(data.truncated && data.returnedRows > 0 && data.returnedRows < 50);
+  assert.equal(data.totalMatched, 50);
+  assert.equal(data.data.connections[0].metadata.host.length, 1500);
+  assert.ok(Buffer.byteLength(JSON.stringify(data)) <= 32 * 1024);
+});
+
 test("runtime cards toggle immediately, cache reads and alert only after two offline polls", async t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   let clock = 10000, down = false, checked = 0;

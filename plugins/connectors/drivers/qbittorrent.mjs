@@ -2,21 +2,31 @@ import { ConnectorError, checkPublicTarget } from "../client.mjs";
 import { assertion, authenticated, list, metric, number, rate, string } from "./common.mjs";
 
 const api = "/api/v2";
+export const apiCatalog = [
+  { id: "traffic", name: "传输统计", en: "Transfer statistics", path: api + "/transfer/info" },
+  { id: "tasks", name: "任务列表", en: "Torrents", path: api + "/torrents/info", defaultQuery: { limit: 30 } },
+  { id: "errors", name: "错误任务", en: "Errored torrents", path: api + "/torrents/info", defaultQuery: { filter: "errored", limit: 30 } },
+  { id: "categories", name: "分类", en: "Categories", path: api + "/torrents/categories" },
+  { id: "trackers", name: "Tracker 状态", en: "Torrent trackers", path: api + "/torrents/trackers", defaultQuery: { hash: "" } },
+  { id: "files", name: "任务文件", en: "Torrent files", path: api + "/torrents/files", defaultQuery: { hash: "" } },
+  { id: "log", name: "运行日志", en: "Logs", path: api + "/log/main" },
+];
 const stateOf = row => string(row.state, 48) ?? "";
 const count = (rows, match) => rows.filter(row => match.test(stateOf(row))).length;
 const task = row => ({ name: string(row.name), hash: string(row.hash, 64), state: stateOf(row),
   progress: number(row.progress), download: number(row.dlspeed), upload: number(row.upspeed),
-  size: number(row.size), category: string(row.category), eta: number(row.eta) });
+  size: number(row.size), category: string(row.category), eta: number(row.eta),
+  tracker: row.tracker, numComplete: row.num_complete, numIncomplete: row.num_incomplete });
 
 export function qbittorrent(record, client, remember) {
   const { username } = record.config;
   const origin = new URL(record.baseUrl).origin;
-  const direct = (path, options = {}) => client.request(api + path, {
+  const direct = (path, options = {}) => client.request(path, {
     ...options, headers: { ...options.headers, origin, referer: origin + "/" },
   });
-  const request = username ? authenticated(direct, {
+  const transport = username ? authenticated(direct, {
     async login(signal) {
-      const reply = await direct("/auth/login", { method: "POST", form: { username, password: record.secrets.password }, signal });
+      const reply = await direct(api + "/auth/login", { method: "POST", form: { username, password: record.secrets.password }, signal });
       const cookie = reply.headers["set-cookie"]?.map(value => value.split(";")[0]).find(value => /^SID=[^;\s]+$/.test(value));
       if (reply.body?.trim?.() !== "Ok." || !cookie) throw new ConnectorError("authentication_failed");
       remember(cookie);
@@ -24,6 +34,7 @@ export function qbittorrent(record, client, remember) {
     },
     header: sid => ({ cookie: "SID=" + sid }), refreshOn: [403, 401], remember,
   }) : direct;
+  const request = (path, options) => transport(api + path, options);
   const version = async signal => {
     const reply = await request("/app/version", { signal });
     if (!/^v?\d+\.\d+(?:\.\d+)?/i.test(reply.body)) throw new ConnectorError("unexpected_response");
@@ -44,6 +55,7 @@ export function qbittorrent(record, client, remember) {
     };
   }
   return {
+    request: transport,
     async check(signal) { const v = await version(signal); return { version: string(v.body), latencyMs: v.latencyMs }; },
     async summary(signal) {
       const data = await status({}, signal, true), rows = data.tasks;

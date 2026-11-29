@@ -2,31 +2,41 @@ import { randomUUID } from "node:crypto";
 import { definitions } from "./actions.mjs";
 import { ConnectorError, createClient, redactor } from "./client.mjs";
 import { cleanRecord, credentialsMissing } from "./records.mjs";
-import { qbittorrent } from "./drivers/qbittorrent.mjs";
-import { jellyfin } from "./drivers/jellyfin.mjs";
-import { mihomo } from "./drivers/mihomo.mjs";
-import { moviepilot } from "./drivers/moviepilot.mjs";
-import { customHttp } from "./drivers/custom-http.mjs";
+import { runEndpoint, runQuery } from "./query.mjs";
+import { qbittorrent, apiCatalog as qbitCatalog } from "./drivers/qbittorrent.mjs";
+import { jellyfin, apiCatalog as jellyfinCatalog } from "./drivers/jellyfin.mjs";
+import { mihomo, apiCatalog as mihomoCatalog } from "./drivers/mihomo.mjs";
+import { moviepilot, apiCatalog as movieCatalog } from "./drivers/moviepilot.mjs";
+import { customHttp, apiCatalog as customCatalog } from "./drivers/custom-http.mjs";
 
 const drivers = { qbittorrent, jellyfin, mihomo, moviepilot, "custom-http": customHttp };
+const catalogs = { qbittorrent: qbitCatalog, jellyfin: jellyfinCatalog, mihomo: mihomoCatalog, moviepilot: movieCatalog };
 const basePath = "/p/connectors";
 const prefix = "connector:";
 const safeCode = error => error instanceof ConnectorError ? error.code : "connector_failed";
 const nowIso = time => new Date(time).toISOString();
 
 function capabilities(record) {
-  return definitions.filter(action => action.driver === record.driver &&
+  return definitions.filter(action => (!action.driver || action.driver === record.driver) &&
     (record.allowWrites || action.risk === "read") &&
-    (record.driver !== "custom-http" || record.config.endpoints.some(endpoint => endpoint.risk === action.risk)))
-    .map(({ id, risk, name, en }) => ({ id: "connectors." + id, risk, name, en }));
+    (!["http_read", "http_write"].includes(action.id) ||
+      (record.config.endpoints ?? []).some(endpoint => endpoint.risk === action.risk)))
+    .map(({ id, risk, name, en, description, input_schema }) => ({
+      id: "connectors." + id, risk, name, en,
+      description, parameters: Object.entries(input_schema.properties).map(([key, schema]) => ({
+        key, type: schema.type ?? "JSON", required: input_schema.required.includes(key), values: schema.enum,
+      })),
+    }));
 }
 
 function view(entry, admin) {
   const { id, name, driver, enabled, showInDashboard, alertOnOffline, allowWrites, baseUrl, webUrl, useProxy, config, secrets } = entry.record;
   return { id, name, driver, enabled, showInDashboard, allowWrites, webUrl: webUrl ?? baseUrl,
-    lastCheck: entry.lastCheck ?? null, actions: enabled ? capabilities(entry.record) : [],
-    ...(driver === "custom-http" && { endpoints: config.endpoints.filter(row => admin || allowWrites || row.risk === "read")
-      .map(({ id, name, method, risk, description }) => ({ id, name, method, risk, description })) }),
+    lastCheck: entry.lastCheck ?? null, actions: enabled ? capabilities(entry.record).map(action =>
+      admin ? action : { id: action.id, risk: action.risk, name: action.name }) : [],
+    apiCatalog: catalogs[driver] ?? customCatalog(entry.record),
+    endpoints: (config.endpoints ?? []).filter(row => admin || allowWrites || row.risk === "read")
+      .map(({ id, name, method, risk, description, path }) => ({ id, name, method, risk, description, ...(admin && { path }) })),
     ...(admin && { baseUrl, webUrl, useProxy, alertOnOffline, config, stored: Object.keys(secrets),
       needsCredentials: credentialsMissing(entry.record) }),
   };
@@ -36,8 +46,8 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   const pool = new Map();
   const lifetime = new AbortController();
   let interval, activated = false;
-  const sanitize = (data, extra) => redactor([...pool.values(), ...(extra ? [extra] : [])].flatMap(entry =>
-    [...Object.values(entry.record.secrets), ...entry.runtimeSecrets]))(data);
+  const sanitize = (data, extra, upstream = false) => redactor([...pool.values(), ...(extra ? [extra] : [])].flatMap(entry =>
+    [...Object.values(entry.record.secrets), ...entry.runtimeSecrets]), { upstream })(data);
   const storeKey = id => prefix + id;
 
   function hydrate(record) {
@@ -166,14 +176,16 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     if (!entry) throw new ConnectorError("connector_not_found", 404);
     return entry;
   }
-  function choose(driver, id, risk) {
+  function choose(driver, id, risk, endpointId) {
     if (id) {
       const entry = get(id);
-      if (!entry.record.enabled || entry.record.driver !== driver) throw new ConnectorError("connector_not_available");
+      if (!entry.record.enabled || driver && entry.record.driver !== driver) throw new ConnectorError("connector_not_available");
       if (risk === "write" && !entry.record.allowWrites) throw new ConnectorError("write_disabled");
       return entry;
     }
-    const choices = [...pool.values()].filter(entry => entry.record.enabled && entry.record.driver === driver);
+    const choices = [...pool.values()].filter(entry => entry.record.enabled &&
+      (!driver || entry.record.driver === driver) &&
+      (!endpointId || (entry.record.config.endpoints ?? []).some(endpoint => endpoint.id === endpointId && endpoint.risk === risk)));
     if (!choices.length) throw new ConnectorError("connector_not_available");
     if (choices.length > 1) throw new ConnectorError("connector_id_required", undefined,
       choices.map(({ record }) => ({ id: record.id, name: record.name })));
@@ -188,21 +200,17 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     handler() { return { ok: true, summary: "connectors_list", data: { connectors: all(false) } }; },
   });
   for (const { id, driver, risk, name, description, input_schema } of definitions) ctx.registerAction({
-    id, risk, name, description, input_schema, timeout_seconds: id === "mihomo_test_delay" ? 20 : 15,
+    id, risk, name, description, input_schema, timeout_seconds: ["mihomo_test_delay", "query"].includes(id) ? 20 : 15,
     async handler({ input }, { signal }) {
       try {
-        const entry = choose(driver, input.connectorId, risk);
-        const data = sanitize(await entry.driver.actions[id](input,
-          AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])])), entry);
+        if (id === "query" && typeof input.connectorId !== "string") throw new ConnectorError("invalid_query");
+        const entry = choose(driver, input.connectorId, risk, input.endpointId);
+        const stop = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
+        const scrub = data => sanitize(data, entry, true);
+        const data = id === "query" ? await runQuery(entry, input, stop, scrub) :
+          ["http_read", "http_write"].includes(id) ? await runEndpoint(entry, risk, input, stop, scrub) :
+          scrub(await entry.driver.actions[id](input, stop));
         if (risk === "write") entry.card = undefined;
-        if (data.limitOutput) {
-          delete data.limitOutput;
-          const output = Buffer.from(JSON.stringify(data.body), "utf8");
-          if (output.length > 16 * 1024) {
-            data.body = output.subarray(0, 7600).toString("utf8");
-            data.truncated = true;
-          }
-        }
         return { ok: true, summary: id, data };
       } catch (error) {
         return { ok: false, summary: safeCode(error), data: sanitize({ candidates: error instanceof ConnectorError ? error.details : undefined }) };
@@ -236,5 +244,10 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     const result = await check(entry, true);
     entry.card = undefined;
     return result;
+  });
+  route("POST", "/connections/:id/query", ({ params, body, signal }) => {
+    const entry = choose(null, params.id, "read");
+    return runQuery(entry, body, AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]),
+      data => sanitize(data, entry, true));
   });
 }
