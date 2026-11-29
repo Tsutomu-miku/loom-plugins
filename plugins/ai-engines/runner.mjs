@@ -8,6 +8,7 @@ const toolNames = new Set(["invoke_action", "describe_action", "catalog_list", "
 const fqnPattern = /^[a-z0-9_-]+\.[a-z0-9_-]+$/;
 const sessionId = /^[a-z0-9][a-z0-9-]{5,100}$/i;
 const modelPattern = /^[a-zA-Z0-9._/-]{1,120}$/;
+const dshBridgeId = "loom-runtime-mcp";
 
 export function engineEnvironment(env, directory) {
   return {
@@ -48,10 +49,15 @@ function dshArgs({ bridge, nativeId, model, directory, disabled = [] }) {
       provider: prefix, model: name.join("/"),
     } });
   }
-  if (bridge) patch.push({ id: "mcp-loom", name: "@deepseek-ai/dsh-mcp-client", config: {
-    serverName: "loom", transport: "stdio", command: bridge.command, args: bridge.args,
-    env: bridge.env, startupTimeoutMs: 10000,
-  } });
+  if (bridge) {
+    // A patch by ID only changes existing rows. The headless profile has no Loom server.
+    patch.push({ insert: [{
+      id: dshBridgeId, name: "@deepseek-ai/dsh-mcp-client", config: {
+        serverName: "loom", transport: "stdio", command: bridge.command, args: bridge.args,
+        env: bridge.env, startupTimeoutMs: 10000, failOnStartupError: true,
+      },
+    }] });
+  }
   const file = join(directory, "runtime.json");
   writeFileSync(file, JSON.stringify(patch), { mode: 0o600, flag: "wx" });
   const args = ["--profile", "headless", "--patch", file, "--json", "--permission-mode", "read-only", "--approval-policy", "never"];
@@ -136,6 +142,13 @@ export async function runEngine({ root, workdir, engine, prompt, nativeId, model
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let stderr = "", timer;
     child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-8192); });
+    let diagnostics, bridgeFailed = false;
+    if (engine === "dsh" && bridge) {
+      diagnostics = createInterface({ input: child.stderr, crlfDelay: Infinity });
+      diagnostics.on("line", line => {
+        if (line.trimStart().startsWith(dshBridgeId + " (@deepseek-ai/dsh-mcp-client):")) bridgeFailed = true;
+      });
+    }
     lines.on("line", read);
     function kill(sig) {
       if (!child.pid) return;
@@ -164,6 +177,7 @@ export async function runEngine({ root, workdir, engine, prompt, nativeId, model
       const code = await exit;
       const text = state.text.replace(/\bloom_mcp_[a-f0-9]{64}\b/g, "[REDACTED]").trim().slice(0, 16000);
       if (signal.aborted) return { ...state, text, error: signal.reason?.name === "TimeoutError" ? "engine_timeout" : "stopped" };
+      if (bridgeFailed) return { ...state, text: "", error: "dsh_mcp_unavailable" };
       if (code === 0 && state.complete && text) return { ...state, text, error: undefined };
       const error = state.error ?? (engine === "dsh" && /missing_credential|credential|api.?key/i.test(stderr)
         ? "dsh_credential_required" : engine + "_failed");
@@ -172,6 +186,7 @@ export async function runEngine({ root, workdir, engine, prompt, nativeId, model
       signal.removeEventListener("abort", cancel);
       clearTimeout(timer);
       lines.close();
+      diagnostics?.close();
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });

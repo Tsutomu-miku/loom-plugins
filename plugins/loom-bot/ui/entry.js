@@ -24,6 +24,7 @@ const words = {
   stopped: ["回复已停止。", "Reply stopped."], engine_timeout: ["基座响应超时。", "The engine timed out."],
   codex_authentication_required: ["需要可用的 Codex 登录凭据。", "Codex authentication is required."],
   dsh_credential_required: ["DSH 未找到 DeepSeek 凭据。", "DSH could not find DeepSeek credentials."],
+  dsh_mcp_unavailable: ["DSH 未能连接 Loom 能力，请重试。", "DSH could not connect to Loom tools. Try again."],
   dsh_failed: ["DSH 执行失败，请检查基座和模型设置。", "DSH failed. Check the engine and model settings."],
   codex_failed: ["Codex 执行失败。", "Codex failed."],
   codex_sandbox_unavailable: ["当前环境无法启动 Codex 沙箱。", "The Codex sandbox is unavailable in this environment."],
