@@ -32,8 +32,8 @@ export function mountWidget(container, sdk) {
     pill.setAttribute("aria-label", title(t));
     pill.title = title(t);
     pill.innerHTML = dot(safeTone(metrics ? status(metrics, data.alerts) : "neutral")) +
-      '<b class="nas-pill-label">' + esc(data?.node || "NAS") + '</b><span class="nas-pill-prefix">CPU</span>' + esc(percent(cpu)) +
-      '<span class="nas-pill-extra">MEM ' + esc(percent(mem)) + '</span><span class="nas-pill-extra">' +
+      '<b class="nas-pill-label">' + esc(data?.node || "NAS") + '</b> <span class="nas-pill-prefix">CPU</span> ' + esc(percent(cpu)) +
+      ' <span class="nas-pill-extra">MEM ' + esc(percent(mem)) + '</span> <span class="nas-pill-extra">' +
       esc(scalar(temp, "°C")) + "</span>";
   }
   async function refresh() {
@@ -70,7 +70,8 @@ function metricCards(t, data) {
       key: "disk_pct", used: disk?.pct, threshold: alerts.disk },
     { label: t("温度与网络", "Temperature & network"), value: scalar(temp, "°C"), details: maxCore.length ?
       t("核心最高 ", "Hottest core ") + scalar(Math.max(...maxCore), "°C") : t("CPU 温度", "CPU temperature"),
-      notes: "↓ " + bytes(m.network.rxBytesPerSec, true) + " · ↑ " + bytes(m.network.txBytesPerSec, true),
+      notes: [m.network.interfaces.join(", "), "↓ " + bytes(m.network.rxBytesPerSec, true),
+        "↑ " + bytes(m.network.txBytesPerSec, true)].filter(Boolean).join(" · "),
       key: "temp_c", threshold: alerts.temperature },
   ].map(card).join("") + "</div>" +
     (m.volumes.length > 1 ? '<ul class="nas-volumes">' + m.volumes.slice(1).map(volume =>
@@ -136,7 +137,8 @@ function historyView(t, data, hours) {
       return '<article class="lm-card"><header class="lm-card-head"><h2>' + label +
         '</h2></header><dl class="nas-chart-stats">' + field(t("最近", "Latest"), display("current")) +
         field(t("平均", "Average"), display("avg")) + field(t("峰值", "Peak"), display("max")) + '</dl>' +
-        (stat || other ? chart(data.points, key, { second, start: data.since, end: data.until, label, format, locale: t("zh-CN", "en") }) :
+        (stat || other ? chart(data.points, key, { second, start: data.points[0]?.ts ?? data.since,
+          end: data.until, label, format, locale: t("zh-CN", "en") }) :
           '<div class="nas-chart-empty">' + t("等待采样数据", "Waiting for samples") + "</div>") + "</article>";
     }).join("") + "</div></section>";
 }
@@ -283,6 +285,7 @@ export function mountPage(container, sdk) {
     if ("add" in btn.dataset) return openEditor();
     if ("edit" in btn.dataset) return openEditor(Number(btn.value));
     if (!draft || current !== "settings") return;
+    if (!["volAdd", "volRemove", "remove", "move"].some(action => action in btn.dataset)) return;
     syncDraft();
     if ("volAdd" in btn.dataset) draft.volumes.push({ label: "", path: "" });
     if ("volRemove" in btn.dataset) draft.volumes.splice(Number(btn.value), 1);

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createCollector, toPoint } from "./collector.mjs";
@@ -84,9 +85,10 @@ export function apply(ctx, {
   async function observe(key, condition, title, body) {
     const provider = notify();
     if (!settings.alerts.enabled || !provider || stop.signal.aborted) return;
+    const groupKey = "nas-dashboard:" + (key.length <= 110 ? key : createHash("sha256").update(key).digest("hex"));
     try {
       if (await tracker.observe(key, condition, () => provider.send({
-        title, body, category: "ops", level: "warn", groupKey: "nas-dashboard:" + key, url: route,
+        title, body, category: "ops", level: "warn", groupKey, url: route,
       })) && !stop.signal.aborted) ctx.kv.set("alert-last-sent", delivered);
     } catch {
       // Delivery can be retried after the next sample without marking it sent.
