@@ -1,0 +1,15 @@
+api_version: hub-plugin/v1
+id: connectors
+name: 外部连接器
+version: 0.1.0
+description: 接入成熟 NAS 工具，将实时摘要和常用操作提供给看板与 Loom Bot。
+tags: [nas, ops, integrations]
+host:
+  entry: ./host.mjs
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: connectors.nav, label: 外部连接器, group: 工具与集成, route: /p/connectors, icon: Plug, order: 30 }
+    - { slot: page, id: connectors.page, label: 外部连接器, route: /p/connectors, export: mountPage }
