@@ -19,7 +19,9 @@
 .con-risk.is-write { color: var(--status-warn-fg); background: var(--status-warn-bg); }
 .con-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
 .con-dot.is-ok { background: var(--status-ok-fg); }
+.con-dot.is-warn { background: var(--status-warn-fg); }
 .con-dot.is-danger { background: var(--status-danger-fg); }
+.con-status .is-warn { color: var(--status-warn-fg); }
 .con-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--border-subtle); padding-top: 10px; }
 .con-card-actions .con-remove { margin-inline-start: auto; }
 .con-cap-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }

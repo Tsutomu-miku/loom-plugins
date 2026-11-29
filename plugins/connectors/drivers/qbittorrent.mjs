@@ -10,8 +10,9 @@ const task = row => ({ name: string(row.name), hash: string(row.hash, 64), state
 
 export function qbittorrent(record, client, remember) {
   const { username } = record.config;
+  const origin = new URL(record.baseUrl).origin;
   const direct = (path, options = {}) => client.request(api + path, {
-    ...options, headers: { ...options.headers, origin: new URL(record.baseUrl).origin },
+    ...options, headers: { ...options.headers, origin, referer: origin + "/" },
   });
   const request = username ? authenticated(direct, {
     async login(signal) {

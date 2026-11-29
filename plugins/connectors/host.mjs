@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { definitions } from "./actions.mjs";
 import { ConnectorError, createClient, redactor } from "./client.mjs";
-import { cleanRecord } from "./records.mjs";
+import { cleanRecord, credentialsMissing } from "./records.mjs";
 import { qbittorrent } from "./drivers/qbittorrent.mjs";
 import { jellyfin } from "./drivers/jellyfin.mjs";
 import { mihomo } from "./drivers/mihomo.mjs";
@@ -27,7 +27,8 @@ function view(entry, admin) {
     lastCheck: entry.lastCheck ?? null, actions: enabled ? capabilities(entry.record) : [],
     ...(driver === "custom-http" && { endpoints: config.endpoints.filter(row => admin || allowWrites || row.risk === "read")
       .map(({ id, name, method, risk, description }) => ({ id, name, method, risk, description })) }),
-    ...(admin && { baseUrl, webUrl, useProxy, alertOnOffline, config, stored: Object.keys(secrets) }),
+    ...(admin && { baseUrl, webUrl, useProxy, alertOnOffline, config, stored: Object.keys(secrets),
+      needsCredentials: credentialsMissing(entry.record) }),
   };
 }
 
@@ -63,6 +64,7 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   }
 
   async function check(entry, persist = false) {
+    if (credentialsMissing(entry.record)) return recordCheck(entry, { ok: false, error: "credentials_required" }, persist);
     if (!entry.checking) {
       entry.checking = entry.driver.check(lifetime.signal).then(info => ({ ok: true, ...info }),
         error => ({ ok: false, error: safeCode(error) })).finally(() => { entry.checking = undefined; });

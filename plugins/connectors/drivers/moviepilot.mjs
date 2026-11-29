@@ -57,10 +57,11 @@ export function moviepilot(record, client, remember) {
       supplementary(["/history/transfer", "/history/transfer/"], signal, { count: limit }),
     ]);
     const subscriptionRows = rows(subscriptionsPage?.body), downloadRows = rows(downloads?.body), transferRows = rows(transfers?.body);
-    const stat = unwrap(stats?.body), subscriptionData = unwrap(subscriptionsPage?.body);
+    const stat = unwrap(stats?.body), subscriptionData = unwrap(subscriptionsPage?.body), transferData = unwrap(transfers?.body);
     return { version: app, latencyMs: subscriptionsPage.latencyMs, totals: {
       subscriptions: number(subscriptionData?.total) ?? number(subscriptionData?.total_count) ?? subscriptionRows.length,
-      downloading: downloads ? downloadRows.length : undefined, transfers: transfers ? transferRows.length : undefined,
+      downloading: downloads ? downloadRows.length : undefined,
+      transfers: transfers ? number(transferData?.total) ?? transferRows.length : undefined,
     }, statistics: stat && object(stat) ? { movie: number(stat.movie ?? stat.movie_count), tv: number(stat.tv ?? stat.tv_count) } : undefined,
     subscriptions: subscriptionRows.slice(0, limit).map(media), downloading: downloadRows.slice(0, limit).map(activity),
     transfers: transferRows.slice(0, limit).map(activity) };
@@ -71,7 +72,7 @@ export function moviepilot(record, client, remember) {
       const data = await status({ limit: 5 }, signal);
       return { status: "ok", subtitle: data.version, metrics: [
         metric("活跃订阅", "Subscriptions", data.totals.subscriptions), metric("正在下载", "Downloading", data.totals.downloading),
-        metric("近期整理", "Recent transfers", data.totals.transfers),
+        metric("整理记录", "Transfers", data.totals.transfers),
       ], items: [...data.transfers, ...data.subscriptions].filter(row => row.name).slice(0, 3)
         .map(row => ({ label: row.name, detail: row.time ?? row.year })) };
     },

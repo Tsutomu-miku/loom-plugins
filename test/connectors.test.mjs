@@ -87,6 +87,8 @@ test("URL, DNS, redirects, response bounds and credential redaction are enforced
 test("qBittorrent renews its SID once and sends only approved control/add requests", async t => {
   let logins = 0, stop = 0, add = 0;
   const base = await server(t, (req, url, body) => {
+    assert.equal(req.headers.origin, "http://" + req.headers.host);
+    assert.equal(req.headers.referer, req.headers.origin + "/");
     if (url.pathname.endsWith("/auth/login")) {
       assert.equal(new URLSearchParams(body).get("password"), "qbit-fixture-password");
       return { body: "Ok.", headers: { "set-cookie": "SID=fixture-qbit-sid" + ++logins + "; HttpOnly" } };
@@ -131,6 +133,24 @@ test("Jellyfin reads version, counts, playback and recent items before a mock sc
   assert.equal(scans, 1);
 });
 
+test("credential-less records can be saved before setup and do not query the service", async t => {
+  const fixture = harness(t);
+  const baseUrl = "http://jellyfin:8096";
+  const draft = await fixture.add("jellyfin", baseUrl, { enabled: false });
+  assert.equal(draft.needsCredentials, true);
+  assert.equal(fixture.summaries.size, 0);
+  assert.equal((await fixture.route("POST", "/connections/:id/test", {}, draft.id)).body.error, "credentials_required");
+  assert.deepEqual((await fixture.call("list")).data.connectors, []);
+  const invalid = await fixture.route("PUT", "/connections/:id", { ...draft, enabled: true }, draft.id);
+  assert.equal(invalid.body.error, "credentials_required");
+  const completed = await fixture.route("PUT", "/connections/:id", {
+    ...draft, enabled: true, secrets: { apiKey: "fixture-jellyfin-key" },
+  }, draft.id);
+  assert.equal(completed.body.needsCredentials, false);
+  assert.equal(fixture.summaries.size, 1);
+  assert.doesNotMatch(JSON.stringify(completed.body), /fixture-jellyfin-key/);
+});
+
 test("Mihomo probes and only switches an existing Selector member in mock", async t => {
   let switches = 0;
   const proxies = { Pick: { type: "Selector", now: "A", all: ["A", "B"] }, Auto: { type: "URLTest", all: ["A"], now: "A" }, A: { type: "Trojan" } };
@@ -166,6 +186,7 @@ test("MoviePilot supports header token and JWT renewal with optional endpoint fa
     if (path === "/login/access-token") return { body: { access_token: "jwt-fixture-" + ++logins } };
     if (req.headers["x-api-key"] === "movie-fixture-token") {
       if (path === "/subscribe/list") return { body: { success: true, data: { items: [{ name: "Token subscription" }], total: 1 } } };
+      if (path === "/history/transfer") return { body: { success: true, data: { list: [{ title: "Imported fixture" }], total: 40 } } };
       return { status: 401 };
     }
     if (req.headers.authorization === "Bearer jwt-fixture-1") return { status: 401 };
@@ -181,7 +202,10 @@ test("MoviePilot supports header token and JWT renewal with optional endpoint fa
   const api = await f.add("moviepilot", base, { config: { authentication: "token" }, secrets: { apiToken: "movie-fixture-token" } });
   const jwt = await f.add("moviepilot", base, { config: { authentication: "login", username: "fixture" }, secrets: { password: "fixture-password" } });
   assert.equal((await f.call("moviepilot_status")).summary, "connector_id_required");
-  assert.equal((await f.call("moviepilot_status", { connectorId: api.id })).data.subscriptions[0].name, "Token subscription");
+  const tokenStatus = (await f.call("moviepilot_status", { connectorId: api.id })).data;
+  assert.equal(tokenStatus.subscriptions[0].name, "Token subscription");
+  assert.equal(tokenStatus.transfers[0].name, "Imported fixture");
+  assert.equal(tokenStatus.totals.transfers, 40);
   const status = (await f.call("moviepilot_status", { connectorId: jwt.id })).data;
   assert.equal(status.transfers[0].name, "Imported");
   assert.equal(status.totals.downloading, undefined);

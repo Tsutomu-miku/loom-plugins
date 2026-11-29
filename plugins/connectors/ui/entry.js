@@ -44,10 +44,12 @@ export function mountPage(container, sdk) {
   const request = (path, method, body) => sdk.apiFetch(path, { method, body });
 
   function card(row) {
-    const state = !row.enabled ? ["neutral", t("已停用", "Disabled")] :
+    const state = row.needsCredentials ? ["warn", t("待填写凭据", "Credentials needed")] :
+      !row.enabled ? ["neutral", t("已停用", "Disabled")] :
       row.lastCheck === null ? ["neutral", t("待测试", "Untested")] :
       row.lastCheck.ok ? ["ok", t("在线", "Online")] : ["danger", t("连接失败", "Offline")];
-    const detail = row.lastCheck?.ok ? [row.lastCheck.version ? "v" + row.lastCheck.version.replace(/^v/, "") : "",
+    const detail = row.needsCredentials ? t("编辑连接器，填写凭据后启用。", "Edit the connector, enter credentials, and enable it.") :
+      row.lastCheck?.ok ? [row.lastCheck.version ? "v" + row.lastCheck.version.replace(/^v/, "") : "",
       row.lastCheck.latencyMs ? row.lastCheck.latencyMs + " ms" : ""].filter(Boolean).join(" · ") :
       row.lastCheck && err(row.lastCheck.error);
     const url = row.webUrl || row.baseUrl;

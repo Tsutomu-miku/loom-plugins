@@ -63,6 +63,13 @@ function allowedSecrets(kind, config) {
   return credentialFields[kind];
 }
 
+export function credentialsMissing({ driver, config, secrets }) {
+  const requiresUser = driver === "moviepilot" && config.authentication === "login" ||
+    driver === "custom-http" && config.authentication === "basic";
+  return (requiresUser && !config.username) ||
+    (driver !== "mihomo" && allowedSecrets(driver, config).some(key => !secrets[key]));
+}
+
 function parseSecrets(body, old, base, kind, config) {
   const changes = body.secrets ?? {};
   const clear = body.clearSecrets ?? [];
@@ -84,10 +91,7 @@ function parseSecrets(body, old, base, kind, config) {
     }
     secrets[key] = value;
   }
-  const requiresUser = kind === "moviepilot" && config.authentication === "login" ||
-    kind === "custom-http" && config.authentication === "basic";
-  assertion(!requiresUser || config.username && (kind !== "custom-http" || !config.username.includes(":")), "credentials_required");
-  assertion(kind === "mihomo" || usable.every(key => secrets[key]), "credentials_required");
+  assertion(kind !== "custom-http" || config.authentication !== "basic" || !config.username?.includes(":"), "invalid_credentials");
   return secrets;
 }
 
@@ -101,10 +105,12 @@ export function cleanRecord(id, body, old) {
   const base = urlFor(body.baseUrl);
   const webUrl = body.webUrl ? urlFor(body.webUrl, { web: true }).href : undefined;
   const config = configuration(body.driver, object(body.config) ? body.config : {});
-  return {
+  const record = {
     id, name: string(body.name, 80), driver: body.driver, baseUrl: base.href, webUrl,
     enabled: bool("enabled", true), showInDashboard: bool("showInDashboard", true),
     alertOnOffline: bool("alertOnOffline", false), useProxy: bool("useProxy", false),
     allowWrites: bool("allowWrites", true), config, secrets: parseSecrets(body, old, base, body.driver, config),
   };
+  assertion(!record.enabled || !credentialsMissing(record), "credentials_required");
+  return record;
 }
