@@ -3,7 +3,7 @@ const int = (minimum, maximum) => ({ type: "integer", minimum, maximum });
 const enumeration = (...values) => ({ type: "string", enum: values });
 const connectorId = { type: "string", format: "uuid" };
 const query = { type: "object", maxProperties: 24,
-  additionalProperties: { anyOf: ["string", "number", "boolean"].map(type => ({ type })) }, "x-secret": true };
+  additionalProperties: { anyOf: ["string", "number", "boolean"].map(type => ({ type })) } };
 const endpointId = { type: "string", pattern: "^[a-z][a-z0-9_-]{0,39}$" };
 const scalar = { anyOf: [{ type: "boolean" }, { type: "number" }, { type: "string", maxLength: 500 }] };
 const filter = { type: "object", additionalProperties: false, required: ["field"],

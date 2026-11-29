@@ -315,6 +315,9 @@ test("filtered MoviePilot queries scan real-shaped envelopes without losing fals
   const record = await f.add("moviepilot", base, { secrets: { apiToken: "runtime-fixture" } });
   const common = { connectorId: record.id, path: "/api/v1/history/transfer", query: { page: 1, count: 1 }, limit: 2 };
   const filters = { field: "status", equals: false };
+  // Loom expands `x-secret` across every query value. Removing credentials
+  // by key must not mask pagination values and unrelated upstream diagnostics.
+  assert.equal(f.actions.get("query").input_schema.properties.query["x-secret"], undefined);
   const { data } = await f.call("query", { ...common, filter: filters });
   assert.deepEqual(pages, [1, 2, 3]);
   assert.deepEqual([data.pagesScanned, data.scannedRows, data.returnedRows, data.upstreamTotal, data.scanComplete],
