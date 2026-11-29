@@ -113,7 +113,8 @@ export function createClient(record, { resolve = lookup, env = process.env } = {
   const transport = base.protocol === "https:" ? requestHttps : requestHttp;
   const agent = makeAgent(base.protocol === "https:" ? HttpsAgent : HttpAgent, proxy);
   const stop = new AbortController();
-  async function request(path, { method = "GET", query, json, form, headers, signal, timeoutMs = 4500, responseLimit = maxBody } = {}) {
+  async function request(path, { method = "GET", query, json, form, headers, signal, timeoutMs = 4500,
+    responseLimit = maxBody, captureErrors = false } = {}) {
     checkPath(path);
     if (!["GET", "POST", "PUT"].includes(method)) throw new ConnectorError("invalid_method");
     if (record.useProxy && !proxy) throw new ConnectorError("proxy_unconfigured");
@@ -138,7 +139,7 @@ export function createClient(record, { resolve = lookup, env = process.env } = {
         }, res => {
           const status = res.statusCode;
           if (status >= 300 && status < 400) { reject(new ConnectorError("redirect_blocked", status)); res.destroy(); return; }
-          if (status < 200 || status >= 300) {
+          if ((status < 200 || status >= 300) && (!captureErrors || status === 401 || status === 403)) {
             reject(new ConnectorError(status === 401 || status === 403 ? "authentication_failed" :
               status === 404 ? "endpoint_unavailable" : "upstream_http", status)); res.destroy(); return;
           }

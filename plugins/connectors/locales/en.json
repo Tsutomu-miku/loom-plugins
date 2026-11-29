@@ -3,6 +3,7 @@
   "工具与集成": "Tools & integrations",
   "列出外部连接器": "List connectors",
   "试跑连接器只读查询": "Run read-only connector query",
+  "受控写操作": "Managed write",
   "调用声明式 HTTP 查询": "Call declared HTTP read",
   "调用声明式 HTTP 写入": "Call declared HTTP write",
   "接入成熟 NAS 工具，将实时摘要和常用操作提供给看板与 Loom Bot。": "Bring NAS service summaries and actions into the dashboard and Loom Bot."

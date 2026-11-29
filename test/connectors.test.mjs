@@ -24,8 +24,9 @@ async function server(t, reply) {
   return "http://" + host + ":" + http.address().port;
 }
 
-function harness(t, options = {}) {
-  const actions = new Map(), routes = new Map(), summaries = new Map(), storage = new Map(), sent = [];
+function harness(t, { initial = [], ...options } = {}) {
+  const actions = new Map(), routes = new Map(), summaries = new Map(), sent = [];
+  const storage = new Map(initial.map(row => ["connector:" + row.id, structuredClone(row)]));
   let activate, dispose;
   apply({
     kv: { get: key => storage.get(key), set: (key, value) => storage.set(key, structuredClone(value)), delete: key => storage.delete(key),
@@ -233,7 +234,8 @@ test("Custom HTTP enforces declared methods, retains only same-origin credential
   assert.equal((await f.call("http_read", { endpointId: "query" })).data.body.detail, "[REDACTED]");
   assert.equal((await f.call("http_write", { endpointId: "query" })).ok, false);
   assert.equal((await f.call("http_write", { endpointId: "submit", body: { count: 1 } })).ok, true);
-  const edited = await f.route("PUT", "/connections/:id", { ...custom, config, secrets: { token: "" }, allowWrites: false }, custom.id);
+  const { writeMode: _mode, ...legacyClient } = custom;
+  const edited = await f.route("PUT", "/connections/:id", { ...legacyClient, config, secrets: { token: "" }, allowWrites: false }, custom.id);
   assert.deepEqual(edited.body.stored, ["token"]);
   assert.equal((await f.call("http_write", { connectorId: custom.id, endpointId: "submit" })).summary, "write_disabled");
   assert.equal(puts, 1);
@@ -364,6 +366,153 @@ test("raw GET guard rejects sensitive, mutating and traversing endpoints and lim
   assert.equal(data.totalMatched, 50);
   assert.equal(data.data.connections[0].metadata.host.length, 1500);
   assert.ok(Buffer.byteLength(JSON.stringify(data)) <= 32 * 1024);
+});
+
+test("legacy connector rows and clients retain their permissions until a mode is selected", async t => {
+  const baseUrl = "http://tool.invalid";
+  const a = cleanRecord("legacy-read", { name: "Reader", driver: "custom-http", baseUrl, allowWrites: false });
+  const b = cleanRecord("legacy-safe", { name: "Writer", driver: "custom-http", baseUrl, allowWrites: true });
+  delete a.writeMode; delete b.writeMode;
+  const f = harness(t, { initial: [a, b] });
+  const method = "/connections/:id/mutate";
+  const body = { method: "POST", path: "/scan" };
+  const settings = (await f.route("GET", "/connections")).body.connections;
+  assert.deepEqual(settings.map(row => [row.writeMode, row.allowWrites]), [["read_only", false], ["safe_writes", true]]);
+  assert.deepEqual((await f.call("list")).data.connectors.map(row => row.writeMode), ["read_only", "safe_writes"]);
+  assert.equal(f.storage.get("connector:" + a.id).writeMode, undefined);
+  for (const row of settings) {
+    assert.equal((await f.call("mutate", { connectorId: row.id, ...body })).summary, "managed_writes_required");
+    const denied = await f.route("POST", method, body, row.id);
+    assert.equal(denied.status, 422);
+    assert.equal(denied.body.error, "managed_writes_required");
+    assert.ok(!row.actions.some(action => action.id === "connectors.mutate"));
+  }
+  const edit = { ...settings[1], allowWrites: false, writeMode: "managed_writes" };
+  const active = (await f.route("PUT", "/connections/:id", edit, b.id)).body;
+  assert.equal(active.writeMode, "managed_writes");
+  assert.equal(active.allowWrites, true);
+  assert.equal(active.actions.find(action => action.id === "connectors.mutate").risk, "write");
+  assert.equal(f.actions.get("mutate").timeout_seconds, 120);
+  const invalid = await f.route("PUT", "/connections/:id", { ...active, writeMode: "other" }, b.id);
+  assert.equal(invalid.body.error, "invalid_write_mode");
+  await f.route("PUT", "/connections/:id", { ...active, enabled: false }, b.id);
+  assert.equal((await f.call("mutate", { connectorId: b.id, ...body })).summary, "managed_writes_required");
+  const { writeMode: _mode, ...legacyClient } = active;
+  const downgraded = (await f.route("PUT", "/connections/:id", { ...legacyClient, allowWrites: false }, b.id)).body;
+  assert.equal(downgraded.writeMode, "read_only");
+  assert.equal(downgraded.allowWrites, false);
+});
+
+test("managed transport rejects restricted requests before calling the configured service", async t => {
+  const sent = [];
+  const f = harness(t, { makeClient() {
+    return { async request(path, options) {
+      sent.push({ path, options });
+      return { status: 200, latencyMs: 5, body: { success: true, notes: "changed tag", keys: ["report"] } };
+    }, close() {} };
+  } });
+  const row = await f.add("custom-http", "http://tool.invalid", { writeMode: "managed_writes" });
+  const request = (extra = {}) => f.call("mutate", { connectorId: row.id, method: "POST", path: "/tags", ...extra });
+  for (const path of ["/%2e%2e/tags", "//tool.invalid/tags", "/tags?query=1", "/items/delete",
+    "/api/v2/torrents/delete", "/external/remove_files", "/plugins/run_command", "/system/shutdown",
+    "/auth/login", "/%61pi-key", "/configuration", "/settings/edit", "/backup/export"]) {
+    assert.equal((await request({ path })).ok, false, path);
+  }
+  for (const input of [{ method: "DELETE" }, { method: "GET" }, { body: {}, form: {} }, { form: { tags: ["a"] } },
+    { query: { _method: "DELETE" } }, { query: { deleteFiles: true } }, { body: { nested: [{ apiKey: "never-store" }] } },
+    { body: { nested: { cmd: "unsupported" } } }, { body: { deleteFiles: true } }, { body: { items: "x".repeat(128 * 1024) } }]) {
+    assert.equal((await request(input)).ok, false);
+  }
+  const withPrefix = await f.add("custom-http", "http://tool.invalid/settings", { writeMode: "managed_writes" });
+  assert.equal((await request({ connectorId: withPrefix.id })).summary, "endpoint_not_allowed");
+  await f.route("POST", "/connections/:id/mutate", { connectorId: withPrefix.id, method: "POST", path: "/tags" }, row.id);
+  assert.equal(sent.length, 0);
+  const applied = await request({ method: "PUT", body: [{ id: 1 }] });
+  assert.deepEqual(applied.data.data, { success: true, notes: "changed tag", keys: ["report"] });
+  assert.equal(sent[0].options.timeoutMs, 60000);
+  assert.deepEqual(sent[0].options.json, [{ id: 1 }]);
+});
+
+test("managed qBittorrent writes send actual URL-encoded forms with the existing SID", async t => {
+  const base = await server(t, (req, url, body) => {
+    if (url.pathname === "/api/v2/auth/login")
+      return { body: "Ok.", headers: { "set-cookie": "SID=fixture-managed-sid; HttpOnly" } };
+    assert.equal(url.pathname, "/api/v2/torrents/addTags");
+    assert.equal(req.method, "POST");
+    assert.equal(req.headers.cookie, "SID=fixture-managed-sid");
+    assert.match(req.headers["content-type"], /^application\/x-www-form-urlencoded/);
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(body)), { hashes: "a".repeat(40), tags: "new tag" });
+    return { body: "" };
+  });
+  const f = harness(t);
+  const row = await f.add("qbittorrent", base, { writeMode: "managed_writes", config: { username: "example" },
+    secrets: { password: "fixture-qbit-password" } });
+  const result = await f.call("mutate", { connectorId: row.id, method: "POST", path: "/api/v2/torrents/addTags",
+    form: { hashes: "a".repeat(40), tags: "new tag" } });
+  assert.equal(result.ok, true);
+  assert.equal(result.data.status, 200);
+});
+
+test("managed MoviePilot JWT transfer retry uses the real preview handshake and retains diagnostic fields", async t => {
+  const revision = "a".repeat(64), planHash = "b".repeat(64);
+  const history = { id: "1", filename: "fixture.mkv", title: "Fixture title", error: "Wrong identification",
+    revision, sourceKey: "source-fingerprint", cleanupTarget: false, mediaSource: null, mediaId: null };
+  const identification = { source: "themoviedb", id: "42", type: "电视剧", season: 1, episodes: [1, 2] };
+  const details = { history_id: 1, revision, identification };
+  const files = [{ sourceKey: "source-fingerprint", targetKey: "target-fingerprint", filename: "fixture.mkv",
+    targetFilename: "Fixture S01E01.mkv", title: "Fixture title", season: 1, episode: 1 }];
+  const envelope = data => ({ success: true, message: "", data });
+  const endpoint = "/api/v1/plugin/PiAgentBridge/transfer_retry";
+  const calls = [];
+  const base = await server(t, (req, url, raw) => {
+    const path = url.pathname;
+    calls.push(path);
+    if (path === "/api/v1/login/access-token") {
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(raw)), { username: "fixture-admin", password: "fixture-mp-password" });
+      return { body: { access_token: "fixture-admin-jwt", token_type: "bearer" } };
+    }
+    assert.equal(req.headers.authorization, "Bearer fixture-admin-jwt");
+    if (path === "/api/v1/history/transfer") return { body: envelope({ list: [transfer(false)], total: 1 }) };
+    if (path.endsWith("/transfer_history/1")) return { body: envelope(history) };
+    if (path === "/api/v1/media/search") {
+      assert.equal(url.searchParams.get("media_source"), "themoviedb");
+      return { body: [{ media_id: "42", title: "Fixture title", type: "电视剧", media_source: "themoviedb" }] };
+    }
+    const body = JSON.parse(raw);
+    if (path === endpoint + "/preview") {
+      assert.deepEqual(body, details);
+      return { body: envelope({ planHash, cleanupTarget: false, files }) };
+    }
+    assert.equal(path, endpoint);
+    assert.deepEqual({ ...body, plan_hash: planHash }, { ...details, plan_hash: planHash });
+    if (body.plan_hash !== planHash) return { status: 409,
+      body: { detail: "Plan changed (fixture-admin-jwt)", diagnostic: { apiKey: "redact-this-field" } } };
+    return { body: envelope({ completed: true }) };
+  });
+  const f = harness(t);
+  const row = await f.add("moviepilot", base, { writeMode: "managed_writes",
+    config: { authentication: "login", username: "fixture-admin" }, secrets: { password: "fixture-mp-password" } });
+  const query = (path, extra = {}) => f.call("query", { connectorId: row.id, path, ...extra });
+  const failed = await query("/api/v1/history/transfer", { filter: { field: "status", equals: false } });
+  assert.equal(failed.data.data.data.list[0].status, false);
+  const record = await query("/api/v1/plugin/PiAgentBridge/transfer_history/" + failed.data.data.data.list[0].id);
+  assert.equal(record.data.data.data.revision, revision);
+  const media = await query("/api/v1/media/search", { query: { title: "Fixture title", type: "media", media_source: "themoviedb" } });
+  const input = { ...details, identification: { ...identification, id: media.data.data[0].media_id } };
+  const preview = await f.route("POST", "/connections/:id/mutate", { path: endpoint + "/preview", method: "POST", body: input }, row.id);
+  assert.equal(preview.body.ok, true);
+  assert.deepEqual(preview.body.data.data.files, files);
+  assert.equal(preview.body.data.data.cleanupTarget, false);
+  const retry = body => f.call("mutate", { connectorId: row.id, method: "POST", path: endpoint, body });
+  const stale = await retry({ ...input, plan_hash: "c".repeat(64) });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.data.status, 409);
+  assert.match(stale.data.data.detail, /Plan changed/);
+  assert.doesNotMatch(JSON.stringify(stale), /fixture-admin-jwt|redact-this-field|fixture-mp-password/);
+  const verified = await retry({ ...input, plan_hash: preview.body.data.data.planHash });
+  assert.equal(verified.ok, true);
+  assert.equal(verified.data.data.data.completed, true);
+  assert.equal(calls.filter(path => path === "/api/v1/login/access-token").length, 1);
 });
 
 test("runtime cards toggle immediately, cache reads and alert only after two offline polls", async t => {

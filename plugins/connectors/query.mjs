@@ -3,7 +3,8 @@ import { assertion, object } from "./drivers/common.mjs";
 
 const sensitiveSegment = /^(?:login|logout|auth(?:enticate|orization)?|env(?:ironment)?|tokens?|secrets?|passwords?|credentials?|keys?|(?:private|api)[-_]?keys?|preferences|backup(?:s)?|settings|mfa|webhook|mcp|export)(?:$|[._-])/i;
 const configSegment = /^config(?:uration|s)?(?:$|[._-])/i;
-const destructiveSegment = /^(?:delete|destroy|remove|purge|wipe|clear|truncate|empty|reset|restore|restart|shutdown|reboot|factoryreset|exec|execute|command|shell|rpc)/i;
+const destructiveSegment = /^(?:delete|destroy|remove|purge|wipe|clear|truncate|empty|reset|restore|restart|shutdown|reboot|factoryreset|exec|execute|command|shell|rpc|uninstall)/i;
+const protectedWriteRoute = /^(?:users?|accounts?|runtime|storage|filesystem|console|administration|docker|terminal|debug|credentials?|privatekeys?|apikeys?|routes?reload)$/i;
 const mutationSegment = /^(?:start|stop|pause|resume|toggle|set|enable|disable|reload|refresh|reannounce|recheck|runscheduler|trigger|install|uninstall|update|upgrade|add|edit|upload|rename|move|ban|fileprio|increaseprio|decreaseprio|topprio|bottomprio)/i;
 const safeParam = /^[a-z0-9_.-]{1,64}$/i;
 const maxResultBytes = 32 * 1024;
@@ -12,17 +13,20 @@ const maxScanPages = 5;
 
 export function queryPath(path, driver, write = false, prefix = "") {
   const decoded = checkPath(path);
-  const full = prefix.replace(/\/$/, "") + decoded;
+  const full = (prefix ? checkPath(prefix).replace(/\/$/, "") : "") + decoded;
   const route = full.toLowerCase().replace(/\/$/, "");
   const segments = full.split("/");
   if (/[;\u0000-\u001f]/.test(full) || segments.some(part => sensitiveSegment.test(part) ||
-    destructiveSegment.test(part) || !write && mutationSegment.test(part)) ||
+    destructiveSegment.test(part) || !write && mutationSegment.test(part) ||
+    write && (sensitiveKey.test(part) || protectedWriteRoute.test(part) ||
+      part.replace(/([a-z0-9])([A-Z])/g, "$1-$2").split(/[._-]/).some(token => destructiveSegment.test(token)))) ||
     segments.some(part => configSegment.test(part)) && !(driver === "mihomo" && !write && route === "/configs"))
     throw new ConnectorError("endpoint_not_allowed");
   if (driver === "moviepilot" && (
     /^\/api\/v1\/(?:settings|user|auth|authorization|agent|openai|anthropic|llm|webhook)(?:\/|$)/.test(route) ||
     /^\/api\/v1\/system(?:\/|$)/.test(route) && !["/api/v1/system/ping", "/api/v1/system/version"].includes(route) ||
-    /^\/api\/v1\/(?:transfer\/now|plugin\/run|site\/(?:cookie|test|checkin))(?:\/|$)/.test(route)
+    /^\/api\/v1\/(?:transfer\/now|plugin\/run|site\/(?:cookie|test))(?:\/|$)/.test(route) ||
+    !write && /^\/api\/v1\/site\/checkin(?:\/|$)/.test(route)
   )) throw new ConnectorError("endpoint_not_allowed");
   if (driver === "mihomo" && (route.startsWith("/configs/") || write && route === "/configs"))
     throw new ConnectorError("endpoint_not_allowed");
@@ -60,7 +64,7 @@ function matchFilter(filter) {
   };
 }
 
-function collection(body) {
+export function collection(body) {
   if (Array.isArray(body)) return { rows: body, replace: rows => rows };
   if (!object(body)) return undefined;
   for (const key of ["list", "items", "Items", "data", "connections", "rules", "results", "Results"]) {
@@ -68,7 +72,7 @@ function collection(body) {
   }
   for (const key of ["data", "result"]) {
     if (!object(body[key])) continue;
-    for (const inner of ["list", "items", "Items", "results", "Results", "records"]) {
+    for (const inner of ["list", "items", "Items", "results", "Results", "records", "files"]) {
       if (Array.isArray(body[key][inner])) return { rows: body[key][inner],
         replace: rows => ({ ...body, [key]: { ...body[key], [inner]: rows } }) };
     }
@@ -84,20 +88,20 @@ function upstreamCount(body) {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-function bounded(result, source, rows) {
-  if (Buffer.byteLength(JSON.stringify(result)) <= maxResultBytes) return result;
+export function bounded(result, source, rows, maxBytes = maxResultBytes) {
+  if (Buffer.byteLength(JSON.stringify(result)) <= maxBytes) return result;
   const reduced = { ...result, truncated: true };
   if (source && rows.length) {
     let start = 0, end = rows.length - 1;
     while (start < end) {
       const size = Math.ceil((start + end) / 2);
       const test = { ...reduced, data: source.replace(rows.slice(0, size)), returnedRows: size };
-      if (Buffer.byteLength(JSON.stringify(test)) <= maxResultBytes) start = size;
+      if (Buffer.byteLength(JSON.stringify(test)) <= maxBytes) start = size;
       else end = size - 1;
     }
     reduced.data = source.replace(rows.slice(0, start));
     reduced.returnedRows = start;
-    if (Buffer.byteLength(JSON.stringify(reduced)) <= maxResultBytes) return reduced;
+    if (Buffer.byteLength(JSON.stringify(reduced)) <= maxBytes) return reduced;
   }
   return { ...reduced, data: null, returnedRows: 0, detail: "response_exceeds_output_limit" };
 }

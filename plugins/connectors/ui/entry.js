@@ -1,5 +1,5 @@
-import { connectorEditor, display, esc } from "./editor.js";
-import { capabilityPanel, queryDraft } from "./workbench.js";
+import { connectorEditor, display, esc, writeModeLabel } from "./editor.js";
+import { canMutate, capabilityPanel, previewDraft, queryDraft, writeDraft } from "./workbench.js";
 
 const kinds = ["qbittorrent", "jellyfin", "mihomo", "moviepilot", "custom-http"];
 const dot = tone => '<span aria-hidden="true" class="con-dot is-' + tone + '"></span>';
@@ -32,7 +32,14 @@ const words = {
   filter_requires_collection: ["这个端点未返回可筛选列表。", "This endpoint did not return a filterable collection."],
   connector_not_available: ["请先启用此连接器。", "Enable this connector first."],
   operation_rejected: ["上游拒绝了查询。", "The upstream service rejected the query."],
+  managed_writes_required: ["需要启用连接器并选择「受控完整写」。", "Enable this connector and select Managed writes."],
+  invalid_write_mode: ["请选择有效的写入权限。", "Select a valid write mode."],
+  invalid_method: ["写操作只支持 POST 或 PUT。", "Write requests support POST or PUT."],
+  invalid_mutate_payload: ["请检查请求 JSON 和字段。凭据由连接器附加。", "Check the request JSON and fields. The connector supplies credentials."],
+  request_too_large: ["请求内容超过大小上限。", "The request exceeds the size limit."],
 };
+
+const newWorkbench = () => ({ draft: queryDraft(), write: { draft: writeDraft() } });
 
 export function mountPage(container, sdk) {
   const stylesheet = document.createElement("link");
@@ -44,7 +51,7 @@ export function mountPage(container, sdk) {
   container.append(root);
   let rows = [], tab = 0, filter = "", loaded = false, feedback, modal, running;
   let selected = "";
-  let workbench = { draft: queryDraft() };
+  let workbench = newWorkbench();
   const current = () => rows.find(row => row.id === selected) ?? rows.find(row => row.enabled) ?? rows[0];
   const t = (zh, en) => sdk.locale === "en" ? en : zh;
   const err = code => t(...(words[code] ?? ["连接器请求失败。请稍后重试。", "The connector request failed. Try again."]));
@@ -65,7 +72,7 @@ export function mountPage(container, sdk) {
       badge(display(t, row.driver)) + '</header><div class="con-status"><strong class="is-' + state[0] + '">' +
       esc(state[1]) + '</strong><span class="lm-subtitle">' + esc(detail) + '</span></div><div class="con-tags">' +
       (row.enabled && row.showInDashboard ? badge(t("显示到看板", "On dashboard")) : "") +
-      (!row.allowWrites ? badge(t("只读", "Read only")) : "") +
+      badge(writeModeLabel(t, row.writeMode)) +
       badge(row.useProxy ? t("环境代理", "Environment proxy") : t("直连", "Direct")) + "</div>" +
       '<footer class="con-card-actions">' + (/^https?:\/\//i.test(url) ?
         '<a class="lm-btn" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + t("打开原版 ↗", "Open original ↗") + "</a>" : "") +
@@ -85,7 +92,7 @@ export function mountPage(container, sdk) {
   function openWorkbench(row) {
     if (row && selected !== row.id) {
       selected = row.id;
-      workbench = { draft: queryDraft() };
+      workbench = newWorkbench();
     }
     tab = 1;
     render();
@@ -141,6 +148,43 @@ export function mountPage(container, sdk) {
     };
     root.append(dialog); dialog.showModal();
   }
+  function confirmWrite(row, state) {
+    const { method, path, query, format, payload } = state.draft;
+    let input;
+    try {
+      input = { method, path: path.trim(), query: query.trim() ? JSON.parse(query) : undefined };
+      if (payload.trim()) input[format] = JSON.parse(payload);
+    } catch {
+      state.error = "invalid_mutate_payload";
+      state.result = undefined;
+      render();
+      return;
+    }
+    const dialog = document.createElement("dialog");
+    modal = dialog;
+    dialog.className = "lm-dialog";
+    dialog.setAttribute("aria-labelledby", "con-write-title");
+    dialog.innerHTML = '<header class="lm-dialog-head"><h2 id="con-write-title">' + t("确认写操作", "Confirm write") +
+      '</h2></header><div class="lm-dialog-body"><p>' + esc(t("向「" + row.name + "」发送以下请求？", "Send the following request to “" + row.name + "”?")) +
+      '</p><p class="mono">' + esc(method + " " + input.path) + '</p></div><footer class="lm-dialog-foot">' +
+      button(t("取消", "Cancel"), "cancel", "", "autofocus") + button(t("发送请求", "Send request"), "confirm", "lm-btn-primary") + "</footer>";
+    dialog.addEventListener("close", () => { dialog.remove(); finish(); }, { once: true });
+    dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+    dialog.querySelector("[data-confirm]").onclick = async event => {
+      event.target.disabled = true;
+      state.busy = true; state.error = undefined; state.result = undefined;
+      dialog.close();
+      try {
+        state.result = await request("/connections/" + row.id + "/mutate", "POST", input);
+      } catch (error) {
+        state.error = error.message;
+      } finally {
+        state.busy = false;
+        if (workbench.write === state) render();
+      }
+    };
+    root.append(dialog); dialog.showModal();
+  }
   root.addEventListener("click", async event => {
     const link = event.target.closest("a[data-capability-link]");
     if (link && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
@@ -152,12 +196,20 @@ export function mountPage(container, sdk) {
     if ("filter" in target.dataset) { filter = target.value; render(); return; }
     if ("add" in target.dataset) return edit();
     if ("editCurrent" in target.dataset) return edit(current(), true);
+    if (target.dataset.requestMode) { workbench.mode = target.dataset.requestMode; render(); return; }
+    if ("previewTemplate" in target.dataset) {
+      if (workbench.write.busy) return;
+      workbench.write = { draft: previewDraft() };
+      render();
+      root.querySelector("[data-write-form] [name=payload]")?.focus();
+      return;
+    }
     if (target.dataset.template) {
       const id = target.dataset.template, row = current();
       const template = row?.apiCatalog?.find(item => item.id === id) ??
         row?.endpoints?.find(item => "declared:" + item.id === id && item.risk === "read");
       if (template) {
-        workbench = { draft: queryDraft(template) };
+        workbench = { ...workbench, draft: queryDraft(template), error: undefined, result: undefined, busy: false };
         render();
         root.querySelector("[data-query-form] [name=path]")?.focus();
       }
@@ -186,8 +238,16 @@ export function mountPage(container, sdk) {
   root.addEventListener("input", event => {
     if (event.target.closest("[data-query-form]") && Object.hasOwn(workbench.draft, event.target.name))
       workbench.draft[event.target.name] = event.target.value;
+    if (event.target.closest("[data-write-form]") && Object.hasOwn(workbench.write.draft, event.target.name))
+      workbench.write.draft[event.target.name] = event.target.value;
   });
   root.addEventListener("submit", async event => {
+    if (event.target.matches("[data-write-form]")) {
+      event.preventDefault();
+      const row = current();
+      if (canMutate(row) && !workbench.write.busy) confirmWrite(row, workbench.write);
+      return;
+    }
     if (!event.target.matches("[data-query-form]")) return;
     event.preventDefault();
     const row = current(), state = workbench;

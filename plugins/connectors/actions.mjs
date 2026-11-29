@@ -1,3 +1,5 @@
+import { mutateSchema } from "./mutation.mjs";
+
 const string = maxLength => ({ type: "string", minLength: 1, maxLength });
 const int = (minimum, maximum) => ({ type: "integer", minimum, maximum });
 const enumeration = (...values) => ({ type: "string", enum: values });
@@ -15,6 +17,9 @@ const row = (driver, id, risk, name, en, description, properties = {}, required 
 });
 
 export const definitions = [
+  { driver: null, id: "mutate", risk: "write", name: "受控写操作", en: "Managed write",
+    description: "通过开启受控完整写的连接器发送 POST 或 PUT。此动作会实际提交请求。JSON body 和 form 二选一，查看能力说明书了解安全预览流程。",
+    input_schema: mutateSchema, timeout_seconds: 120 },
   row(null, "query", "read", "试跑连接器只读查询", "Run read-only connector query",
     "复用已启用连接器的认证执行 GET。先用 connectors.list 获取 connectorId 和端点模板，describe_action 查看 API 指南。MoviePilot 整理失败查询用 /api/v1/history/transfer，filter={field:'status',equals:false}，失败原因是 errmsg。pagesScanned 与 scanComplete 表示扫描范围。",
     { path: string(500), query, filter, limit: int(1, 100) }, ["connectorId", "path"]),

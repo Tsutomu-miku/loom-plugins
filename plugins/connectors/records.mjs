@@ -4,6 +4,11 @@ import { assertion, object, string } from "./drivers/common.mjs";
 import { queryPath } from "./query.mjs";
 
 export const kinds = ["qbittorrent", "jellyfin", "mihomo", "moviepilot", "custom-http"];
+export const writeModes = ["read_only", "safe_writes", "managed_writes"];
+export function effectiveWriteMode(record) {
+  if (record.writeMode !== undefined) return writeModes.includes(record.writeMode) ? record.writeMode : "read_only";
+  return record.allowWrites === false ? "read_only" : "safe_writes";
+}
 export const credentialFields = {
   qbittorrent: ["password"], jellyfin: ["apiKey"], mihomo: ["secret"],
   moviepilot: ["apiToken", "password"], "custom-http": ["token", "password"],
@@ -110,11 +115,15 @@ export function cleanRecord(id, body, old) {
   const webUrl = body.webUrl ? urlFor(body.webUrl, { web: true }).href : undefined;
   const raw = object(body.config) ? body.config : {};
   const config = { ...configuration(body.driver, raw), endpoints: configuredEndpoints(raw.endpoints, body.driver, base) };
+  if (Object.hasOwn(body, "writeMode")) assertion(writeModes.includes(body.writeMode), "invalid_write_mode");
+  else if (Object.hasOwn(body, "allowWrites")) assertion(typeof body.allowWrites === "boolean", "invalid_write_mode");
+  const writeMode = Object.hasOwn(body, "writeMode") || Object.hasOwn(body, "allowWrites") ?
+    effectiveWriteMode(body) : effectiveWriteMode(old ?? {});
   const record = {
     id, name: string(body.name, 80), driver: body.driver, baseUrl: base.href, webUrl,
     enabled: bool("enabled", true), showInDashboard: bool("showInDashboard", true),
     alertOnOffline: bool("alertOnOffline", false), useProxy: bool("useProxy", false),
-    allowWrites: bool("allowWrites", true), config, secrets: parseSecrets(body, old, base, body.driver, config),
+    writeMode, allowWrites: writeMode !== "read_only", config, secrets: parseSecrets(body, old, base, body.driver, config),
   };
   assertion(!record.enabled || !credentialsMissing(record), "credentials_required");
   return record;

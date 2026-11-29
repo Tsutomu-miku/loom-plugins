@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { definitions } from "./actions.mjs";
 import { ConnectorError, createClient, redactor } from "./client.mjs";
-import { cleanRecord, credentialsMissing } from "./records.mjs";
+import { cleanRecord, credentialsMissing, effectiveWriteMode } from "./records.mjs";
 import { runEndpoint, runQuery } from "./query.mjs";
+import { runMutate } from "./mutation.mjs";
 import { qbittorrent, apiCatalog as qbitCatalog } from "./drivers/qbittorrent.mjs";
 import { jellyfin, apiCatalog as jellyfinCatalog } from "./drivers/jellyfin.mjs";
 import { mihomo, apiCatalog as mihomoCatalog } from "./drivers/mihomo.mjs";
@@ -19,6 +20,7 @@ const nowIso = time => new Date(time).toISOString();
 function capabilities(record) {
   return definitions.filter(action => (!action.driver || action.driver === record.driver) &&
     (record.allowWrites || action.risk === "read") &&
+    (action.id !== "mutate" || record.writeMode === "managed_writes") &&
     (!["http_read", "http_write"].includes(action.id) ||
       (record.config.endpoints ?? []).some(endpoint => endpoint.risk === action.risk)))
     .map(({ id, risk, name, en, description, input_schema }) => ({
@@ -30,8 +32,8 @@ function capabilities(record) {
 }
 
 function view(entry, admin) {
-  const { id, name, driver, enabled, showInDashboard, alertOnOffline, allowWrites, baseUrl, webUrl, useProxy, config, secrets } = entry.record;
-  return { id, name, driver, enabled, showInDashboard, allowWrites, webUrl: webUrl ?? baseUrl,
+  const { id, name, driver, enabled, showInDashboard, alertOnOffline, allowWrites, writeMode, baseUrl, webUrl, useProxy, config, secrets } = entry.record;
+  return { id, name, driver, enabled, showInDashboard, allowWrites, writeMode, webUrl: webUrl ?? baseUrl,
     lastCheck: entry.lastCheck ?? null, actions: enabled ? capabilities(entry.record).map(action =>
       admin ? action : { id: action.id, risk: action.risk, name: action.name }) : [],
     apiCatalog: catalogs[driver] ?? customCatalog(entry.record),
@@ -115,7 +117,8 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     entry.client.close();
   }
   for (const { value } of ctx.kv.list(prefix)) {
-    const entry = hydrate(value);
+    const writeMode = effectiveWriteMode(value);
+    const entry = hydrate({ ...value, writeMode, allowWrites: writeMode !== "read_only" });
     pool.set(value.id, entry);
     register(entry);
   }
@@ -193,16 +196,29 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     return choices[0];
   }
 
+  async function mutate(id, input, signal) {
+    if (typeof id !== "string") throw new ConnectorError("invalid_mutate_payload");
+    const entry = get(id);
+    if (!entry.record.enabled || entry.record.writeMode !== "managed_writes") throw new ConnectorError("managed_writes_required");
+    const stop = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
+    try { return await runMutate(entry, input, stop, data => sanitize(data, entry, true)); }
+    finally { entry.card = undefined; }
+  }
+
   const all = admin => sanitize([...pool.values()].filter(entry => admin || entry.record.enabled).map(entry => view(entry, admin)));
   ctx.registerAction({
     id: "list", name: "列出外部连接器", description: "发现已启用的连接器、连接状态、只读与写入能力。",
     risk: "read", input_schema: { type: "object", additionalProperties: false },
     handler() { return { ok: true, summary: "connectors_list", data: { connectors: all(false) } }; },
   });
-  for (const { id, driver, risk, name, description, input_schema } of definitions) ctx.registerAction({
-    id, risk, name, description, input_schema, timeout_seconds: ["mihomo_test_delay", "query"].includes(id) ? 20 : 15,
+  for (const { id, driver, risk, name, description, input_schema, timeout_seconds } of definitions) ctx.registerAction({
+    id, risk, name, description, input_schema, timeout_seconds: timeout_seconds ?? (["mihomo_test_delay", "query"].includes(id) ? 20 : 15),
     async handler({ input }, { signal }) {
       try {
+        if (id === "mutate") {
+          const data = await mutate(input.connectorId, input, signal);
+          return { ok: data.ok, summary: data.ok ? "mutate" : "operation_rejected", data };
+        }
         if (id === "query" && typeof input.connectorId !== "string") throw new ConnectorError("invalid_query");
         const entry = choose(driver, input.connectorId, risk, input.endpointId);
         const stop = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
@@ -250,4 +266,5 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     return runQuery(entry, body, AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]),
       data => sanitize(data, entry, true));
   });
+  route("POST", "/connections/:id/mutate", ({ params, body, signal }) => mutate(params.id, body, signal));
 }

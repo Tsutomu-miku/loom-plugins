@@ -4,6 +4,24 @@ Call `connectors.list` for enabled connector IDs and endpoint examples. Query wi
 `connectors.query` and a connector ID, an absolute API path, and optional query
 parameters. Loom supplies the stored authentication. Each call is GET-only.
 
+## Write permissions and connectors.mutate
+
+Read `writeMode` in `connectors.list` before selecting an action:
+
+- `read_only` allows reads only.
+- `safe_writes` also allows built-in and administrator-declared write actions.
+- `managed_writes` also allows `connectors.mutate` on that enabled connector.
+  This write action executes directly once the administrator enables this mode.
+
+Send `{connectorId, method, path, query?, body?, form?}` with `POST` or
+`PUT`, an absolute path, and either a JSON object/array in `body` or a flat
+JSON object in `form` for URL-encoded form data. Pass only business parameters.
+Loom attaches the stored authentication. Destructive, credentials, command
+execution and system configuration routes are blocked. The response carries
+`ok`, upstream HTTP `status`, latency, redacted `data` and `truncated`.
+Check the upstream outcome before reporting success. After a timeout, check
+upstream state before deciding whether a retry is appropriate.
+
 ## MoviePilot
 
 - `/api/v1/history/transfer` takes `page` (1-based) and `count`. The v3 envelope
@@ -25,6 +43,43 @@ parameters. Loom supplies the stored authentication. Each call is GET-only.
   `data.tv_count` and `data.episode_count`. `/api/v1/media/search` takes `title`
   and may require a user JWT even on a token-enabled server.
 
+### Retry one failed transfer
+
+Configure MoviePilot with **Username and password (JWT)** using a MoviePilot
+administrator account, and choose **Managed writes**. MoviePilot's static API
+token can read failure history, but does not satisfy the administrator role on
+the management write API. Use the following flow only for the requested record.
+
+1. Read failed transfers as described above. Use GET
+   `/api/v1/plugin/PiAgentBridge/transfer_history/{id}` for the exact record's
+   `data.revision`, `data.sourceKey`, source identification and failure detail.
+2. If identification needs correction, search GET `/api/v1/media/search`
+   with `title`, `type=media`, `page=1`, `count=10`, and
+   `media_source=themoviedb` where supported. Verify the actual match and media
+   type. Use the upstream `media_id` (or `tmdbid` on older builds). Pass an
+   optional `identification` object with `source:"themoviedb"`, string `id`
+   and `type:"电影"` or `type:"电视剧"`. For TV, add `season` and
+   `episodes` when necessary. Episodes must be consecutive.
+3. Preview using `connectors.mutate` with POST
+   `/api/v1/plugin/PiAgentBridge/transfer_retry/preview` and
+   `body: {history_id, revision, identification?}`. The record ID is a
+   positive integer and the revision is the exact 64-character lowercase hash.
+   Compare `data.files` against the intended source and target filenames.
+   Stop if `cleanupTarget` is true or the returned plan is incomplete.
+4. For the requested change, POST
+   `/api/v1/plugin/PiAgentBridge/transfer_retry` with the identical body and
+   `plan_hash` set to the preview's `data.planHash`. Verify `data.completed`
+   inside the upstream envelope and re-read history. On HTTP 409, re-read and
+   preview again before deciding how to continue.
+
+If PiAgentBridge is unavailable, a compatible MoviePilot v3 can preview POST
+`/api/v1/transfer/manual` with `logid`, `media_source:"themoviedb"`,
+`media_id`, `type_name:"电视剧"` or `"电影"`, and `preview:true`. Set
+`season` and `episode_detail` (e.g. `"1-2"`) for TV if needed. After
+verifying the result, submit the same scope with `preview:false`.
+Use the fallback for an unavailable endpoint. Auth, stale-plan or timeout
+errors require diagnosing the existing flow first.
+
 ## qBittorrent
 
 - `/api/v2/transfer/info` returns `dl_info_speed`, `up_info_speed`,
@@ -36,6 +91,10 @@ parameters. Loom supplies the stored authentication. Each call is GET-only.
   and `msg` for the tracker error. `/api/v2/torrents/files` also takes `hash`
   and exposes file name, size and progress. `/api/v2/log/main` can use `last_known_id`.
   `/api/v2/torrents/categories` returns the category map.
+- Prefer built-in actions for pause, resume, rate limits and adding a torrent.
+  For extra operations, POST `/api/v2/torrents/addTags` with
+  `form: {hashes:"<hash>", tags:"<tag>"}`, or POST
+  `/api/v2/torrents/recheck` for a specific hash using the same form encoding.
 
 ## Jellyfin
 
@@ -46,6 +105,9 @@ parameters. Loom supplies the stored authentication. Each call is GET-only.
   `Recursive=true`, `IncludeItemTypes=Movie,Series`, `SortBy=DateCreated`,
   `SortOrder=Descending` and `Fields=MediaStreams,Path` for recent items and
   their tracks. `/Library/VirtualFolders` lists libraries.
+- Prefer `connectors.jellyfin_scan` for a library scan. POST
+  `/Items/{id}/Refresh` to refresh a specific item. Use `/Library/Refresh`
+  for an explicitly requested library-wide scan.
 
 ## Mihomo
 
@@ -55,6 +117,9 @@ parameters. Loom supplies the stored authentication. Each call is GET-only.
 - `/rules` gives `rules`. `/providers/proxies` gives the `providers` map.
   `/configs` exposes runtime `mode` with credential fields redacted. Version
   is available at `/version`.
+- Prefer `connectors.mihomo_switch` to change an existing Selector. If using
+  PUT `/proxies/{group}`, verify the group type and target membership with
+  GET `/proxies` first and send `body: {name:"<member>"}`.
 
 ## Filtering and output
 
@@ -66,6 +131,5 @@ each returned record intact, apart from redaction. `scannedRows`, `pagesScanned`
 Reduce page size or result limit for large responses.
 
 Authentication endpoints, credential-export routes and known mutation paths
-are blocked. Write use cases require an explicitly defined write Action and
-connector write access. An administrator can add declared GET, POST and PUT
+are blocked in queries. An administrator can add declared GET, POST and PUT
 endpoints for any driver.

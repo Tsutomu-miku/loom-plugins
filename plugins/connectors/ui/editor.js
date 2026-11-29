@@ -1,6 +1,11 @@
 const kinds = ["qbittorrent", "jellyfin", "mihomo", "moviepilot", "custom-http"];
 const names = { qbittorrent: "qBittorrent", jellyfin: "Jellyfin", mihomo: "Mihomo", moviepilot: "MoviePilot" };
 export const display = (t, driver) => names[driver] ?? t("通用 HTTP", "Custom HTTP");
+export const writeModeLabel = (t, mode) => ({
+  read_only: t("只读", "Read only"),
+  safe_writes: t("白名单写", "Safe writes"),
+  managed_writes: t("受控完整写", "Managed writes"),
+})[mode];
 const masks = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => masks[ch]);
 const input = (label, name, value, attrs = "") => '<label class="lm-field"><span class="lm-label">' + esc(label) +
@@ -15,7 +20,8 @@ const action = (label, attr, cls = "") => '<button type="button" class="lm-btn '
 export function connectorEditor(t, record, submit, onClose, errorText) {
   const previous = record?.id;
   const data = record ? structuredClone(record) : { name: "", driver: "mihomo", baseUrl: "", webUrl: "",
-    enabled: true, showInDashboard: true, alertOnOffline: false, useProxy: false, allowWrites: true, config: {} };
+    enabled: true, showInDashboard: true, alertOnOffline: false, useProxy: false, config: {} };
+  data.writeMode ??= data.allowWrites === false ? "read_only" : "safe_writes";
   let secrets = {}, clear = [], busy = false, error = "";
   const modal = document.createElement("dialog");
   modal.className = "lm-dialog lm-dialog--lg con-dialog";
@@ -39,10 +45,11 @@ export function connectorEditor(t, record, submit, onClose, errorText) {
         password("secret", t("控制器 Secret（可选）", "Controller secret (optional)")) +
         (data.stored?.includes("secret") ? box(t("清除已保存的 Secret", "Clear saved secret"), "clear-secret", clear.includes("secret")) : "");
       case "moviepilot": return select(t("认证方式", "Authentication"), "authentication", [
-        ["token", "API Token"], ["login", t("用户名与密码", "Username and password")],
-      ], c.authentication ?? "token") + (c.authentication === "login" ? username() + secret() :
-        password("apiToken", "API Token") + '<p class="lm-subtitle con-wide">' +
-        t("部分版本的搜索和新增订阅需要登录认证。", "Some versions require a login to search or add subscriptions.") + "</p>");
+        ["token", "API Token"], ["login", t("用户名密码登录（JWT）", "Username and password (JWT)")],
+      ], c.authentication ?? "token") + (c.authentication === "login" ? username() + secret() : password("apiToken", "API Token")) +
+        '<p class="lm-subtitle con-wide">' + t(
+          "TMDB 搜索与管理接口请使用 MoviePilot 管理员 JWT。重新整理还需开启「受控完整写」。",
+          "Use a MoviePilot administrator JWT for TMDB search and management APIs. Retrying a transfer also requires Managed writes.") + "</p>";
       default: {
         const auth = c.authentication ?? "none";
         return select(t("认证方式", "Authentication"), "authentication", [
@@ -79,11 +86,15 @@ export function connectorEditor(t, record, submit, onClose, errorText) {
       select(t("驱动", "Driver"), "driver", kinds.map(key => [key, display(t, key)]), data.driver) +
       input(t("API 地址", "API URL"), "baseUrl", data.baseUrl, 'type="url" required maxlength="2048" placeholder="http://service:port"') +
       input(t("原版界面地址（选填）", "Original web UI (optional)"), "webUrl", data.webUrl, 'type="url" maxlength="2048" placeholder="https://"') +
-      authFields() + '</div><div class="con-flags">' +
+      authFields() + select(t("写入权限", "Write permissions"), "writeMode",
+        ["read_only", "safe_writes", "managed_writes"].map(mode => [mode, writeModeLabel(t, mode)]), data.writeMode) +
+      '<p class="lm-subtitle con-wide">' + t(
+        "白名单写允许内置及已声明的写操作。受控完整写额外允许 Agent 直接发起合规的 POST / PUT 请求。",
+        "Safe writes enables built-in and declared writes. Managed writes also lets agents send permitted POST and PUT requests directly.") +
+      '</p></div><div class="con-flags">' +
       box(t("启用", "Enabled"), "enabled", data.enabled) + box(t("显示到 NAS 看板", "Show on NAS dashboard"), "showInDashboard", data.showInDashboard) +
       box(t("离线通知", "Offline alerts"), "alertOnOffline", data.alertOnOffline) +
-      box(t("经环境代理访问", "Use environment proxy"), "useProxy", data.useProxy) +
-      box(t("允许写操作", "Allow write actions"), "allowWrites", data.allowWrites) + "</div>" +
+      box(t("经环境代理访问", "Use environment proxy"), "useProxy", data.useProxy) + "</div>" +
       endpoints() + '</div><footer class="lm-dialog-foot">' +
       action(t("取消", "Cancel"), "dismiss") + '<button class="lm-btn lm-btn-primary" type="submit">' + t("保存连接器", "Save connector") +
       "</button></footer></form>";
@@ -91,8 +102,8 @@ export function connectorEditor(t, record, submit, onClose, errorText) {
   }
   function sync() {
     const form = modal.querySelector("form"), value = key => form.elements.namedItem(key)?.value;
-    for (const key of ["name", "baseUrl", "webUrl"]) data[key] = value(key);
-    for (const key of ["enabled", "showInDashboard", "alertOnOffline", "useProxy", "allowWrites"] ) data[key] = form.elements.namedItem(key).checked;
+    for (const key of ["name", "baseUrl", "webUrl", "writeMode"]) data[key] = value(key);
+    for (const key of ["enabled", "showInDashboard", "alertOnOffline", "useProxy"]) data[key] = form.elements.namedItem(key).checked;
     for (const key of ["username", "defaultGroup", "authentication", "headerName", "healthPath"])
       if (value(key) !== undefined) config()[key] = value(key);
     for (const field of form.querySelectorAll('[name^="secret-"]')) secrets[field.name.slice(7)] = field.value;
