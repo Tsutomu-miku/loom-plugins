@@ -9,11 +9,20 @@ export const queryDraft = (template = {}) => ({
 
 const json = (value, space) => JSON.stringify(value, null, space) ?? "";
 const item = value => value && typeof value === "object" && !Array.isArray(value);
-const cell = value => esc(value === null || value === undefined ? "—" : typeof value === "object" ? json(value) : value);
+const cell = value => {
+  const text = value === null || value === undefined ? "—" : typeof value === "object" ? json(value) : String(value);
+  return esc(text.length > 140 ? text.slice(0, 137) + "…" : text);
+};
 
 function resultRows(data) {
+  if (Array.isArray(data?.connections)) return data.connections.map(row => ({
+    rule: row.rule, download: row.download, upload: row.upload,
+    network: row.metadata?.network,
+    destination: row.metadata?.host || row.metadata?.destinationIP,
+    start: typeof row.start === "string" ? row.start.slice(0, 19).replace("T", " ") : undefined,
+  }));
   const arrays = [data, data?.data, data?.data?.list, data?.data?.items, data?.list,
-    data?.items, data?.Items, data?.results, data?.connections, data?.rules];
+    data?.items, data?.Items, data?.results, data?.rules];
   const rows = arrays.find(Array.isArray);
   if (rows) return rows.map(value => item(value) ? value : { value });
   const map = data?.proxies ?? data?.providers;
@@ -41,8 +50,10 @@ function resultView(t, result) {
     '<p class="lm-banner ' + (result.truncated ? "is-warn" : "is-info") + '" role="status">' +
     esc(scope + " · " + result.latencyMs + " ms" + (result.truncated ?
       t(" · 结果有限，请缩小范围或继续分页。", " · Limited result. Narrow the query or advance the page.") : "")) + "</p>" +
-    table + '<details class="con-query-json"><summary>' + t("完整脱敏 JSON", "Full redacted JSON") +
-    '</summary><pre>' + esc(json(result, 2)) + "</pre></details></section>";
+    '<details class="con-query-json"><summary>' + t("完整脱敏 JSON", "Full redacted JSON") +
+    '</summary><pre>' + esc(json(result, 2)) + "</pre></details>" +
+    (rows?.length > 12 ? '<p class="lm-subtitle">' + t("表格预览前 12 条。", "Table preview shows the first 12 rows.") + "</p>" : "") +
+    table + "</section>";
 }
 
 export function capabilityPanel(t, rows, selected, state, err) {
@@ -70,7 +81,7 @@ export function capabilityPanel(t, rows, selected, state, err) {
     '<label class="lm-field"><span class="lm-label">' + t("最大条数", "Result limit") +
     '</span><input class="lm-input" name="limit" type="number" min="1" max="100" value="' + esc(state.draft.limit) + '"></label></div>' +
     '<div class="lm-grid-2">' + fields.map(([key, label, placeholder]) => '<label class="lm-field"><span class="lm-label">' +
-      label + '</span><textarea class="lm-textarea" rows="3" name="' + key + '" placeholder="' + esc(placeholder) + '">' +
+      label + '</span><textarea class="lm-textarea" rows="4" name="' + key + '" placeholder="' + esc(placeholder) + '">' +
       esc(state.draft[key]) + "</textarea></label>").join("") + '</div><div class="lm-actions"><button class="lm-btn lm-btn-primary" type="submit"' +
     (!row.enabled || state.busy ? " disabled" : "") + ">" +
     (state.busy ? t("正在查询…", "Running…") : t("试跑查询", "Run query")) + "</button></div></form>";
