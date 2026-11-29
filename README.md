@@ -5,7 +5,7 @@
 | 插件 | 用途 |
 | --- | --- |
 | `docker-manager` | 检查和更新 Compose 与独立容器镜像 |
-| `nas-status` | 展示 NAS 节点状态 |
+| `nas-dashboard` | 实时查看 NAS 指标、24 小时趋势、服务探活与插件摘要 |
 | `subscriptions` | 管理订阅和续费 |
 | `notification-center` | 网页收件箱、顶栏铃铛、分类聚合与外部投递规则 |
 | `channels` | 微信 iLink、QQ Bot / OneBot 与 Webhook 统一收发 |

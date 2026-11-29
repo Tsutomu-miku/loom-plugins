@@ -1,0 +1,16 @@
+api_version: hub-plugin/v1
+id: nas-dashboard
+name: NAS 看板
+version: 0.1.0
+description: 实时硬件指标、历史趋势、快捷服务与 Loom 插件摘要。
+tags: [nas, ops]
+host:
+  entry: ./host.mjs
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: nas-dashboard.nav, label: NAS 看板, route: /p/nas-dashboard, group: NAS 运维, icon: Activity, order: 5 }
+    - { slot: page, id: nas-dashboard.page, label: NAS 看板, route: /p/nas-dashboard, export: mountPage, order: 5 }
+    - { slot: topbar.widget, id: nas-dashboard.widget, label: NAS, export: mountWidget, order: 10 }

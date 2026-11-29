@@ -32,7 +32,7 @@ export function apply(ctx) {
           a.name.localeCompare(b.name),
       );
 
-  function summary(onlyCurrency) {
+  function summary(onlyCurrency, windowDays = remindDays) {
     const rows = items().filter(
       (item) => !onlyCurrency || item.currency === onlyCurrency,
     );
@@ -55,7 +55,7 @@ export function apply(ctx) {
       upcoming: rows
         .filter(({ next_charge }) => {
           const due = Date.parse(next_charge);
-          return due >= today && due <= today + remindDays * day;
+          return due >= today && due <= today + windowDays * day;
         })
         .map(({ amount_cents, ...item }) => ({
           ...item,
@@ -65,6 +65,19 @@ export function apply(ctx) {
   }
 
   ctx.provideService("subscriptions.store", { items, summary });
+  ctx.registerSummary?.({ id: "renewals", order: 30, collect({ locale }) {
+    const en = locale === "en", { count, totals, upcoming } = summary(undefined, 14);
+    const money = new Intl.NumberFormat(en ? "en" : "zh-CN", { maximumFractionDigits: 2 });
+    return {
+      title: en ? "Subscriptions" : "账单与订阅", route: "/p/subscriptions",
+      status: upcoming.length ? "warn" : "ok", updatedAt: new Date().toISOString(),
+      metrics: [{ label: en ? "Active" : "活跃订阅", value: String(count) },
+        { label: en ? "Monthly by currency" : "月均支出（原币种）",
+          value: totals.map(({ currency, monthly }) => currency + " " + money.format(monthly)).join(" · ") || "—" },
+        { label: en ? "Renewing in 14 days" : "14 天内续费", value: String(upcoming.length) }],
+      items: upcoming.slice(0, 5).map(item => ({ label: item.name, detail: item.next_charge })),
+    };
+  } });
   ctx.registerRoute({
     method: "GET",
     path: "/items",

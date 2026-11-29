@@ -81,6 +81,17 @@ export function installNotificationCenter(ctx, now = Date.now) {
   const keyOf = notice => entryPrefix + notice.key;
   const info = () => rows().map(({ value }) => value);
   const unreadOnly = () => info().filter(item => item.status === "unread");
+  ctx.registerSummary?.({ id: "inbox", order: 20, collect({ locale }) {
+    const en = locale === "en";
+    const at = now(), today = new Date(at).setHours(0, 0, 0, 0);
+    const notices = info(), unread = notices.filter(item => item.status === "unread");
+    return { title: en ? "Notification center" : "通知中心", route: "/p/notification-center",
+      status: unread.length ? "info" : "ok", updatedAt: new Date(at).toISOString(),
+      metrics: [{ label: en ? "Unread" : "未读", value: String(unread.length) },
+        { label: en ? "Today" : "今日", value: String(notices.filter(notice => notice.createdAt >= today).length) }],
+      items: unread.slice(0, 2).map(notice => ({ label: notice.title })),
+    };
+  } });
   const inflight = new Set();
   let closed = false;
   ctx.onDispose(() => { closed = true; });

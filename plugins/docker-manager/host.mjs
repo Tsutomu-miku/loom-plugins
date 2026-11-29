@@ -56,7 +56,7 @@ function cleanSettings(value) {
 export function apply(ctx) {
   if (!ctx.config.agent_url || !ctx.config.agent_token) return;
   const agent = client(ctx.config.agent_url, ctx.config.agent_token);
-  async function preferences(rows, capabilities) {
+  async function preferences(rows, capabilities, persist = true) {
     const saved = ctx.kv.get("settings");
     if (saved) return saved;
     capabilities ??= await agent("/capabilities");
@@ -90,9 +90,11 @@ export function apply(ctx) {
         Math.floor((legacy.pullTimeoutMs ?? 420000) / 1000),
       );
     }
-    ctx.kv.set("settings", next);
-    ctx.kv.delete("global_settings");
-    ctx.kv.delete("service_profiles");
+    if (persist) {
+      ctx.kv.set("settings", next);
+      ctx.kv.delete("global_settings");
+      ctx.kv.delete("service_profiles");
+    }
     return next;
   }
   const network = (prefs, input) => ({
@@ -125,6 +127,41 @@ export function apply(ctx) {
     const rows = await agent("/inventory");
     const prefs = await preferences(rows);
     return rows.map((row) => decorate(row, prefs));
+  });
+  async function inventory(signal) {
+    const rows = await agent("/inventory", { signal });
+    const settings = await preferences(rows, undefined, false);
+    const containers = rows.map(({ targetKey, containerName, stack, service, state, healthStatus, image, selfLocked }) => ({
+      targetKey, containerName, stack, service, state, health: healthStatus ?? null, image,
+      protected: Boolean(selfLocked) || settings.protectedTargets.includes(targetKey),
+    }));
+    const unhealthy = containers.filter(row => row.state !== "running" || row.health === "unhealthy");
+    return { total: containers.length, running: containers.filter(row => row.state === "running").length,
+      unhealthy: unhealthy.length, protected: containers.filter(row => row.protected).length, containers };
+  }
+  ctx.registerAction({
+    id: "inventory", name: "查询 Docker 容器状态", description: "读取 Docker 容器运行、健康与保护状态。",
+    risk: "read", input_schema: schema({}),
+    async handler(_invocation, { signal }) {
+      return { ok: true, summary: "docker_inventory", data: await inventory(signal) };
+    },
+  });
+  let cached;
+  ctx.registerSummary?.({
+    id: "docker-containers", order: 10,
+    async collect({ locale, signal }) {
+      if (!cached || Date.now() - cached.at >= 15000) cached = { data: await inventory(signal), at: Date.now() };
+      const { data, at } = cached;
+      const en = locale === "en";
+      return {
+        title: en ? "Docker containers" : "Docker 容器", route: "/p/docker-manager",
+        status: data.unhealthy ? "warn" : "ok", updatedAt: new Date(at).toISOString(),
+        metrics: (en ? ["Total", "Running", "Attention", "Protected"] : ["总数", "运行中", "异常或停止", "已保护"])
+          .map((label, index) => ({ label, value: String([data.total, data.running, data.unhealthy, data.protected][index]) })),
+        items: data.containers.filter(row => row.state !== "running" || row.health === "unhealthy").slice(0, 3)
+          .map(row => ({ label: row.containerName, detail: row.health === "unhealthy" ? (en ? "Unhealthy" : "健康检查失败") : row.state, tone: "warn" })),
+      };
+    },
   });
   route("GET", "/settings", async () => {
     const capabilities = await agent("/capabilities");
