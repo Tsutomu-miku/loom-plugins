@@ -1,8 +1,8 @@
 api_version: hub-plugin/v1
 id: nas-dashboard
 name: NAS 看板
-version: 0.1.0
-description: 实时硬件指标、历史趋势、快捷服务与 Loom 插件摘要。
+version: 0.2.0
+description: 实时主机遥测、物理磁盘与 RAID、交互性能趋势及服务告警。
 tags: [nas, ops]
 host:
   entry: ./host.mjs

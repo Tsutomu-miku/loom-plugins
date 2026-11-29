@@ -1,8 +1,9 @@
 {
   "NAS 看板": "NAS Dashboard",
   "NAS 运维": "NAS Operations",
-  "实时硬件指标、历史趋势、快捷服务与 Loom 插件摘要。": "Live hardware metrics, trends, service shortcuts, and Loom plugin summaries.",
+  "实时主机遥测、物理磁盘与 RAID、交互性能趋势及服务告警。": "Live host telemetry, physical disks and RAID, interactive performance charts, and service alerts.",
   "查询 NAS 实时状态": "Read live NAS status",
+  "查询 NAS 磁盘与阵列": "Read NAS disks and arrays",
   "探活快捷服务": "Check service availability",
   "查询 NAS 历史趋势": "Read NAS metric history"
 }

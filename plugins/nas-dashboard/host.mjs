@@ -2,14 +2,15 @@ import { createHash } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createCollector, toPoint } from "./collector.mjs";
-import { createAlertTracker, openHistory } from "./history.mjs";
+import { isDataRaidDegraded, storageSummary } from "./disks.mjs";
+import { createAlertTracker, openHistory, summarizeHistory } from "./history.mjs";
 import { checkService, serviceUrl } from "./probe.mjs";
 
 const settingsKey = "dashboard-settings";
 const route = "/p/nas-dashboard";
 const defaultSettings = {
-  node: "NAS", volumes: [{ label: "", path: "/home/node" }], services: [], interval: 60,
-  alerts: { enabled: false, cpu: 90, memory: 90, disk: 85, temperature: 80, services: true },
+  node: "NAS", hostName: "", volumes: [{ label: "", path: "/home/node" }], services: [], interval: 60,
+  alerts: { enabled: false, cpu: 90, memory: 90, disk: 85, temperature: 80, services: true, raid: true },
 };
 const limits = { cpu: [1, 100], memory: [1, 100], disk: [1, 100], temperature: [20, 110] };
 const level = { cpu: "CPU 使用率", memory: "内存使用率", disk: "存储使用率", temperature: "CPU 温度" };
@@ -19,16 +20,19 @@ const localeOf = value => value === "en" ? "en" : "zh";
 const schema = (properties = {}) => ({ type: "object", additionalProperties: false, properties });
 const result = (summary, data) => ({ ok: true, summary, data });
 
-function cleanSettings(value, statfs) {
-  const { node, volumes, services, interval, alerts } = value ?? {};
+function cleanSettings(value, statfs, previous) {
+  const { node, volumes, services, interval, alerts, hostName = previous.hostName } = value ?? {};
+  const raid = alerts?.raid ?? previous.alerts.raid;
   if (!text(node, 40) || !Array.isArray(volumes) || !volumes.length || volumes.length > 8 ||
       !Array.isArray(services) || services.length > 50 || !integer(interval, 30, 300) ||
+      typeof hostName !== "string" || !/^[A-Za-z0-9._-]{0,253}$/.test(hostName.trim()) || typeof raid !== "boolean" ||
       typeof alerts?.enabled !== "boolean" || typeof alerts?.services !== "boolean" ||
       Object.entries(limits).some(([key, [min, max]]) => !integer(alerts[key], min, max)))
     throw Error("invalid_settings");
   const paths = new Set(), ids = new Set();
   return {
     node: text(node, 40),
+    hostName: hostName.trim(),
     volumes: volumes.map(volume => {
       const path = text(volume?.path, 400);
       if (!isAbsolute(path) || /[\x00-\x1f]/.test(path) || paths.has(path) || path !== volume.path.trim())
@@ -50,7 +54,7 @@ function cleanSettings(value, statfs) {
       };
     }),
     interval,
-    alerts: { enabled: alerts.enabled, services: alerts.services,
+    alerts: { enabled: alerts.enabled, services: alerts.services, raid,
       ...Object.fromEntries(Object.keys(limits).map(key => [key, alerts[key]])) },
   };
 }
@@ -59,7 +63,8 @@ export function apply(ctx, {
   collector = createCollector(), probe = checkService, now = Date.now, statfs = statfsSync,
   historyPath = join(ctx.dataDir, "metrics.sqlite"),
 } = {}) {
-  let settings = ctx.kv.get(settingsKey) ?? defaultSettings;
+  const saved = ctx.kv.get(settingsKey);
+  let settings = { ...defaultSettings, ...saved, alerts: { ...defaultSettings.alerts, ...saved?.alerts } };
   let snapshot = null, samples = [], initial, timer, probeTimer, inflight;
   let generation = 0;
   const serviceStates = new Map();
@@ -68,6 +73,7 @@ export function apply(ctx, {
   const store = () => history ??= openHistory(historyPath);
   const delivered = Object.assign(Object.create(null), ctx.kv.get("alert-last-sent"));
   const tracker = createAlertTracker(delivered, now);
+  let watchedArrays = new Set();
   const notify = () => ctx.getService("notify");
 
   const serviceResults = () => settings.services.map(service => ({
@@ -82,13 +88,14 @@ export function apply(ctx, {
       offline: services.filter(row => row.status === "offline").length, services,
     };
   }
-  async function observe(key, condition, title, body) {
+  async function observe(key, condition, title, body, severity = "warn") {
     const provider = notify();
-    if (!settings.alerts.enabled || !provider || stop.signal.aborted) return;
+    const enabled = severity === "error" ? settings.alerts.raid : settings.alerts.enabled;
+    if (!enabled || !provider || stop.signal.aborted) return;
     const groupKey = "nas-dashboard:" + (key.length <= 110 ? key : createHash("sha256").update(key).digest("hex"));
     try {
       if (await tracker.observe(key, condition, () => provider.send({
-        title, body, category: "ops", level: "warn", groupKey, url: route,
+        title, body, category: "ops", level: severity, groupKey, url: route,
       })) && !stop.signal.aborted) ctx.kv.set("alert-last-sent", delivered);
     } catch {
       // Delivery can be retried after the next sample without marking it sent.
@@ -111,6 +118,14 @@ export function apply(ctx, {
     check("memory", "memory", point.mem_pct);
     check("temperature", "temperature", point.temp_c);
     for (const volume of snapshot.volumes) check("disk:" + volume.path, "disk", volume.pct, volume.label || volume.path);
+    const arrays = (snapshot.arrays ?? []).filter(array => array.role === "data");
+    const visible = new Set(arrays.map(array => array.name));
+    for (const name of watchedArrays) if (!visible.has(name)) void tracker.observe("raid:" + name, false);
+    watchedArrays = visible;
+    for (const array of arrays) void observe("raid:" + array.name, isDataRaidDegraded(array),
+      settings.node + " · 数据 RAID 降级",
+      array.name + " · " + array.level.toUpperCase() + " · " + array.activeDisks + "/" + array.raidDisks +
+        (array.bitmap ? " [" + array.bitmap + "]" : ""), "error");
     return snapshot;
   }
 
@@ -146,14 +161,29 @@ export function apply(ctx, {
   }
   async function overview({ locale, summaries, signal }) {
     return {
-      node: settings.node, metrics: snapshot, services: serviceReport(),
+      node: settings.node, metrics: telemetry(), services: serviceReport(),
       summaries: summaries ? await ctx.summaries.collect({ locale, signal }) : [],
     };
   }
   const safeHours = input => integer(input, 1, 24) ? input : 6;
-  const telemetryStatus = () => ({ node: settings.node, metrics: snapshot, alerts: settings.alerts, historyFault });
+  const telemetry = () => snapshot && (settings.hostName ? {
+    ...snapshot, host: { ...snapshot.host, hostname: settings.hostName, hostnameSource: "configured" },
+  } : snapshot);
+  const telemetryStatus = () => ({
+    node: settings.node, alerts: settings.alerts, historyFault,
+    raidDegraded: Boolean(snapshot?.arrays?.some(isDataRaidDegraded)),
+    metrics: snapshot && { ts: snapshot.ts, cpu: snapshot.cpu, memory: snapshot.memory,
+      volumes: snapshot.volumes, temperature: snapshot.temperature },
+  });
+  const historyWindow = ({ hours, window } = {}) => {
+    const at = now();
+    if (window === "live") return summarizeHistory(samples, { window, since: at - 600_000, until: at });
+    const amount = ["1h", "6h", "24h"].includes(window) ? Number.parseInt(window, 10) : safeHours(Number(hours));
+    return { ...store().read(amount, at), window: amount + "h" };
+  };
 
   ctx.onActivate(() => {
+    try { store(); } catch { historyFault = true; }
     collector.prime();
     initial = setTimeout(() => {
       if (stop.signal.aborted) return;
@@ -175,6 +205,11 @@ export function apply(ctx, {
   });
 
   ctx.registerAction({
+    id: "disks", name: "查询 NAS 磁盘与阵列", description: "读取物理磁盘、RAID 阵列、挂载卷和实时读写指标。", risk: "read",
+    input_schema: schema(),
+    handler() { return result("nas_disks", storageSummary(snapshot ?? undefined)); },
+  });
+  ctx.registerAction({
     id: "overview", name: "查询 NAS 实时状态", description: "读取 CPU、内存、磁盘、温度、网卡、服务和插件摘要。", risk: "read",
     input_schema: schema({ includeSummaries: { type: "boolean" }, locale: { enum: ["zh", "en"] } }),
     async handler({ input }, { signal }) {
@@ -188,8 +223,9 @@ export function apply(ctx, {
   });
   ctx.registerAction({
     id: "history", name: "查询 NAS 历史趋势", description: "读取过去最多 24 小时的采样与聚合统计。", risk: "read",
-    input_schema: schema({ hours: { type: "integer", minimum: 1, maximum: 24 } }),
-    handler({ input }) { return result("nas_history", store().read(safeHours(input.hours), now())); },
+    input_schema: schema({ hours: { type: "integer", minimum: 1, maximum: 24 },
+      window: { enum: ["live", "1h", "6h", "24h"] } }),
+    handler({ input }) { return result("nas_history", historyWindow(input)); },
   });
   const register = (method, path, handle) => ctx.registerRoute({
     method, path, auth: "admin",
@@ -210,11 +246,12 @@ export function apply(ctx, {
     samples, alerts: settings.alerts, historyFault,
     shortcuts: settings.services.map(({ id, name, group, url }) => ({ id, name, group, url })),
   }));
-  register("GET", "/history", ({ query }) => store().read(safeHours(Number(query?.hours)), now()));
+  register("GET", "/disks", () => storageSummary(snapshot ?? undefined));
+  register("GET", "/history", ({ query }) => historyWindow(query));
   register("POST", "/services/check", refreshServices);
   register("GET", "/settings", () => ({ settings, notifyAvailable: Boolean(notify()) }));
   register("PUT", "/settings", ({ body }) => {
-    const next = cleanSettings(body, statfs);
+    const next = cleanSettings(body, statfs, settings);
     ctx.kv.set(settingsKey, next);
     const previousStates = inflight;
     settings = next;

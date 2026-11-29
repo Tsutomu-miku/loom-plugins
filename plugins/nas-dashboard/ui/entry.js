@@ -1,5 +1,7 @@
-import { bytes, chart, esc, percent, scalar, status, tone, uptime } from "./format.js";
+import { bytes, esc, percent, scalar, status, tone, uptime } from "./format.js";
+import { connectCharts, performanceView, sparkline } from "./charts.js";
 import { settingsForm, editService } from "./settings.js";
+import { progress, raidBadge, storageOverview, storagePage, tabButton } from "./storage.js";
 
 const pagePath = "/p/nas-dashboard";
 const request = (sdk, path, method = "GET", body) => sdk.apiFetch(path, { method, body });
@@ -29,12 +31,13 @@ export function mountWidget(container, sdk) {
   function render() {
     const t = sdk.locale === "en" ? (_zh, en) => en : zh => zh;
     const metrics = data?.metrics, cpu = metrics?.cpu.pct, mem = metrics?.memory?.pct, temp = metrics?.temperature.primaryC;
-    pill.setAttribute("aria-label", title(t));
-    pill.title = title(t);
-    pill.innerHTML = dot(safeTone(metrics ? status(metrics, data.alerts) : "neutral")) +
+    const label = title(t) + (data?.raidDegraded ? " · " + t("数据 RAID 降级", "Data RAID degraded") : "");
+    pill.setAttribute("aria-label", label);
+    pill.title = label;
+    pill.innerHTML = dot(safeTone(data?.raidDegraded ? "danger" : metrics ? status(metrics, data.alerts) : "neutral")) +
       '<b class="nas-pill-label">' + esc(data?.node || "NAS") + '</b> <span class="nas-pill-prefix">CPU</span> ' + esc(percent(cpu)) +
       ' <span class="nas-pill-extra">MEM ' + esc(percent(mem)) + '</span> <span class="nas-pill-extra">' +
-      esc(scalar(temp, "°C")) + "</span>";
+      esc(scalar(temp, "°C")) + "</span>" + (data?.raidDegraded ? ' <strong class="nas-raid-warning">RAID!</strong>' : "");
   }
   async function refresh() {
     try { data = await request(sdk, "/status"); } catch { data = undefined; }
@@ -49,34 +52,54 @@ export function mountWidget(container, sdk) {
 
 function metricCards(t, data) {
   const { metrics: m, samples, alerts } = data;
-  const cpu = m.cpu, mem = m.memory, disk = m.volumes[0], temp = m.temperature.primaryC;
-  const maxCore = m.temperature.sensors.filter(sensor => /^Core /i.test(sensor.label)).map(sensor => sensor.celsius);
-  const card = ({ label, value, details, notes, key, used, threshold }) =>
-    '<article class="lm-card nas-kpi"><h2>' + esc(label) + '</h2><div class="nas-value">' + esc(value) +
-    "</div><p>" + esc(details) + "</p>" +
-    (Number.isFinite(used) ? '<progress class="lm-progress is-' + tone(used, threshold) +
-      '" max="100" value="' + used + '" aria-label="' + esc(label) + '"></progress>' : "") +
-    '<div class="nas-notes">' + esc(notes) + '</div><div class="nas-spark is-' + tone(used ?? temp, threshold) + '">' +
-    chart(samples, key, { mini: true }) + "</div></article>";
+  const { cpu, temperature, network, diskIo } = m;
+  const mem = m.memory;
+  const { userPct, systemPct, iowaitPct } = cpu.breakdown;
+  const arrays = m.arrays.filter(array => array.role === "data");
+  const array = arrays.find(row => row.degraded || row.health === "degraded") ?? arrays[0];
+  const coreTemps = temperature.sensors.filter(sensor => /^Core \d+/.test(sensor.label));
+  const memoryParts = mem ? [
+    [t("进程与系统", "Active"), mem.activeUsedBytes],
+    [t("缓存", "Cache"), mem.cacheBytes],
+    [t("空闲", "Free"), mem.freeBytes],
+  ] : [];
+  const memoryTitle = memoryParts.map(([label, n]) => label + " " + bytes(n)).join(" · ");
+  const memoryBar = mem?.total > 0 ? '<svg class="nas-memory-bar" role="img" aria-label="' + esc(memoryTitle) +
+    '" viewBox="0 0 100 5" preserveAspectRatio="none">' + memoryParts.reduce(({ start, shapes }, [, value], i) => {
+      const width = 100 * value / mem.total;
+      return { start: start + width, shapes: shapes + '<rect class="nas-memory-' + i + '" x="' +
+        start + '" y="0" width="' + width + '" height="5"/>' };
+    }, { start: 0, shapes: "" }).shapes + '</svg><div class="nas-memory-legend">' +
+    memoryParts.map(([label], i) => '<span class="nas-memory-legend-' + i + '">' + esc(label) + "</span>").join("") + "</div>" : "";
+  const rates = (rx, tx) => '<span class="nas-rate-read">↓ ' + esc(bytes(rx, true)) +
+    '</span><span class="nas-rate-write">↑ ' + esc(bytes(tx, true)) + "</span>";
+  const card = ({ label, value, details, key, second, color, action, valueClass = "" }) =>
+    '<article class="lm-card nas-kpi"><header><h2>' + esc(label) + "</h2>" + (action ?? "") +
+    '</header><div class="nas-value ' + valueClass + '">' + value + '</div><div class="nas-kpi-detail">' +
+    details + '</div><div class="nas-spark is-' + color + '">' + sparkline(samples, key, second) + "</div></article>";
+  const small = value => '<small class="nas-muted">' + esc(value) + "</small>";
+  const cpuTone = tone(cpu.pct, alerts.cpu);
+  const iops = diskIo.readIops === null && diskIo.writeIops === null ? null : (diskIo.readIops ?? 0) + (diskIo.writeIops ?? 0);
   return '<div class="lm-grid-4 nas-metrics">' + [
-    { label: "CPU", value: percent(cpu.pct), details: [cpu.model, cpu.cores && t(cpu.cores + " 核", cpu.cores + " cores")].filter(Boolean).join(" · "),
-      notes: t("平均负载", "Load averages") + " " + cpu.load.map(v => scalar(v, "", 2)).join(" / "),
-      key: "cpu_pct", used: cpu.pct, threshold: alerts.cpu },
-    { label: t("内存", "Memory"), value: percent(mem?.pct), details: bytes(mem?.used) + " / " + bytes(mem?.total),
-      notes: "Swap " + bytes(mem?.swapUsed) + " / " + bytes(mem?.swapTotal),
-      key: "mem_pct", used: mem?.pct, threshold: alerts.memory },
-    { label: disk?.label || t("主存储池", "Primary storage"), value: percent(disk?.pct), details: bytes(disk?.used) + " / " + bytes(disk?.total),
-      notes: t("可用 ", "Available ") + bytes(disk?.available),
-      key: "disk_pct", used: disk?.pct, threshold: alerts.disk },
-    { label: t("温度与网络", "Temperature & network"), value: scalar(temp, "°C"), details: maxCore.length ?
-      t("核心最高 ", "Hottest core ") + scalar(Math.max(...maxCore), "°C") : t("CPU 温度", "CPU temperature"),
-      notes: [m.network.interfaces.join(", "), "↓ " + bytes(m.network.rxBytesPerSec, true),
-        "↑ " + bytes(m.network.txBytesPerSec, true)].filter(Boolean).join(" · "),
-      key: "temp_c", threshold: alerts.temperature },
-  ].map(card).join("") + "</div>" +
-    (m.volumes.length > 1 ? '<ul class="nas-volumes">' + m.volumes.slice(1).map(volume =>
-      "<li>" + esc(volume.label || volume.path) + " · " + esc(percent(volume.pct)) + " · " +
-      esc(bytes(volume.available) + " " + t("可用", "available")) + "</li>").join("") + "</ul>" : "");
+    { label: t("CPU 与负载", "CPU & load"), value: esc(percent(cpu.pct)),
+      details: small("User " + percent(userPct) + " · Sys " + percent(systemPct) + " · IOwait " + percent(iowaitPct)) +
+        progress(cpu.pct, cpuTone, "CPU") + small("Load " + cpu.load.map(v => scalar(v, "", 2)).join(" / ")),
+      key: "cpu_pct", second: "cpu_iowait_pct", color: cpuTone },
+    { label: t("内存构成", "Memory composition"), value: esc(percent(mem?.pct)),
+      details: small(bytes(mem?.used) + " / " + bytes(mem?.total)) + memoryBar +
+        small(t("缓存 ", "Cache ") + bytes(mem?.cacheBytes) + " · Swap " + bytes(mem?.swapUsed) + " / " + bytes(mem?.swapTotal)),
+      key: "mem_pct", color: tone(mem?.pct, alerts.memory) },
+    { label: t("磁盘 I/O 与 RAID", "Disk I/O & RAID"), value: rates(diskIo.readBytesPerSec, diskIo.writeBytesPerSec),
+      valueClass: "nas-io-rates", action: tabButton(t("查看磁盘", "Disks"), "storage"),
+      details: small("IOPS " + scalar(iops, "", 1) + " · " +
+        t(m.disks.length + " 块物理盘", m.disks.length + " physical drives")) + (array ? raidBadge(t, array) : ""),
+      key: "disk_read_bps", second: "disk_write_bps", color: array?.degraded ? "danger" : "info" },
+    { label: t("温度与网络", "Temperature & network"), value: esc(scalar(temperature.primaryC, "°C", 1)),
+      details: (coreTemps.length ? '<div class="nas-core-temps">' + coreTemps.slice(0, 8).map(sensor =>
+        '<span class="nas-tag">C' + esc(sensor.label.match(/\d+/)?.[0]) + " " + esc(scalar(sensor.celsius, "°")) + "</span>").join("") +
+          "</div>" : "") + '<div class="nas-network">' + small(network.interfaces.join(", ")) + rates(network.rxBytesPerSec, network.txBytesPerSec) + "</div>",
+      key: "temp_c", color: tone(temperature.primaryC, alerts.temperature) },
+  ].map(card).join("") + "</div>";
 }
 
 function summaryCard(t, card) {
@@ -118,29 +141,19 @@ function shortcuts(t, data, group, checking) {
     "</section>";
 }
 
-function historyView(t, data, hours) {
-  const keys = [
-    ["cpu_pct", t("CPU 使用率", "CPU usage"), percent],
-    ["mem_pct", t("内存使用率", "Memory usage"), percent],
-    ["temp_c", t("CPU 温度", "CPU temperature"), n => scalar(n, "°C")],
-    ["rx_bps", t("网络吞吐 · 接收 / 发送", "Network throughput · RX / TX"), n => bytes(n, true), "tx_bps"],
-  ];
-  const field = (label, value) => "<div><dt>" + label + "</dt><dd>" + esc(value) + "</dd></div>";
-  const counts = data ? t(data.count + " 个分钟采样", data.count + " minute samples") : t("正在加载趋势…", "Loading trends…");
-  return '<section class="nas-section"><header class="nas-section-head"><div class="lm-segmented" aria-label="' +
-    t("时间范围", "Time range") + '">' + [1, 6, 24].map(value => '<button data-hour value="' + value +
-    '" type="button" aria-pressed="' + (value === hours) + '">' + value + t(" 小时", "h") + "</button>").join("") +
-    '</div><small class="nas-muted">' + counts + '</small></header><div class="lm-grid-2 nas-history">' +
-    keys.map(([key, label, format, second]) => {
-      const stat = data?.stats[key], other = second && data?.stats[second];
-      const display = name => format(stat?.[name]) + (second ? " / " + format(other?.[name]) : "");
-      return '<article class="lm-card"><header class="lm-card-head"><h2>' + label +
-        '</h2></header><dl class="nas-chart-stats">' + field(t("最近", "Latest"), display("current")) +
-        field(t("平均", "Average"), display("avg")) + field(t("峰值", "Peak"), display("max")) + '</dl>' +
-        (stat || other ? chart(data.points, key, { second, start: data.points[0]?.ts ?? data.since,
-          end: data.until, label, format, locale: t("zh-CN", "en") }) :
-          '<div class="nas-chart-empty">' + t("等待采样数据", "Waiting for samples") + "</div>") + "</article>";
-    }).join("") + "</div></section>";
+function hostStrip(t, overview) {
+  const m = overview?.metrics;
+  const state = m ? m.arrays.some(array => array.role === "data" && (array.degraded || array.health === "degraded")) ?
+    "danger" : status(m, overview.alerts) : "neutral";
+  const cpu = m?.cpu.model?.replaceAll("(R)", "").replace(/\s+@.*$/, "");
+  const cores = m?.cpu.cores;
+  const spec = [m?.host?.hostname, cpu && cpu + (cores ? " (" + cores + "C)" : ""),
+    m?.host?.kernel && "Linux " + m.host.kernel, m && uptime(m.uptimeSeconds, t)].filter(Boolean);
+  return '<header class="lm-page-head nas-host-head"><div><div class="nas-host-title"><h1 class="lm-title">' + title(t) +
+    '</h1><span class="nas-badge is-' + state + '">' + dot(state) + esc(overview?.node || "NAS") + "</span></div>" +
+    '<p class="lm-subtitle nas-host-spec">' + spec.map(item => "<span>" + esc(item) + "</span>").join("") + "</p></div>" +
+    '<div class="nas-host-actions">' + (m ? '<span class="nas-live">' + dot("ok") +
+      t("实时 · 10 秒", "Live · 10s") + "</span>" : "") + button(t("立即刷新", "Refresh"), "refresh") + "</div></header>";
 }
 
 export function mountPage(container, sdk) {
@@ -148,44 +161,50 @@ export function mountPage(container, sdk) {
   const root = document.createElement("section");
   root.className = "lm-page nas-page";
   container.append(root);
-  const tabs = ["overview", "history", "settings"];
-  let current = "overview", group = "", hours = 6, locale = localeOf(sdk);
+  const tabs = ["overview", "storage", "history", "settings"];
+  let current = "overview", group = "", trendWindow = "live", locale = localeOf(sdk);
   let overview, history, draft, notifyAvailable = false, feedback, checking = false, saving = false;
   let refreshNumber = 0, dialog;
   const t = (zh, en) => locale === "en" ? en : zh;
-  const tTabs = () => [t("总览", "Overview"), t("历史趋势", "History"), t("服务与告警", "Services & alerts")];
+  const tTabs = () => [t("总览", "Overview"), t("磁盘与存储", "Disks & storage"),
+    t("性能趋势", "Performance"), t("服务与告警", "Services & alerts")];
   const render = () => {
     if (sdk.signal.aborted) return;
     if (dialog?.open) return; // Avoid replacing controls while editing a modal.
     const standby = '<p class="lm-banner">' + t("正在等待 NAS 采样…", "Waiting for NAS metrics…") + "</p>";
-    const uptimeLabel = overview?.metrics ? uptime(overview.metrics.uptimeSeconds, t) : "";
+    const systemOpen = root.querySelector(".nas-system")?.open;
+    const scroll = [...root.querySelectorAll(".nas-table-wrap")].map(table => table.scrollLeft);
     let body;
     switch (current) {
-      case "history": body = historyView(t, history, hours); break;
+      case "storage": body = overview?.metrics ? storagePage(t, overview.metrics) : standby; break;
+      case "history": body = performanceView(t, history, trendWindow, overview?.alerts.temperature ?? 80); break;
       case "settings": body = draft ? settingsForm(t, draft, notifyAvailable, saving) : standby; break;
       default:
-        body = overview?.metrics ? metricCards(t, overview) + shortcuts(t, overview, group, checking) +
+        body = overview?.metrics ? metricCards(t, overview) + '<div class="nas-cockpit">' +
+          storageOverview(t, { ...overview.metrics, alerts: overview.alerts }) + '<div class="nas-cockpit-side">' +
           '<section class="nas-section"><header class="nas-section-head"><h2>' + t("Loom 插件状态", "Loom plugin status") +
-          "</h2></header>" + (overview.summaries.length ? '<div class="lm-grid-auto">' +
+          "</h2></header>" + (overview.summaries.length ? '<div class="nas-summary-grid">' +
           overview.summaries.map(card => summaryCard(t, card)).join("") + "</div>" :
-          '<p class="lm-banner">' + t("当前没有插件提供摘要。", "No plugin is providing a summary yet.") + "</p>") + "</section>" : standby;
+          '<p class="lm-banner">' + t("当前没有插件提供摘要。", "No plugin is providing a summary yet.") + "</p>") + "</section>" +
+          shortcuts(t, overview, group, checking) + "</div></div>" : standby;
     }
-    root.innerHTML = '<header class="lm-page-head"><div><h1 class="lm-title">' + title(t) + '</h1><p class="lm-subtitle">' +
-      esc([overview?.node || "NAS", uptimeLabel].filter(Boolean).join(" · ")) + "</p></div>" +
-      button(t("立即刷新", "Refresh"), "refresh") + "</header>" +
+    root.innerHTML = hostStrip(t, overview) +
       '<div class="lm-tabs" role="tablist" aria-label="' + title(t) + '">' + tTabs().map((label, i) =>
         '<button class="lm-tab" type="button" role="tab" id="nas-' + tabs[i] + '" aria-controls="nas-panel" aria-selected="' + (current === tabs[i]) +
         '" tabindex="' + (current === tabs[i] ? "0" : "-1") + '" data-tab value="' + tabs[i] + '">' + label + "</button>").join("") +
       '</div>' + (feedback ? '<p role="status" class="lm-banner is-' + feedback[0] + '">' + esc(t(...feedback.slice(1))) + "</p>" : "") +
       (overview?.historyFault ? '<p class="lm-banner is-warn">' + t("历史记录暂时无法写入。", "Historical samples could not be saved.") + "</p>" : "") +
       '<div id="nas-panel" role="tabpanel" aria-labelledby="nas-' + current + '">' + body + "</div>";
+    if (systemOpen) root.querySelector(".nas-system")?.setAttribute("open", "");
+    root.querySelectorAll(".nas-table-wrap").forEach((table, i) => { if (scroll[i]) table.scrollLeft = scroll[i]; });
+    if (current === "history") connectCharts(root, t, history, overview?.alerts.temperature ?? 80);
   };
   async function refresh({ settings = false } = {}) {
-    const seq = ++refreshNumber, tab = current, selected = hours;
+    const seq = ++refreshNumber, tab = current, selected = trendWindow;
     try {
       const [data, details] = await Promise.all([
         request(sdk, "/overview?locale=" + locale),
-        tab === "history" ? request(sdk, "/history?hours=" + selected) :
+        tab === "history" ? request(sdk, "/history?window=" + selected) :
           tab === "settings" && (settings || !draft) ? request(sdk, "/settings") : null,
       ]);
       if (sdk.signal.aborted || seq !== refreshNumber) return;
@@ -204,11 +223,13 @@ export function mountPage(container, sdk) {
     if (!form || !draft) return;
     const field = name => form.elements.namedItem(name);
     draft.node = field("node").value;
+    draft.hostName = field("hostName").value;
     draft.volumes = draft.volumes.map((_, i) => ({ label: field("volLabel" + i).value, path: field("volPath" + i).value }));
     draft.interval = Number(field("interval").value);
     for (const key of ["cpu", "memory", "disk", "temperature"]) draft.alerts[key] = Number(field(key).value);
     draft.alerts.enabled = field("alerts").checked;
     draft.alerts.services = field("serviceAlerts").checked;
+    draft.alerts.raid = field("raidAlerts").checked;
   }
   async function save() {
     syncDraft();
@@ -261,9 +282,10 @@ export function mountPage(container, sdk) {
     void save();
   });
   root.addEventListener("keydown", event => {
-    if (!event.target.matches("[data-tab]")) return;
+    if (!event.target.matches('[role="tab"]')) return;
     const index = tabs.indexOf(current);
-    const next = { ArrowLeft: tabs[(index + 2) % 3], ArrowRight: tabs[(index + 1) % 3], Home: tabs[0], End: tabs[2] }[event.key];
+    const next = { ArrowLeft: tabs[(index + tabs.length - 1) % tabs.length], ArrowRight: tabs[(index + 1) % tabs.length],
+      Home: tabs[0], End: tabs.at(-1) }[event.key];
     if (next) { event.preventDefault(); void go(next, true); }
   });
   root.addEventListener("click", async event => {
@@ -273,7 +295,7 @@ export function mountPage(container, sdk) {
     if ("navigate" in btn.dataset) return sdk.navigate(btn.value);
     if ("refresh" in btn.dataset) return refresh();
     if ("group" in btn.dataset) { group = btn.value; return render(); }
-    if ("hour" in btn.dataset) { hours = Number(btn.value); history = undefined; render(); return refresh(); }
+    if ("window" in btn.dataset) { trendWindow = btn.value; history = undefined; render(); return refresh(); }
     if ("check" in btn.dataset) {
       if (checking) return;
       checking = true; render();
@@ -299,6 +321,8 @@ export function mountPage(container, sdk) {
   const off = sdk.onLocaleChange(() => { syncDraft(); locale = localeOf(sdk); render(); void refresh(); });
   render();
   void refresh();
-  const timer = setInterval(() => { if (current !== "settings") void refresh(); }, 10_000);
+  const timer = setInterval(() => {
+    if (current !== "settings" && !root.querySelector(".nas-chart-surface:hover, .nas-chart-surface:focus")) void refresh();
+  }, 10_000);
   return () => { off(); clearInterval(timer); dialog?.close(); root.remove(); removeStyle(); };
 }

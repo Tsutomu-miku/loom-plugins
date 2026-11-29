@@ -16,7 +16,8 @@ export function settingsForm(t, draft, notifyAvailable, saving) {
   const section = (head, content) => '<section class="lm-card nas-setting">' + head + content + "</section>";
   const node = section(heading(t("节点与存储", "Node & storage"),
     button(t("+ 添加存储卷", "+ Add volume"), "vol-add", "", volumes.length >= 8)),
-  field(t("节点名称", "Node name"), "node", draft.node, "required maxlength=40") +
+  '<div class="lm-grid-2">' + field(t("节点名称", "Node name"), "node", draft.node, "required maxlength=40") +
+    field(t("NAS 主机名（可选）", "NAS hostname (optional)"), "hostName", draft.hostName, "maxlength=253") + "</div>" +
     '<div class="nas-config-rows">' + volumes.map((row, index) =>
       '<div class="nas-volume-row">' +
       field(t("显示名称", "Label"), "volLabel" + index, row.label, "maxlength=60") +
@@ -37,7 +38,8 @@ export function settingsForm(t, draft, notifyAvailable, saving) {
     '<p class="lm-banner is-' + (notifyAvailable ? "ok" : "warn") + '">' + (notifyAvailable ?
       t("通知服务已连接，告警按通知中心规则投递。", "Connected to notifications. Alerts follow the notification center rules.") :
       t("通知服务不可用。安装并启用通知中心后即可投递告警。", "Enable Notification Center to deliver alerts.")) + "</p>" +
-    check(t("启用阈值告警", "Enable threshold alerts"), "alerts", alerts.enabled) +
+    check(t("数据 RAID 阵列降级告警（错误级）", "Data RAID degradation alerts (error)"), "raidAlerts", alerts.raid) +
+    check(t("启用资源与服务阈值告警", "Enable resource and service threshold alerts"), "alerts", alerts.enabled) +
     '<div class="lm-grid-2">' +
       field("CPU (%)", "cpu", alerts.cpu, "type=number required min=1 max=100") +
       field(t("内存 (%)", "Memory (%)"), "memory", alerts.memory, "type=number required min=1 max=100") +

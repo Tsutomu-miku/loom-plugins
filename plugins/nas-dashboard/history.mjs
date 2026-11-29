@@ -1,14 +1,41 @@
 import { DatabaseSync } from "node:sqlite";
 
-export const metricKeys = ["cpu_pct", "mem_pct", "disk_pct", "temp_c", "load_1m", "rx_bps", "tx_bps"];
+const addedMetrics = ["cpu_iowait_pct", "disk_read_bps", "disk_write_bps"];
+export const metricKeys = ["cpu_pct", "mem_pct", "disk_pct", "temp_c", "load_1m", "rx_bps", "tx_bps", ...addedMetrics];
 const minute = 60_000;
 const day = 1440 * minute;
 
+export function summarizeHistory(points, window) {
+  const stats = Object.fromEntries(metricKeys.map(key => {
+    const values = points.filter(row => Number.isFinite(row[key]));
+    if (!values.length) return [key, null];
+    const max = values.reduce((peak, row) => row[key] > peak[key] ? row : peak);
+    return [key, {
+      min: Math.min(...values.map(row => row[key])), max: max[key], peakAt: max.ts,
+      avg: values.reduce((sum, row) => sum + row[key], 0) / values.length,
+      current: values.at(-1)[key],
+    }];
+  }));
+  return { ...window, stats, count: points.length, points: points.length > 360
+    ? points.filter((_, index) => index % Math.ceil(points.length / 359) === 0 || index === points.length - 1) : points };
+}
+
 export function openHistory(path) {
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA busy_timeout=2500;
-    CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, ${metricKeys.map(key => key + " REAL").join(", ")}) STRICT;`);
-  const write = db.prepare("INSERT OR IGNORE INTO samples VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  try {
+    db.exec(`PRAGMA busy_timeout=2500;
+      CREATE TABLE IF NOT EXISTS samples (ts INTEGER PRIMARY KEY, ${metricKeys.map(key => key + " REAL").join(", ")}) STRICT;
+      BEGIN IMMEDIATE;`);
+    const columns = new Set(db.prepare("PRAGMA table_info(samples)").all().map(column => column.name));
+    for (const name of addedMetrics) if (!columns.has(name)) db.exec("ALTER TABLE samples ADD COLUMN " + name + " REAL");
+    db.exec("COMMIT");
+  } catch (error) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    db.close();
+    throw error;
+  }
+  const fields = ["ts", ...metricKeys];
+  const write = db.prepare(`INSERT OR IGNORE INTO samples (${fields.join(", ")}) VALUES (${fields.map(() => "?").join(", ")})`);
   const trim = db.prepare("DELETE FROM samples WHERE ts <= ?");
   const select = db.prepare("SELECT * FROM samples WHERE ts > ? AND ts <= ? ORDER BY ts");
   return {
@@ -18,23 +45,8 @@ export function openHistory(path) {
       trim.run(bucket - day);
     },
     read(hours, now = Date.now()) {
-      const points = select.all(now - hours * 60 * minute, now);
-      const stats = Object.fromEntries(metricKeys.map(key => {
-        const values = points.filter(row => Number.isFinite(row[key]));
-        if (!values.length) return [key, null];
-        const max = values.reduce((peak, row) => row[key] > peak[key] ? row : peak);
-        return [key, {
-          min: Math.min(...values.map(row => row[key])), max: max[key], peakAt: max.ts,
-          avg: values.reduce((sum, row) => sum + row[key], 0) / values.length,
-          current: values.at(-1)[key],
-        }];
-      }));
-      return {
-        hours, count: points.length, since: now - hours * 60 * minute, until: now,
-        stats, points: points.length > 360
-          ? points.filter((_, index) => index % Math.ceil(points.length / 359) === 0 || index === points.length - 1)
-          : points,
-      };
+      const since = now - hours * 60 * minute;
+      return summarizeHistory(select.all(since, now), { hours, since, until: now });
     },
     close: () => db.close(),
   };

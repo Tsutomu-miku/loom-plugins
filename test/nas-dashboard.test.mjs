@@ -32,7 +32,8 @@ test("host metrics use deltas, available memory, the configured filesystem and C
   values.set("/proc/stat", "cpu 20 0 20 80 0 0 0 0");
   values.set("/proc/net/dev", "eth0: 500 0 0 0 0 0 0 0 800");
   const sample = collector.sample([{ path: "/data" }, { path: "/bad" }]);
-  assert.deepEqual(sample.cpu, { pct: 50, model: "Fixture CPU", cores: 1, load: [0.1, 0.2, 0.3] });
+  assert.deepEqual(sample.cpu, { pct: 50, model: "Fixture CPU", cores: 1, load: [0.1, 0.2, 0.3],
+    breakdown: { userPct: 50, systemPct: 0, iowaitPct: 0 } });
   assert.equal(sample.uptimeSeconds, 350);
   assert.equal(sample.memory.pct, 25);
   assert.equal(sample.memory.swapUsed, 2048);
@@ -112,7 +113,7 @@ test("alerts require two consecutive samples and persist cooldown", async () => 
   assert.equal(await reloaded.observe("cpu", true, send), true);
 });
 
-test("all three read actions expose real snapshot, allowed service targets and historical data", async () => {
+test("read actions expose the host snapshot, disks, services and historical data", async () => {
   const routes = new Map(), actions = new Map(), kv = new Map();
   let start, stop, primes = 0, probes = 0;
   const testTime = Date.now();
@@ -147,6 +148,8 @@ test("all three read actions expose real snapshot, allowed service targets and h
     assert.equal((await call("check_services")).data.online, 1);
     assert.equal(probes, 2);
     assert.equal((await call("history", { hours: 1 })).data.stats.disk_pct.avg, 60);
+    assert.equal((await call("history", { window: "live" })).data.count, 1);
+    assert.equal((await call("disks")).data.summary.diskCount, 0);
     const blocked = await routes.get("PUT /settings")({ body: { ...initial, services: [{ ...initial.services[0], url: "http://127.0.0.1/" }] } });
     assert.equal(blocked.status, 422);
     assert.deepEqual(kv.get("dashboard-settings"), initial);
