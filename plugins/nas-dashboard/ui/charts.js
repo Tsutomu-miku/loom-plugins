@@ -2,8 +2,8 @@ import { bytes, esc, percent, scalar } from "./format.js";
 
 function bounds(mini, wide) {
   const width = mini ? 240 : wide ? 1180 : 600;
-  return { width, height: mini ? 32 : 145, left: mini ? 0 : 68,
-    right: mini ? width : width - 12, top: mini ? 3 : 12, bottom: mini ? 31 : 120 };
+  return { width, height: mini ? 32 : 121, left: mini ? 0 : 68,
+    right: mini ? width : width - 12, top: mini ? 3 : 11, bottom: mini ? 31 : 96 };
 }
 const precision = n => n.toFixed(1);
 const line = (left, right, y, css) => '<line x1="' + left + '" x2="' + right + '" y1="' + precision(y) +

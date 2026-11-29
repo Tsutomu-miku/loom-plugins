@@ -196,6 +196,7 @@ circle.nas-series { fill: currentColor; }
 .nas-table-wrap { min-width: 0; overflow-x: auto; }
 .nas-drive-table, .nas-mount-table { font-size: 11px; }
 .nas-drive-table.is-compact td, .nas-drive-table.is-compact th { padding-inline: 6px; }
+.nas-drive-table td { padding-block: 4px; line-height: 1.27; }
 .nas-drive-table td, .nas-mount-table td { vertical-align: middle; }
 .nas-drive-table .nas-muted, .nas-mount-table .nas-muted { white-space: nowrap; font-size: 10px; }
 .nas-drive-table .nas-mono { white-space: nowrap; }
@@ -226,6 +227,10 @@ circle.nas-series { fill: currentColor; }
 .nas-system-grid { display: flex; flex-wrap: wrap; gap: 7px 16px; }
 .nas-empty { margin: 10px 0; }
 .nas-chart-card:last-child { grid-column: 1 / -1; }
+.nas-history { gap: 12px; }
+.nas-chart-card { padding: 11px 13px; }
+.nas-chart-card .lm-card-head { margin-bottom: 5px; }
+.nas-chart-card .nas-chart-stats { margin: 4px 0 3px; }
 .nas-chart-legend { display: flex; flex-wrap: wrap; gap: 3px 9px; color: var(--text-secondary); font-size: 10px; }
 .nas-chart-legend span::before { content: ""; display: inline-block; width: 12px; border-top: 2px solid var(--status-info-fg); vertical-align: middle; margin-right: 4px; }
 .nas-chart-legend .nas-alt-legend::before { border-top: 2px dashed var(--status-ok-fg); }
