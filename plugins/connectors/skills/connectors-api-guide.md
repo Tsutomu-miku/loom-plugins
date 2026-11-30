@@ -43,6 +43,18 @@ upstream state before deciding whether a retry is appropriate.
   `data.tv_count` and `data.episode_count`. `/api/v1/media/search` takes `title`
   and may require a user JWT even on a token-enabled server.
 
+### Search for a torrent and add the chosen download
+
+Configure MoviePilot with **Username and password (JWT)**. Call
+`connectors.moviepilot_search_torrents` with the keyword and use
+`connectors.moviepilot_torrent_details` to show the selected result's title,
+site, size and seeders. Use its `resourceId` with
+`connectors.moviepilot_add_download` after the user selects the result.
+Loom requires confirmation for the download. By default MoviePilot chooses
+the downloader and save path. If the result expires, search again. When
+MoviePilot asks for confirmation of unrecognized media, set
+`allowUnrecognized` only after the user confirms that choice.
+
 ### Retry one failed transfer
 
 Configure MoviePilot with **Username and password (JWT)** using a MoviePilot

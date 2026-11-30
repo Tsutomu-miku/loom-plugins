@@ -112,18 +112,55 @@ test("Bot persists native continuity and memory, switches engine, and serializes
   assert.equal((await f.action("list_sessions", {})).data.sessions.filter(item => item.source === "channel").length, 1);
 });
 
+test("the Bot starts authorized WeChat progress before the engine and groups the final reply", async t => {
+  const f = await fixture(t);
+  const steps = [];
+  f.services.set("weixin-progress", { start(event) {
+    assert.equal(event.conversationId, "owner");
+    steps.push("progress started");
+    return { runId: "fixture-progress", update: event => steps.push(event.phase),
+      finish: status => { if (!steps.includes("progress finished")) {
+        assert.equal(status, "completed");
+        steps.push("progress finished");
+      } } };
+  } });
+  const engine = { id: "codex", status: "ready" };
+  f.ctx.engines = { list: () => [engine], get: () => engine, async run(_engine, request) {
+    steps.push("engine");
+    request.onProgress({ phase: "start" });
+    return { ok: true, text: "Final" };
+  } };
+  f.ctx.channels.send = async (_id, message) => {
+    steps.push(message.runId);
+    assert.equal(message.text, "Final");
+    return { ok: true };
+  };
+  installBot(f.ctx);
+  await f.call("PUT/settings", { enabledChannels: ["weixin:test"], allowedSenders: ["owner"] });
+  f.handlers.get("channel.message.received")({ payload: { platform: "weixin", channelId: "weixin:test",
+    conversationId: "owner", senderId: "owner", text: "fixture", contextToken: "fixture-context" } });
+  for (let i = 0; i < 50 && steps.length < 5; i++) await pause(10);
+  assert.deepEqual(steps, ["progress started", "engine", "start", "progress finished", "fixture-progress"]);
+});
+
 test("missing memory degrades, and runner output captures only safe MCP metadata", async t => {
   const f = await fixture(t);
   installBot(f.ctx);
   assert.match((await f.action("send_message", { text: "/remember something" })).data.reply.content, /尚未启用/);
   const env = engineEnvironment({ PATH: "/bin", MULTICA_TOKEN: "secret", LOOM_ADMIN_TOKEN: "secret", NODE_OPTIONS: "secret" }, "/sandbox");
   assert.deepEqual(env, { PATH: "/bin", TMPDIR: "/sandbox", TMP: "/sandbox", TEMP: "/sandbox", NO_COLOR: "1" });
-  const { read, state } = createOutputReader("codex");
-  read(JSON.stringify({ type: "item.completed", item: { type: "mcp_tool_call", server: "loom", tool: "invoke_action",
+  const stages = [];
+  const { read, state } = createOutputReader("codex", event => stages.push(event));
+  read(JSON.stringify({ type: "item.started", item: { id: "item_1", type: "mcp_tool_call", server: "loom", tool: "invoke_action" } }));
+  read(JSON.stringify({ type: "item.completed", item: { id: "item_1", type: "mcp_tool_call", server: "loom", tool: "invoke_action",
     arguments: { fqn: "memory.remember", input: { secret: "not-retained" } },
     result: { content: [{ type: "text", text: JSON.stringify({ status: "pending_approval", run_id: "run_aabbccdd-8899-4123-aabb-001122334455" }) }] },
   } }));
   assert.equal(state.tools[0].status, "pending_approval");
+  assert.deepEqual(stages, [
+    { id: "item_1", tool: "invoke_action", phase: "start", status: undefined },
+    { id: "item_1", tool: "invoke_action", phase: "end", status: "blocked" },
+  ]);
   assert.doesNotMatch(JSON.stringify(state.tools), /not-retained/);
 });
 

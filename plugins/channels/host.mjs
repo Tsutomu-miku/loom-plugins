@@ -1,5 +1,5 @@
 // src/channels/channel-host.mjs
-import { randomBytes as randomBytes2, randomUUID as randomUUID2 } from "node:crypto";
+import { randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 // src/channels/transport.mjs
@@ -9,6 +9,7 @@ var DeliveryError = class extends Error {
 var qqApi = "https://api.sgroup.qq.com";
 var qqToken = "https://bots.qq.com/app/getAppAccessToken";
 var ilinkBase = "https://ilinkai.weixin.qq.com";
+var runIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 async function read(fetcher, url, { signal, timeout = 15e3, ...options } = {}) {
   const deadline = AbortSignal.timeout(timeout);
   let response;
@@ -92,6 +93,25 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
     { ...body, base_info },
     { ...options, headers: ilinkHeaders(target.token) }
   );
+  async function weixinItem(config, message, item, options) {
+    const target = message.conversationId || config.userId;
+    const context = message.contextToken || (target === config.userId ? config.context : void 0);
+    if (!config.token || !target || !context) throw new DeliveryError("weixin_activation_required");
+    const value = await ilinkPost("sendmessage", config, { msg: {
+      to_user_id: target,
+      from_user_id: "",
+      client_id: randomUUID(),
+      message_type: 2,
+      message_state: 2,
+      context_token: context,
+      ...runIdPattern.test(message.runId ?? "") && { run_id: message.runId },
+      item_list: [item]
+    } }, options);
+    if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
+    if (!value?.message_id && item.type === 1) throw new DeliveryError("weixin_delivery_unconfirmed");
+    if (!value?.message_id) return;
+    return String(value.message_id);
+  }
   async function qqAuth(config, signal) {
     const result = await post(fetcher, qqToken, { appId: config.appId, clientSecret: config.appSecret }, { signal });
     if (!result?.access_token) throw new DeliveryError("qq_auth_failed");
@@ -213,27 +233,24 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
     },
     listenQq,
     bindQq: (config, challenge, signal) => listenQq(config, void 0, signal, void 0, { challenge }),
+    weixinProgress(config, message, signal) {
+      const start = message.phase === "start";
+      const part = { tool_name: message.name, tool_call_id: message.id };
+      return weixinItem(config, message, {
+        type: start ? 11 : 12,
+        create_time_ms: Date.now(),
+        is_completed: !start,
+        ...start ? { tool_call_start_item: part } : {
+          tool_call_result_item: { ...part, status: ["completed", "failed", "blocked"].includes(message.status) ? message.status : "unknown" }
+        }
+      }, { signal, timeout: 2500 });
+    },
     async deliver({ type, config: c }, message, signal) {
       const opts = { signal };
       const text = [message.title, message.markdown || message.text || message.body, message.url].filter(Boolean).join("\n");
       switch (type) {
-        case "weixin-ilink": {
-          const target = message.conversationId || c.userId;
-          const context = message.contextToken || (target === c.userId ? c.context : void 0);
-          if (!c.token || !target || !context) throw new DeliveryError("weixin_activation_required");
-          const value = await ilinkPost("sendmessage", c, { msg: {
-            to_user_id: target,
-            from_user_id: "",
-            client_id: randomUUID(),
-            message_type: 2,
-            message_state: 2,
-            context_token: context,
-            item_list: [{ type: 1, text_item: { text } }]
-          } }, opts);
-          if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
-          if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
-          return String(value.message_id);
-        }
+        case "weixin-ilink":
+          return weixinItem(c, message, { type: 1, text_item: { text } }, opts);
         case "qq-bot": {
           const [type2, openid] = destination(message.conversationId, c.targetType, c.openid);
           if (!openid) throw new DeliveryError("qq_pairing_required");
@@ -341,6 +358,71 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
         default:
           throw new DeliveryError("unsupported_channel");
       }
+    }
+  };
+}
+
+// src/channels/weixin-progress.mjs
+import { randomUUID as randomUUID2 } from "node:crypto";
+var stages = {
+  catalog_list: ["\u67E5\u627E\u53EF\u7528\u80FD\u529B", "Finding available actions"],
+  describe_action: ["\u6838\u5BF9\u64CD\u4F5C\u53C2\u6570", "Checking action parameters"],
+  invoke_action: ["\u6267\u884C Loom \u64CD\u4F5C", "Running a Loom action"],
+  get_run: ["\u67E5\u8BE2\u6267\u884C\u7ED3\u679C", "Checking the result"],
+  list_runs: ["\u68C0\u67E5\u8FD0\u884C\u8BB0\u5F55", "Checking execution history"]
+};
+function openWeixinProgress(send, locale, signal) {
+  const runId = randomUUID2(), initialId = randomUUID2();
+  const initial = locale === "en" ? "Working on your request" : "\u5DF2\u63A5\u6536\uFF0C\u6B63\u5728\u5904\u7406";
+  const pending = [], known = /* @__PURE__ */ new Map();
+  let current, stopped = false, failures = 0, initialSent = false;
+  function drain() {
+    if (current || stopped || signal.aborted || failures >= 3 || !pending.length) return;
+    const update = pending.shift();
+    current = Promise.resolve().then(() => send({ ...update, runId })).then(() => {
+      failures = 0;
+      if (update.id === initialId) initialSent = true;
+    }, () => {
+      failures++;
+    }).finally(() => {
+      current = void 0;
+      drain();
+    });
+  }
+  function enqueue(update) {
+    if (pending.length === 6) pending.shift();
+    pending.push(update);
+    drain();
+  }
+  enqueue({ id: initialId, name: initial, phase: "start" });
+  return {
+    runId,
+    update(event) {
+      if (stopped || signal.aborted || failures >= 3 || !/^[\w:.-]{1,100}$/.test(event?.id ?? "")) return;
+      const labels = stages[event.tool];
+      if (!Array.isArray(labels)) return;
+      const name = labels[locale === "en" ? 1 : 0];
+      if (event.phase === "start" && !known.has(event.id) && known.size < 24) {
+        const id = randomUUID2();
+        known.set(event.id, id);
+        enqueue({ id, name, phase: "start" });
+      } else if (event.phase === "end" && known.get(event.id)) {
+        const id = known.get(event.id);
+        known.set(event.id, null);
+        enqueue({ id, name, phase: "end", status: event.status });
+      }
+    },
+    async finish(status) {
+      if (stopped) return;
+      stopped = true;
+      const latest = pending.pop();
+      pending.length = 0;
+      const deadline = AbortSignal.timeout(3500);
+      const flush = (update) => deadline.aborted || signal.aborted || failures >= 3 ? void 0 : Promise.resolve().then(() => send({ ...update, runId }, deadline)).catch(() => {
+      });
+      await current;
+      if (latest) await flush(latest);
+      if (initialSent) await flush({ id: initialId, name: initial, phase: "end", status });
     }
   };
 }
@@ -617,7 +699,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     if (receive2 && body.enabled && body.type === "qq-bot" && accounts().some(
       (account) => account.id !== previous?.id && account.enabled && account.receive && account.type === "qq-bot" && account.config.appId === config.appId
     )) throw new DeliveryError("duplicate_qq_listener");
-    return write({ ...previous, id: previous?.id ?? randomUUID2(), type: body.type, name: body.name.trim(), enabled: body.enabled, receive: receive2, config });
+    return write({ ...previous, id: previous?.id ?? randomUUID3(), type: body.type, name: body.name.trim(), enabled: body.enabled, receive: receive2, config });
   }
   route("GET", "/settings", () => ({ channels: accounts().map(publicAccount) }));
   route("POST", "/channels", ({ body }) => {
@@ -795,6 +877,26 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     }
   });
   return {
+    progress(inbound, { locale, signal } = {}) {
+      if (platform !== "weixin" || !transport.weixinProgress || !inbound?.channelId?.startsWith("weixin:") || typeof inbound.conversationId !== "string") return;
+      const id = inbound.channelId.slice(7);
+      const account = read2(id);
+      if (account?.type !== "weixin-ilink" || !account.enabled || !account.receive || !account.config.token) return;
+      const { conversationId } = inbound;
+      const stored = account.contexts?.find((item) => item.id === conversationId)?.token ?? (account.config.userId === conversationId ? account.config.context : void 0);
+      if (!stored || inbound.contextToken && inbound.contextToken !== stored) return;
+      const stop = scoped(signal);
+      return openWeixinProgress((update, deadline) => {
+        const current = read2(id);
+        if (!current?.enabled || !current.receive || current.config.token !== account.config.token)
+          throw new DeliveryError("channel_not_found");
+        return transport.weixinProgress(
+          current.config,
+          { ...update, conversationId, contextToken: stored },
+          deadline ? AbortSignal.any([stop, deadline]) : stop
+        );
+      }, locale, stop);
+    },
     list() {
       return accounts().map((account) => {
         const id = advertised(account.id);
@@ -845,6 +947,7 @@ function installChannels(ctx, transport) {
     platform,
     installChannelProvider(ctx, platform, transport, "/" + platform)
   ]));
+  ctx.provideService("weixin-progress", { start: (inbound, options) => platforms.get("weixin").progress(inbound, options) });
   const channel = { type: "string", pattern: "^(weixin|qq|webhook):[a-z0-9-]+$" };
   const schema = (properties, required = []) => ({
     type: "object",

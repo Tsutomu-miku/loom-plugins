@@ -37,7 +37,7 @@ export async function apply(ctx) {
         const outcome = await runEngine({
           root: ctx.dataDir, workdir: request.workdir, engine, prompt: request.prompt, model: request.model,
           reasoningEffort: request.reasoningEffort, nativeId: request.nativeSessionId, bridge: request.mcpBridge,
-          disabled, signal: request.signal,
+          disabled, signal: request.signal, onProgress: request.onProgress,
         });
         if (!outcome.error) credentialError = undefined;
         else if (/(?:credential_required|authentication_required)$/.test(outcome.error)) credentialError = outcome.error;

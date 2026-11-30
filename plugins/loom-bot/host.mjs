@@ -262,6 +262,7 @@ export function installBot(ctx) {
       const controller = new AbortController();
       controllers.set(id, controller);
       const signal = AbortSignal.any([controller.signal, shutdown.signal, AbortSignal.timeout(180000), ...externalSignal ? [externalSignal] : []]);
+      let progress;
       try {
         signal.throwIfAborted();
         if ([defaultTitle("en"), defaultTitle("zh-CN")].includes(session.title) && !text.startsWith("/")) {
@@ -270,9 +271,10 @@ export function installBot(ctx) {
         }
         async function deliver(reply) {
           if (inbound && !shutdown.signal.aborted) {
+            await progress?.finish(reply.error_code ? "failed" : "completed");
             const result = await ctx.channels.send(inbound.channelId, {
               text: reply.content.slice(0, 4000), conversationId: inbound.conversationId,
-              replyTo: inbound.messageId, contextToken: inbound.contextToken,
+              replyTo: inbound.messageId, contextToken: inbound.contextToken, ...(progress && { runId: progress.runId }),
             });
             note(inbound.channelId, result.ok ? "reply" : "sendError", result.ok ? undefined : safeCode(result.error, "channel_send_failed"));
           }
@@ -284,6 +286,10 @@ export function installBot(ctx) {
         const registered = selectedEngine(session.engine) ?? selectedEngine(config.engine);
         let outcome = { ok: false, text: "", errorCode: "engine_unavailable" };
         if (registered) {
+          if (inbound?.platform === "weixin") {
+            try { progress = ctx.getService("weixin-progress")?.start(inbound, { locale: session.locale, signal }); }
+            catch { /* Progress failure does not interrupt the reply. */ }
+          }
           if (session.engine !== registered.id) {
             session.engine = registered.id;
             session.native_id = null;
@@ -299,7 +305,7 @@ export function installBot(ctx) {
             outcome = await ctx.engines.run(session.engine, {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
               prompt: await promptFor(session, user, config), model: model || undefined, mcpBridge: bridge,
-              sandbox: "read-only", signal,
+              sandbox: "read-only", signal, ...(progress && { onProgress: progress.update }),
             });
           } finally { bridge?.dispose(); }
         }
@@ -317,7 +323,10 @@ export function installBot(ctx) {
         if (!errorCode && chat().messages(id, Math.max(session.context_after, session.extracted_after), 16).length === 16)
           await summarize(session).catch(() => { if (inbound) note(inbound.channelId, "memoryError", "memory_unavailable"); });
         return await deliver(assistant);
-      } finally { controllers.delete(id); }
+      } finally {
+        await progress?.finish("failed");
+        controllers.delete(id);
+      }
     });
   }
 
