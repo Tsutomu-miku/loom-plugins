@@ -41,8 +41,15 @@ export function openHistory(path) {
   return {
     save(point) {
       const bucket = Math.floor(point.ts / minute) * minute;
-      write.run(bucket, ...metricKeys.map(key => point[key] ?? null));
-      trim.run(bucket - day);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        write.run(bucket, ...metricKeys.map(key => point[key] ?? null));
+        trim.run(bucket - day);
+        db.exec("COMMIT");
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
     },
     read(hours, now = Date.now()) {
       const since = now - hours * 60 * minute;

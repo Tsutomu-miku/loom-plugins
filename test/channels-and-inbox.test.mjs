@@ -154,6 +154,34 @@ test("iLink stores reply context, QQ Gateway emits inbound, and OneBot has a per
   assert.doesNotMatch(JSON.stringify((await weixin.call("GET/settings")).body),/wx-context|fixture-private/);
 });
 
+test("iLink skips unchanged empty polls and persists a new cursor once", async t => {
+  const world = fixture(), provider = world.plugin("channel-weixin");
+  const key = "channel:fixture";
+  provider.ctx.kv.set(key, { id: "fixture", name: "WeChat", type: "weixin-ilink", enabled: true, receive: true,
+    config: { token: "fixture-token", cursor: "initial" } });
+  const set = provider.ctx.kv.set;
+  const writes = [];
+  provider.ctx.kv.set = (name, value) => {
+    if (name === key) writes.push(value.config.cursor);
+    return set(name, value);
+  };
+  let polls = 0;
+  let reached;
+  const finished = new Promise(resolve => { reached = resolve; });
+  installChannelProvider(provider.ctx, "weixin", {
+    async receiveWeixin(config, signal) {
+      if (++polls === 1) return { cursor: config.cursor, messages: [] };
+      if (polls === 2) return { cursor: "advanced", messages: [] };
+      reached();
+      await delay(60_000, undefined, { signal });
+    },
+  });
+  t.after(() => provider.close());
+  provider.start();
+  await finished;
+  assert.deepEqual(writes, ["advanced"]);
+});
+
 test("legacy migration keeps account IDs, receipts and quiet settings and can be rerun", () => {
   const world=fixture(), old=world.store("notifier");
   old.set("channel:wechat-existing",{id:"wechat-existing",type:"weixin-ilink",name:"wx",enabled:true,config:{token:"fixture-private"}});

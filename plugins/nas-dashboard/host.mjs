@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { statfsSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { createCollector, toPoint } from "./collector.mjs";
+import { toPoint } from "./collector.mjs";
 import { isDataRaidDegraded, storageSummary } from "./disks.mjs";
-import { createAlertTracker, openHistory, summarizeHistory } from "./history.mjs";
+import { createAlertTracker, summarizeHistory } from "./history.mjs";
 import { checkService, serviceUrl } from "./probe.mjs";
+import { openTelemetry } from "./telemetry.mjs";
 
 const settingsKey = "dashboard-settings";
 const route = "/p/nas-dashboard";
@@ -60,8 +61,9 @@ function cleanSettings(value, statfs, previous) {
 }
 
 export function apply(ctx, {
-  collector = createCollector(), probe = checkService, now = Date.now, statfs = statfsSync,
+  probe = checkService, now = Date.now, statfs = statfsSync,
   historyPath = join(ctx.dataDir, "metrics.sqlite"),
+  telemetryStore = openTelemetry(historyPath),
 } = {}) {
   const saved = ctx.kv.get(settingsKey);
   let settings = { ...defaultSettings, ...saved, alerts: { ...defaultSettings.alerts, ...saved?.alerts } };
@@ -69,8 +71,7 @@ export function apply(ctx, {
   let generation = 0;
   const serviceStates = new Map();
   const stop = new AbortController();
-  let history, historyFault = false, historyBucket;
-  const store = () => history ??= openHistory(historyPath);
+  let historyFault = false, sampling = false;
   const delivered = Object.assign(Object.create(null), ctx.kv.get("alert-last-sent"));
   const tracker = createAlertTracker(delivered, now);
   let watchedArrays = new Set();
@@ -101,15 +102,22 @@ export function apply(ctx, {
       // Delivery can be retried after the next sample without marking it sent.
     }
   }
-  function sample() {
-    snapshot = collector.sample(settings.volumes);
+  async function sample() {
+    if (sampling || stop.signal.aborted) return;
+    sampling = true;
+    try {
+      const result = await telemetryStore.sample(settings.volumes);
+      if (stop.signal.aborted) return;
+      snapshot = result.snapshot;
+      historyFault = result.historyFault;
+    } catch {
+      historyFault = true;
+      return;
+    } finally {
+      sampling = false;
+    }
     const point = toPoint(snapshot);
     samples = [...samples.slice(-59), point];
-    const bucket = Math.floor(point.ts / 60000);
-    if (historyBucket !== bucket) {
-      try { store().save(point); historyBucket = bucket; historyFault = false; }
-      catch { historyFault = true; }
-    }
     const check = (key, threshold, value, detail) => void observe(key,
       typeof value === "number" && value >= settings.alerts[threshold],
       settings.node + " · " + level[threshold],
@@ -175,19 +183,17 @@ export function apply(ctx, {
     metrics: snapshot && { ts: snapshot.ts, cpu: snapshot.cpu, memory: snapshot.memory,
       volumes: snapshot.volumes, temperature: snapshot.temperature },
   });
-  const historyWindow = ({ hours, window } = {}) => {
+  const historyWindow = async ({ hours, window } = {}) => {
     const at = now();
     if (window === "live") return summarizeHistory(samples, { window, since: at - 600_000, until: at });
     const amount = ["1h", "6h", "24h"].includes(window) ? Number.parseInt(window, 10) : safeHours(Number(hours));
-    return { ...store().read(amount, at), window: amount + "h" };
+    return { ...await telemetryStore.read(amount, at), window: amount + "h" };
   };
 
   ctx.onActivate(() => {
-    try { store(); } catch { historyFault = true; }
-    collector.prime();
     initial = setTimeout(() => {
       if (stop.signal.aborted) return;
-      sample();
+      void sample();
       timer = setInterval(sample, 10_000);
       timer.unref();
     }, 150);
@@ -200,8 +206,7 @@ export function apply(ctx, {
     clearTimeout(initial);
     clearInterval(timer);
     clearTimeout(probeTimer);
-    await inflight;
-    history?.close();
+    await Promise.all([inflight, telemetryStore.close()]);
   });
 
   ctx.registerAction({
@@ -225,7 +230,7 @@ export function apply(ctx, {
     id: "history", name: "查询 NAS 历史趋势", description: "读取过去最多 24 小时的采样与聚合统计。", risk: "read",
     input_schema: schema({ hours: { type: "integer", minimum: 1, maximum: 24 },
       window: { enum: ["live", "1h", "6h", "24h"] } }),
-    handler({ input }) { return result("nas_history", historyWindow(input)); },
+    async handler({ input }) { return result("nas_history", await historyWindow(input)); },
   });
   const register = (method, path, handle) => ctx.registerRoute({
     method, path, auth: "admin",
