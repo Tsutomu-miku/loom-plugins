@@ -1,5 +1,12 @@
 {
   "name": "loom-plugins",
+  "description": "Official plugin monorepo for the Loom workbench (dashboard, Docker manager, connectors, channels, memory, AI engines, bot, subscriptions)",
+  "license": "MIT",
+  "homepage": "https://github.com/Tsutomu-miku/loom-plugins",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Tsutomu-miku/loom-plugins.git"
+  },
   "private": true,
   "type": "module",
   "scripts": {

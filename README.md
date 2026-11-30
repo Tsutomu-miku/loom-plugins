@@ -1,27 +1,88 @@
-# Loom 个人插件
+# Loom Plugins
 
-每个 `plugins/<id>/` 目录包含完整可安装包。在 Loom 的插件管理页粘贴仓库地址并勾选所需插件。
+> **[Loom](https://github.com/Tsutomu-miku/loom) 官方生态插件单仓** — 涵盖主机看板、Docker 运维、外部服务连接器、多渠道双向消息、长期记忆、AI 引擎与对话机器人，支持在 Loom 控制台粘贴 GitHub 链接按需一键安装。
 
-| 插件 | 用途 |
-| --- | --- |
-| `docker-manager` | 检查和更新 Compose 与独立容器镜像 |
-| `nas-dashboard` | 实时查看 NAS 指标、24 小时趋势、服务探活与插件摘要 |
-| `connectors` | 接入 qBittorrent、Jellyfin、Mihomo、MoviePilot 与声明式 HTTP，将状态和常用动作提供给 NAS 看板及 Loom MCP |
-| `subscriptions` | 管理订阅和续费 |
-| `notification-center` | 网页收件箱、顶栏铃铛、分类聚合与外部投递规则 |
-| `channels` | 微信 iLink、QQ Bot / OneBot 与 Webhook 统一收发 |
-| `ai-engines` | 本机 AI 引擎、模型目录与隔离执行 |
-| `memory` | Markdown 核心记忆、情景日志与中文全文检索 |
-| `loom-bot` | Codex / DSH 连续对话、渠道接管与受控 Loom MCP |
+[![Loom](https://img.shields.io/badge/For-Loom%20Workbench-4F46E5)](https://github.com/Tsutomu-miku/loom)
+[![Node.js 24](https://img.shields.io/badge/Node.js-24.x-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-通知中心可独立安装。通信渠道允许多个提供方同时注册，可通过 `ctx.channels.send()` 调用，并通过 `channel.message.received` 订阅入站消息。
+---
 
-微信 iLink 配对后，可以发送一条聊天消息激活会话。启用入站接收时，渠道会提取回复所需的上下文令牌。QQ 官方 Bot 的主动投递受权限、配额和近期互动限制。OneBot 的事件上报需要配置相同的独立签名密钥，地址在账号配置页显示。[微信 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md) · [QQ 通道](https://github.com/openclaw/openclaw/blob/main/docs/channels/qqbot.md) · [OneBot 签名规范](https://github.com/botuniverse/onebot-11/blob/master/communication/http-post.md)
+## 一键安装
 
-`scripts/migrate-notifier.mjs` 可在旧 Loom 工作台停止后，从现有加密 KV 迁移账号、偏好与投递回执。调用方负责备份数据库，并在事务中传入同一数据库的分区 KV。迁移默认关闭新增的入站监听，原始数据保留以便核对。
+在 Loom Web 控制台打开 **「插件管理」**（`/plugins`）→ 选择目标设备（本机或任意在线 `loom node`）→ 点击 **「+ 添加插件」** → 粘贴本仓库地址即可预览并勾选安装：
 
-旧的三个渠道插件可用 `scripts/migrate-channels.mjs` 在停服后迁移加密 KV。保留渠道 ID、账号配置与通知规则。OneBot 上报地址可在统一渠道的 QQ 页面查看。
+```text
+https://github.com/Tsutomu-miku/loom-plugins
+```
 
-Loom Bot 使用 Debian 环境中的 `codex` 或 `dsh`。DSH 从工作台进程读取 `DEEPSEEK_API_KEY`，在 Bot 的私有目录保存会话。MCP 通过运行期配置挂载。[DeepSeek Harness MCP 客户端](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-client/README.md)
+也可以直接粘贴单个插件子目录链接（例如 `https://github.com/Tsutomu-miku/loom-plugins/tree/main/plugins/nas-dashboard`）。
 
-使用 Node 24 运行 `npm ci`、`npm run build` 和 `npm test`。统一渠道的安装目录包含构建后的宿主与界面，源代码在 `src/channels/`。
+---
+
+## 插件列表
+
+每个 `plugins/<id>/` 目录均为独立完整的可安装插件包：
+
+| 插件 | 目录 | 核心能力 |
+| --- | --- | --- |
+| **主机看板** | `plugins/nas-dashboard` | 实时 CPU / 多段内存 / 物理磁盘与 RAID 阵列拓扑、逐盘 I/O、24 小时趋势、服务探活与跨设备插件摘要聚合 |
+| **Docker 更新管理** | `plugins/docker-manager` | 统一检查 Compose 与独立容器镜像更新、代理拉取升级与旧版安全回滚（配合独立受控代理容器） |
+| **外部服务连接器** | `plugins/connectors` | 统一连接 qBittorrent、Jellyfin、Mihomo、MoviePilot 与通用声明式 HTTP；提供全量受控只读查询与三档受控写通道，自动同步到看板与 MCP |
+| **通信渠道** | `plugins/channels` | 微信 iLink、QQ Bot / OneBot 与 Webhook 统一双向收发注册表（`ctx.channels` + `channel.message.received`） |
+| **通知中心** | `plugins/notification-center` | 网页收件箱、顶栏铃铛、分类聚合、去重与外部渠道投递规则 |
+| **AI 执行引擎** | `plugins/ai-engines` | 统一接入主机上的 AI CLI 引擎（如 Codex / DSH），支持动态拉取模型目录、推理档位与隔离运行 |
+| **长期记忆** | `plugins/memory` | Markdown 核心记忆（`USER.md` / `MEMORY.md`）、每日情景日志与中文全文检索 |
+| **Loom Bot** | `plugins/loom-bot` | 串联 AI 引擎、长期记忆与双向渠道的连续对话机器人，通过受控 MCP 安全调用全平台能力 |
+| **订阅管理** | `plugins/subscriptions` | 个人订阅账单、续费周期与提醒管理 |
+
+---
+
+## 插件协作关系
+
+```mermaid
+flowchart LR
+  Channels["channels\n(微信 / QQ / Webhook)"] <--> Bot["loom-bot\n(连续对话 & 渠道接管)"]
+  Channels <-- "投递" --> Notif["notification-center\n(收件箱 & 路由)"]
+  Engines["ai-engines\n(Codex / DSH)"] --> Bot
+  Memory["memory\n(长期记忆 & 检索)"] <--> Bot
+  Bot -- "受控 MCP" --> Connectors["connectors\n(qBit / Jellyfin / Mihomo / MoviePilot)"]
+  Bot -- "受控 MCP" --> Docker["docker-manager"]
+  Connectors -- "Summary Card" --> Dash["nas-dashboard\n(主机 & 全平台态势看板)"]
+  Docker -- "Summary Card" --> Dash
+  Notif -- "Summary Card" --> Dash
+```
+
+---
+
+## 配置与迁移说明
+
+- **通信渠道（`channels`）**：
+  - 微信 iLink 扫码配对后，发送一条聊天消息即可激活会话上下文；开启入站接收后可由 `loom-bot` 直接接管对话。
+  - QQ 官方 Bot 主动投递受平台权限与配额约束；OneBot 事件上报需配置一致的独立签名密钥，上报路径可在账号配置页查看。
+  - 参考协议：[微信 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md) · [QQ 通道](https://github.com/openclaw/openclaw/blob/main/docs/channels/qqbot.md) · [OneBot 签名规范](https://github.com/botuniverse/onebot-11/blob/master/communication/http-post.md)
+- **AI 引擎与 Bot（`ai-engines` / `loom-bot`）**：
+  - 默认检测宿主运行环境中的 `codex` / `dsh` 等 CLI；DSH 从控制面环境读取 `DEEPSEEK_API_KEY`，会话保存在插件独立数据目录，MCP 按次通过运行期桥接挂载。
+- **历史数据迁移脚本**：
+  - `scripts/migrate-notifier.mjs` 与 `scripts/migrate-channels.mjs` 可在停服备份 SQLite 后，将早期独立通知/渠道插件的加密 KV 数据无损迁移至新版 `notification-center` 与 `channels`。
+
+---
+
+## 本地开发与测试
+
+需要 **Node.js 24**：
+
+```bash
+npm ci
+npm run build
+npm run lint
+npm test
+```
+
+> 仓库目录说明：`src/` 存放需打包的插件源码（如 `src/channels/`），`scripts/build.mjs` 将产物同步至 `plugins/<id>/` 以便 Loom 直接通过 GitHub 链接零构建热装。
+
+---
+
+## 开源协议
+
+本项目基于 **[MIT License](LICENSE)** 开源。
