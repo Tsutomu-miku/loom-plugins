@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createTransport, DeliveryError, ilinkBase, trustedIlink } from "./transport.mjs";
+import { openWeixinProgress } from "./weixin-progress.mjs";
 
 export const providers = {
   weixin: ["weixin-ilink"],
@@ -440,6 +441,25 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     },
   });
   return {
+    progress(inbound, { locale, signal } = {}) {
+      if (platform !== "weixin" || !transport.weixinProgress ||
+          !inbound?.channelId?.startsWith("weixin:") || typeof inbound.conversationId !== "string") return;
+      const id = inbound.channelId.slice(7);
+      const account = read(id);
+      if (account?.type !== "weixin-ilink" || !account.enabled || !account.receive || !account.config.token) return;
+      const { conversationId } = inbound;
+      const stored = account.contexts?.find(item => item.id === conversationId)?.token ??
+        (account.config.userId === conversationId ? account.config.context : undefined);
+      if (!stored || inbound.contextToken && inbound.contextToken !== stored) return;
+      const stop = scoped(signal);
+      return openWeixinProgress((update, deadline) => {
+        const current = read(id);
+        if (!current?.enabled || !current.receive || current.config.token !== account.config.token)
+          throw new DeliveryError("channel_not_found");
+        return transport.weixinProgress(current.config, { ...update, conversationId, contextToken: stored },
+          deadline ? AbortSignal.any([stop, deadline]) : stop);
+      }, locale, stop);
+    },
     list() {
       return accounts().map(account => {
         const id = advertised(account.id);

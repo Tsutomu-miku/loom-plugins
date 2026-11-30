@@ -183,7 +183,7 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     if (id) {
       const entry = get(id);
       if (!entry.record.enabled || driver && entry.record.driver !== driver) throw new ConnectorError("connector_not_available");
-      if (risk === "write" && !entry.record.allowWrites) throw new ConnectorError("write_disabled");
+      if (risk !== "read" && !entry.record.allowWrites) throw new ConnectorError("write_disabled");
       return entry;
     }
     const choices = [...pool.values()].filter(entry => entry.record.enabled &&
@@ -192,7 +192,7 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     if (!choices.length) throw new ConnectorError("connector_not_available");
     if (choices.length > 1) throw new ConnectorError("connector_id_required", undefined,
       choices.map(({ record }) => ({ id: record.id, name: record.name })));
-    if (risk === "write" && !choices[0].record.allowWrites) throw new ConnectorError("write_disabled");
+    if (risk !== "read" && !choices[0].record.allowWrites) throw new ConnectorError("write_disabled");
     return choices[0];
   }
 
@@ -211,9 +211,10 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     risk: "read", input_schema: { type: "object", additionalProperties: false },
     handler() { return { ok: true, summary: "connectors_list", data: { connectors: all(false) } }; },
   });
-  for (const { id, driver, risk, name, description, input_schema, timeout_seconds } of definitions) ctx.registerAction({
-    id, risk, name, description, input_schema, timeout_seconds: timeout_seconds ?? (["mihomo_test_delay", "query"].includes(id) ? 20 : 15),
-    async handler({ input }, { signal }) {
+  for (const { id, driver, risk, name, description, input_schema, timeout_seconds, supports_dry_run } of definitions) ctx.registerAction({
+    id, risk, name, description, input_schema, supports_dry_run,
+    timeout_seconds: timeout_seconds ?? (["mihomo_test_delay", "query"].includes(id) ? 20 : 15),
+    async handler({ input, dry_run }, { signal }) {
       try {
         if (id === "mutate") {
           const data = await mutate(input.connectorId, input, signal);
@@ -225,8 +226,8 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
         const scrub = data => sanitize(data, entry, true);
         const data = id === "query" ? await runQuery(entry, input, stop, scrub) :
           ["http_read", "http_write"].includes(id) ? await runEndpoint(entry, risk, input, stop, scrub) :
-          scrub(await entry.driver.actions[id](input, stop));
-        if (risk === "write") entry.card = undefined;
+          scrub(await entry.driver.actions[id](input, stop, { dryRun: dry_run }));
+        if (risk !== "read" && !dry_run) entry.card = undefined;
         return { ok: true, summary: id, data };
       } catch (error) {
         return { ok: false, summary: safeCode(error), data: sanitize({ candidates: error instanceof ConnectorError ? error.details : undefined }) };

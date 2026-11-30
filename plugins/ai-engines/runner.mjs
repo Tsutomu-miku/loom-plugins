@@ -71,9 +71,18 @@ function parseJson(value) {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 
-export function createOutputReader(engine) {
+export function createOutputReader(engine, onProgress) {
   const state = { text: "", nativeId: null, tools: [], complete: false, error: undefined };
   const calls = new Map();
+  function progress(id, tool, phase, status) {
+    if (!toolNames.has(tool) || typeof id !== "string") return;
+    try { onProgress?.({ id, tool, phase, status }); }
+    catch { /* A progress subscriber must not disturb execution. */ }
+  }
+  function toolStatus(value, failed) {
+    const result = parseJson(value);
+    return failed || result?.ok === false ? "failed" : result?.status === "pending_approval" ? "blocked" : "completed";
+  }
   function action(tool, input, result) {
     const fqn = input?.fqn;
     if (!toolNames.has(tool) || (tool === "invoke_action" && (typeof fqn !== "string" || !fqnPattern.test(fqn)))) return;
@@ -94,10 +103,13 @@ export function createOutputReader(engine) {
       if (event.type === "thread.started" && sessionId.test(event.thread_id ?? "")) state.nativeId = event.thread_id;
       if (event.type === "turn.completed") state.complete = true;
       if (event.type === "item.completed" && item?.type === "agent_message") state.text = String(item.text ?? "");
+      if (event.type === "item.started" && item?.type === "mcp_tool_call" && item.server === "loom")
+        progress(item.id, item.tool, "start");
       if (event.type === "item.completed" && item?.type === "mcp_tool_call" && item.server === "loom") {
         const value = item.result?.structuredContent ?? item.result?.structured_content ??
           item.result?.content?.find(block => block.type === "text")?.text;
         action(item.tool, parseJson(item.arguments), value);
+        progress(item.id, item.tool, "end", toolStatus(value, item.error || item.status === "failed"));
       }
       if (event.type === "turn.failed" || event.type === "error") {
         const message = event.error?.message ?? event.message ?? "";
@@ -109,17 +121,21 @@ export function createOutputReader(engine) {
     if (event.type === "session" && sessionId.test(event.sessionId ?? "")) state.nativeId = event.sessionId;
     if (event.type === "final") { state.text = String(event.text ?? ""); state.complete = true; }
     if (event.type === "error") state.error = /credential|api.?key/i.test(JSON.stringify(event)) ? "dsh_credential_required" : "dsh_failed";
-    if (event.type === "tool_call" && event.tool?.startsWith("mcp__loom__") && calls.size < 200) calls.set(event.callId, event);
+    if (event.type === "tool_call" && event.tool?.startsWith("mcp__loom__") && calls.size < 200) {
+      calls.set(event.callId, event);
+      progress(event.callId, event.tool.slice(11), "start");
+    }
     if (event.type === "tool_result" && calls.has(event.callId)) {
       const call = calls.get(event.callId);
       calls.delete(event.callId);
       action(call.tool.slice(11), parseJson(call.input), event.result);
+      progress(event.callId, call.tool.slice(11), "end", toolStatus(event.result, event.isError));
     }
   }
   return { state, read };
 }
 
-export async function runEngine({ root, workdir, engine, prompt, nativeId, model, reasoningEffort, disabled, bridge, signal, launch = spawn }) {
+export async function runEngine({ root, workdir, engine, prompt, nativeId, model, reasoningEffort, disabled, bridge, signal, onProgress, launch = spawn }) {
   if (nativeId && !sessionId.test(nativeId)) throw new Error("invalid_engine_session");
   if (model && !modelPattern.test(model)) throw new Error("invalid_model");
   signal.throwIfAborted();
@@ -138,7 +154,7 @@ export async function runEngine({ root, workdir, engine, prompt, nativeId, model
     }
 
     const child = launch(engine, args, { cwd: sandbox, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
-    const { state, read } = createOutputReader(engine);
+    const { state, read } = createOutputReader(engine, onProgress);
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let stderr = "", timer;
     child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-8192); });

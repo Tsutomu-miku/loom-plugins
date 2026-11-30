@@ -4,6 +4,7 @@ name: 通信渠道
 version: 1.1.0
 description: 统一管理微信 iLink、QQ 与 Webhook 的收发渠道。
 tags: [channels]
+provides: [weixin-progress]
 host:
   entry: ./host.mjs
 ui:

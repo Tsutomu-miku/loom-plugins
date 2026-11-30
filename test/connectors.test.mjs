@@ -180,6 +180,60 @@ test("Mihomo probes and only switches an existing Selector member in mock", asyn
   assert.equal(switches, 1);
 });
 
+test("MoviePilot uses a private search reference for details, preview and approved downloads", async t => {
+  let downloads = 0;
+  const tracker = "https://tracker.invalid/download?passkey=fixture-private-tracker";
+  const origin = await server(t, (req, url, body) => {
+    if (url.pathname === "/api/v1/login/access-token") {
+      assert.equal(new URLSearchParams(body).get("password"), "fixture-private-password");
+      return { body: { access_token: "fixture-private-jwt" } };
+    }
+    assert.equal(req.headers.authorization, "Bearer fixture-private-jwt");
+    if (url.pathname === "/api/v1/search/title") {
+      if (url.searchParams.get("keyword") === "empty")
+        return { body: { success: false, message: "未搜索到任何资源" } };
+      assert.equal(url.searchParams.get("keyword"), "fixture media");
+      assert.equal(url.searchParams.get("sites"), "1,2");
+      return { body: { success: true, data: [{ torrent_info: { title: "Example resource", site_name: "Example site",
+        size: 1000, seeders: 12, enclosure: tracker, site_cookie: "fixture-private-cookie" }, match_status: "matched" }] } };
+    }
+    if (url.pathname === "/api/v1/download/add") {
+      assert.equal(req.method, "POST");
+      const payload = JSON.parse(body);
+      assert.equal(payload.torrent_in.enclosure, tracker);
+      assert.equal(payload.torrent_in.site_cookie, "fixture-private-cookie");
+      assert.equal(payload.downloader, "Fixture client");
+      downloads++;
+      return { body: { success: true, data: { download_id: "fixture-download" } } };
+    }
+    throw Error("unexpected fixture path " + url.pathname);
+  });
+  const f = harness(t);
+  const fields = { config: { authentication: "login", username: "fixture" }, secrets: { password: "fixture-private-password" } };
+  const { id: connectorId } = await f.add("moviepilot", origin, { ...fields, allowWrites: true });
+  const search = await f.call("moviepilot_search_torrents", { connectorId, keyword: "fixture media", sites: [1, 2] });
+  assert.ok(search.ok);
+  const [{ resourceId, seeders }] = search.data.items;
+  assert.equal(seeders, 12);
+  const action = f.actions.get("moviepilot_add_download");
+  assert.equal(action.risk, "confirm");
+  const detail = await f.call("moviepilot_torrent_details", { connectorId, resourceId });
+  assert.equal(detail.data.matchStatus, "matched");
+  const input = { connectorId, resourceId, downloader: "Fixture client" };
+  const preview = await action.handler({ input, dry_run: true }, {});
+  assert.equal(preview.data.preview, true);
+  assert.equal(downloads, 0);
+  const readonly = await f.add("moviepilot", origin, { ...fields, writeMode: "read_only" });
+  const rejected = await f.call("moviepilot_add_download", { ...input, connectorId: readonly.id });
+  assert.equal(rejected.summary, "write_disabled");
+  assert.equal((await f.call("moviepilot_torrent_details", { connectorId: readonly.id, resourceId })).summary, "torrent_result_expired");
+  assert.equal((await f.call("moviepilot_add_download", input)).data.downloadId, "fixture-download");
+  assert.equal((await f.call("moviepilot_add_download", input)).data.downloadId, "fixture-download");
+  assert.equal(downloads, 1);
+  assert.doesNotMatch(JSON.stringify([search, detail, preview]), /fixture-private|tracker\.invalid/);
+  assert.deepEqual((await f.call("moviepilot_search_torrents", { connectorId, keyword: "empty" })).data.items, []);
+});
+
 test("MoviePilot supports header token and JWT renewal with optional endpoint fallback", async t => {
   let logins = 0, subscriptions = 0;
   const base = await server(t, (req, url, raw) => {
