@@ -3,11 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import test from "node:test";
 import { createCollector, toPoint } from "../plugins/nas-dashboard/collector.mjs";
 import { diskIo, isDataRaidDegraded, parseDiskstats, readArrays } from "../plugins/nas-dashboard/disks.mjs";
 import { openHistory } from "../plugins/nas-dashboard/history.mjs";
 import { apply } from "../plugins/nas-dashboard/host.mjs";
+import { openTelemetry } from "../plugins/nas-dashboard/telemetry.mjs";
 import { chartModel, performanceView } from "../plugins/nas-dashboard/ui/charts.js";
 
 const counters = (name, read, sectorsRead, readMs, write, sectorsWritten, writeMs, inFlight, busy) =>
@@ -135,6 +137,30 @@ test("legacy SQLite history migrates in place and retains every old value", t =>
   openHistory(file).close();
 });
 
+test("a locked history database leaves the event loop available and persists after the lock is released", async t => {
+  const root = mkdtempSync(join(tmpdir(), "loom-dashboard-worker-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const file = join(root, "metrics.sqlite");
+  openHistory(file).close();
+  const db = new DatabaseSync(file);
+  const store = openTelemetry(file);
+  let settled = false;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const reading = store.sample([]).finally(() => { settled = true; });
+    await delay(30);
+    assert.equal(settled, false);
+    db.exec("ROLLBACK");
+    const { snapshot, historyFault } = await reading;
+    assert.equal(historyFault, false);
+    const history = await store.read(1, snapshot.ts);
+    assert.equal(history.count, 1);
+  } finally {
+    db.close();
+    await store.close();
+  }
+});
+
 test("default RAID alerts only track data arrays and the disks action reports the current snapshot", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const routes = new Map(), actions = new Map(), kv = new Map(), notices = [];
@@ -145,23 +171,28 @@ test("default RAID alerts only track data arrays and the disks action reports th
     onActivate(fn) { start = fn; }, onDispose(fn) { stop = fn; },
     registerAction(action) { actions.set(action.id, action); },
     registerRoute(route) { routes.set(route.method + " " + route.path, route.handler); },
-  }, { historyPath: ":memory:", now: () => ts, collector: { prime() {}, sample() {
-    return { ts, cpu: { pct: 10, load: [1] }, memory: { pct: 25 }, temperature: { primaryC: 40 },
+  }, { now: () => ts, telemetryStore: { close() {}, async sample() {
+    const snapshot = { ts, cpu: { pct: 10, load: [1] }, memory: { pct: 25 }, temperature: { primaryC: 40 },
       network: { rxBytesPerSec: 0, txBytesPerSec: 0 }, volumes: [], disks: [nasDisk],
       arrays: [{ name: "md0", role: "data", level: "raid5", degraded: healthy ? 0 : 1, health: healthy ? "healthy" : "degraded",
         raidDisks: 4, activeDisks: healthy ? 4 : 3, bitmap: healthy ? "UUUU" : "UUU_" },
       { name: "md321", role: "system", level: "raid1", degraded: 1, health: "degraded" }],
       diskIo: { readBytesPerSec: 100, writeBytesPerSec: 200, readIops: 1, writeIops: 2 } };
+    return { snapshot, historyFault: false };
   } } });
+  async function tick(milliseconds) {
+    t.mock.timers.tick(milliseconds);
+    await Promise.resolve();
+  }
   start();
   try {
-    t.mock.timers.tick(150);
-    ts += 10000; t.mock.timers.tick(10000);
+    await tick(150);
+    ts += 10000; await tick(10000);
     assert.deepEqual(notices, []);
     healthy = false;
-    ts += 10000; t.mock.timers.tick(10000);
+    ts += 10000; await tick(10000);
     assert.equal(notices.length, 0);
-    ts += 10000; t.mock.timers.tick(10000);
+    ts += 10000; await tick(10000);
     assert.equal(notices.length, 1);
     assert.equal(notices[0].level, "error");
     assert.equal(notices[0].groupKey, "nas-dashboard:raid:md0");
@@ -173,7 +204,7 @@ test("default RAID alerts only track data arrays and the disks action reports th
     assert.deepEqual(result.disks, [nasDisk]);
     assert.equal(result.summary.dataArraysHealthy, 0);
     assert.equal(result.summary.totalIops, 3);
-    ts += 10000; t.mock.timers.tick(10000);
+    ts += 10000; await tick(10000);
     assert.equal(notices.length, 1);
   } finally { await stop(); }
 });

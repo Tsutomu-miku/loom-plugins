@@ -167,14 +167,18 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     const owner = current.config.userId;
     const contexts = new Map((current.contexts ?? []).map(value => [value.id, value]));
     let context = current.config.context;
+    let hasContext = false;
     for (const message of batch.messages) {
       const id = message.from_user_id;
       if (typeof message.context_token !== "string" || !message.context_token || message.context_token.length > 4096) continue;
+      hasContext = true;
       contexts.delete(id);
       contexts.set(id, { id, token: message.context_token });
       if (id === owner) context = message.context_token;
     }
-    persist({ ...current, config: { ...current.config, context }, contexts: [...contexts.values()].slice(-100) });
+    if (hasContext) {
+      persist({ ...current, config: { ...current.config, context }, contexts: [...contexts.values()].slice(-100) });
+    }
     if (dispatch) {
       for (const message of batch.messages) {
         signal.throwIfAborted();
@@ -191,7 +195,9 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       }
     }
     current = get(account.id);
-    if (current.config.token === account.config.token) persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+    if (current.config.token === account.config.token && current.config.cursor !== batch.cursor) {
+      persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+    }
   }
 
 

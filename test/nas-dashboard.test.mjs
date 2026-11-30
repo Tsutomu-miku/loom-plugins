@@ -115,8 +115,9 @@ test("alerts require two consecutive samples and persist cooldown", async () => 
 
 test("read actions expose the host snapshot, disks, services and historical data", async () => {
   const routes = new Map(), actions = new Map(), kv = new Map();
-  let start, stop, primes = 0, probes = 0;
+  let start, stop, samples = 0, probes = 0;
   const testTime = Date.now();
+  const history = openHistory(":memory:");
   const initial = { node: "NAS", volumes: [{ path: "/data", label: "" }], services: [
     { id: "safe-service", name: "Service", url: "http://example.test/", probeEnabled: true, alertOnDown: false },
   ], interval: 60, alerts: { enabled: false, services: false, cpu: 90, memory: 90, disk: 85, temperature: 80 } };
@@ -126,17 +127,25 @@ test("read actions expose the host snapshot, disks, services and historical data
     onActivate(fn) { start = fn; }, onDispose(fn) { stop = fn; },
     registerAction(row) { actions.set(row.id, row); },
     registerRoute(row) { routes.set(row.method + " " + row.path, row.handler); },
-  }, { historyPath: ":memory:", now: () => testTime, statfs() {},
-    collector: { prime() { primes++; }, sample() {
-      return { ts: testTime, cpu: { pct: 11, load: [1, 2, 3] }, temperature: { primaryC: 50 },
-        memory: { pct: 75 }, volumes: [{ path: "/data", pct: 60 }], network: { rxBytesPerSec: 1, txBytesPerSec: 2 } };
-    } },
+  }, { now: () => testTime, statfs() {},
+    telemetryStore: {
+      async sample() {
+        samples++;
+        history.save({ ts: testTime, disk_pct: 60 });
+        return { historyFault: false,
+          snapshot: { ts: testTime, cpu: { pct: 11, load: [1, 2, 3] }, temperature: { primaryC: 50 },
+            memory: { pct: 75 }, volumes: [{ path: "/data", pct: 60 }], network: { rxBytesPerSec: 1, txBytesPerSec: 2 } },
+        };
+      },
+      read: (hours, now) => history.read(hours, now),
+      close: () => history.close(),
+    },
     async probe(url) { assert.equal(url, "http://example.test/"); probes++; return { status: "online", latencyMs: 2 }; },
   });
   start();
   try {
     await delay(180);
-    assert.equal(primes, 1);
+    assert.equal(samples, 1);
     const call = (id, input = {}) => {
       assert.equal(actions.get(id).risk, "read");
       return actions.get(id).handler({ input }, {});
