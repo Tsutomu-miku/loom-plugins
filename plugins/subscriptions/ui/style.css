@@ -1,3 +1,33 @@
+.subscriptions-panel {
+  container: subscriptions / inline-size;
+}
+
+.subscriptions-overview {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+@container subscriptions (min-width: 1440px) {
+  .subscriptions-overview {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .subscriptions-overview > .subscriptions-form {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .subscriptions-overview > .subscriptions-metrics {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .subscriptions-overview > [role="alert"] {
+    grid-column: 1 / -1;
+  }
+}
+
 .subscriptions-panel .subscriptions-form {
   display: flex;
   flex-wrap: wrap;

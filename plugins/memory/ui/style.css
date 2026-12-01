@@ -4,3 +4,9 @@
 [data-document] textarea { font-family: var(--font-mono); }
 .lm-memory-search .lm-input { width: auto; flex: 1 1 140px; }
 .lm-memory-search .lm-input[name='q'] { flex: 2 1 250px; }
+.lm-memory-page { container: memory / inline-size; }
+.lm-memory-core > [data-add] { grid-column: 1 / -1; }
+@container memory (min-width: 1480px) {
+  .lm-memory-core { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(300px, .7fr); align-items: start; }
+  .lm-memory-core > [data-add] { grid-column: auto; }
+}

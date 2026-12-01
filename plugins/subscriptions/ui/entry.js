@@ -45,6 +45,7 @@ export function mountPage(container, ctx) {
   document.head.append(asset);
   const root = element("section", "", "subscriptions-panel lm-page");
   root.innerHTML = `<header class="lm-page-head"><div><h1 class="lm-title" data-label="订阅账单"></h1><p class="lm-subtitle" data-label="查看续费计划与原币种支出。"></p></div></header>
+    <div class="subscriptions-overview">
     <form class="lm-card subscriptions-form">
       <label class="lm-field"><span class="lm-label" data-label="名称"></span><input class="lm-input" name="name" required maxlength="80" /></label>
       <label class="lm-field"><span class="lm-label" data-label="金额"></span><input class="lm-input" name="amount" required type="number" min="0" max="1000000" step="0.01" /></label>
@@ -55,6 +56,7 @@ export function mountPage(container, ctx) {
     </form>
     <p class="lm-banner is-error" role="alert" hidden></p>
     <div class="lm-card subscriptions-metrics"></div>
+    </div>
     <div class="lm-table-wrap"><table class="lm-table"><thead><tr><th scope="col" data-label="订阅"></th><th scope="col" data-label="金额"></th><th scope="col" data-label="周期"></th><th scope="col" data-label="下次扣费"></th><th scope="col" data-label="操作"></th></tr></thead><tbody></tbody></table></div>`;
   container.append(root);
   const form = root.querySelector("form");
