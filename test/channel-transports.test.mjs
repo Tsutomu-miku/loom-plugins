@@ -92,6 +92,9 @@ test("WeChat sends native progress and the final reply under the same run", asyn
     packets[2].item_list[0].tool_call_result_item.tool_call_id);
   assert.equal(packets[2].item_list[0].tool_call_result_item.status, "blocked");
   assert.doesNotMatch(JSON.stringify(packets), /internal input/);
+  await transport.deliver({ type: "weixin-ilink", config }, { text: "Visible waiting update", progressNotice: true });
+  assert.equal(packets.at(-1).run_id, undefined);
+  assert.equal(packets.at(-1).item_list[0].text_item.text, "Visible waiting update");
 });
 
 test("HTTP adapters recognize provider results and redact upstream failures", async () => {

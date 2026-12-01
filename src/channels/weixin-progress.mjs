@@ -12,7 +12,7 @@ export function openWeixinProgress(send, locale, signal) {
   const runId = randomUUID(), initialId = randomUUID();
   const initial = locale === "en" ? "Working on your request" : "已接收，正在处理";
   const pending = [], known = new Map();
-  let current, stopped = false, failures = 0, initialSent = false;
+  let current, stopped = false, failures = 0, initialSent = false, latestStage;
 
   function drain() {
     if (current || stopped || signal.aborted || failures >= 3 || !pending.length) return;
@@ -33,12 +33,14 @@ export function openWeixinProgress(send, locale, signal) {
   enqueue({ id: initialId, name: initial, phase: "start" });
   return {
     runId,
+    latestStage: () => latestStage,
     update(event) {
       if (stopped || signal.aborted || failures >= 3 || !/^[\w:.-]{1,100}$/.test(event?.id ?? "")) return;
       const labels = stages[event.tool];
       if (!Array.isArray(labels)) return;
       const name = labels[locale === "en" ? 1 : 0];
       if (event.phase === "start" && !known.has(event.id) && known.size < 24) {
+        latestStage = name;
         const id = randomUUID();
         known.set(event.id, id);
         enqueue({ id, name, phase: "start" });

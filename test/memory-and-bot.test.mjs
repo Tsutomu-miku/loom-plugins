@@ -143,6 +143,56 @@ test("the Bot starts authorized WeChat progress before the engine and groups the
   assert.deepEqual(steps, ["progress started", "engine", "start", "progress finished", "fixture-progress"]);
 });
 
+test("slow WeChat requests get one ordinary status before the final reply even without native progress", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await fixture(t);
+  const sent = [];
+  let release, started, notice, final;
+  const slow = new Promise(resolve => { release = resolve; });
+  const running = new Promise(resolve => { started = resolve; });
+  const receivedNotice = new Promise(resolve => { notice = resolve; });
+  const receivedFinal = new Promise(resolve => { final = resolve; });
+  const engine = { id: "dsh", status: "ready" };
+  f.ctx.engines = { list: () => [engine], get: () => engine, async run(_id, request) {
+    if (request.prompt.includes("slow-fixture")) {
+      started();
+      await slow;
+    }
+    return { ok: true, text: "Final" };
+  } };
+  f.ctx.channels.send = async (_id, message) => {
+    sent.push(message);
+    if (message.progressNotice) notice();
+    else final();
+    return { ok: true };
+  };
+  installBot(f.ctx);
+  await f.call("PUT/settings", { enabledChannels: ["weixin:test"], allowedSenders: ["owner"] });
+  const inbound = f.handlers.get("channel.message.received");
+  const event = { platform: "weixin", channelId: "weixin:test", conversationId: "owner", senderId: "owner",
+    contextToken: "fixture-context", messageId: "inbound-message" };
+  try {
+    inbound({ payload: { ...event, text: "slow-fixture" } });
+    await running;
+    t.mock.timers.tick(3999);
+    assert.equal(sent.length, 0);
+    t.mock.timers.tick(1);
+    await receivedNotice;
+    t.mock.timers.tick(60000);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /正在处理/);
+    assert.equal(sent[0].runId, undefined);
+    assert.equal(sent[0].contextToken, "fixture-context");
+  } finally { release(); }
+  await receivedFinal;
+  assert.deepEqual(sent.map(x => x.progressNotice ?? false), [true, false]);
+  const next = new Promise(resolve => { final = resolve; });
+  inbound({ payload: { ...event, text: "fast-fixture", messageId: "next-message" } });
+  await next;
+  t.mock.timers.tick(5000);
+  assert.deepEqual(sent.map(x => x.progressNotice ?? false), [true, false, false]);
+});
+
 test("missing memory degrades, and runner output captures only safe MCP metadata", async t => {
   const f = await fixture(t);
   installBot(f.ctx);
