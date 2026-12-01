@@ -170,6 +170,7 @@ export function installBot(ctx) {
   }
 
   async function catalog(config) {
+    if (ctx.actions) return ctx.actions.catalog({ enabled: true });
     const bridge = ctx.createMcpBridge({ allowWrite: config.mcpAllowWrite });
     try {
       const response = await fetch(new URL("/api/v1/catalog?enabled=true", bridge.env.LOOM_API_URL), {

@@ -502,7 +502,6 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       const key = typingKey(id, conversationId);
       const previous = typingSessions.get(key);
       if (!showing) {
-        typingSessions.delete(key);
         await previous?.();
         return;
       }
@@ -556,7 +555,9 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
           }
           throw error;
         }
-      }, stop);
+      }, stop, { onClosed() {
+        if (typingSessions.get(key) === stopTyping) typingSessions.delete(key);
+      } });
       typingSessions.set(key, stopTyping);
   }
   return {

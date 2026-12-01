@@ -142,6 +142,17 @@ test("the Bot stops an authorized channel's typing before the final reply", asyn
   assert.deepEqual(steps, ["typing started", "engine", "typing stopped", "message"]);
 });
 
+test("the Bot reads the native catalog without creating a loopback bridge", async t => {
+  const f = await fixture(t);
+  f.ctx.actions = { catalog(filters) {
+    assert.deepEqual(filters, { enabled: true });
+    return [{ id: "native", name: "Native", actions: [{ id: "read_fixture", risk: "read" }] }];
+  } };
+  installBot(f.ctx);
+  assert.match((await f.action("send_message", { text: "/tools" })).data.reply.content, /read_fixture/);
+  assert.deepEqual((await f.call("GET/settings")).body.capabilities, [{ id: "native", name: "Native", count: 1 }]);
+});
+
 test("WeChat reuses a prefetched typing ticket, stops typing, then sends only the final chat message", { timeout: 5000 }, async t => {
   const f = await fixture(t);
   const packets = [];

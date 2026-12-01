@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createTransport, ilinkBase } from "../src/channels/transport.mjs";
+import { openWeixinTyping } from "../src/channels/weixin-typing.mjs";
+
+test("WeChat typing stops at its deadline and releases the lease exactly once", async t => {
+  const keepAlive = setTimeout(() => {}, 5_000);
+  t.after(() => clearTimeout(keepAlive));
+  const statuses = [];
+  const ended = Promise.withResolvers();
+  const stop = openWeixinTyping(async () => "ticket", async (ticket, status) => {
+    assert.equal(ticket, "ticket");
+    statuses.push(status);
+  }, new AbortController().signal, { maxDuration: 20, onClosed: ended.resolve });
+  await ended.promise;
+  await stop();
+  await stop();
+  assert.deepEqual(statuses, [1, 2]);
+});
 
 test("official transports use scoped credentials and bind recipients", async () => {
   let retained;
