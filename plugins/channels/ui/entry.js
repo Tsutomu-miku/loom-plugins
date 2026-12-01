@@ -2126,6 +2126,9 @@ var copy = {
   unbindConfirm: ["\u89E3\u9664\u8BE5\u5FAE\u4FE1\u6E20\u9053\u7ED1\u5B9A\uFF1F", "Unbind this WeChat channel?"],
   inbound: ["\u6700\u8FD1\u63A5\u6536", "Last received"],
   outbound: ["\u6700\u8FD1\u53D1\u9001", "Last sent"],
+  typingTicket: ["\u8F93\u5165\u6001\u51ED\u8BC1", "Typing ticket"],
+  typingStart: ["\u5F00\u59CB\u8F93\u5165\u6001", "Typing started"],
+  typingStop: ["\u505C\u6B62\u8F93\u5165\u6001", "Typing stopped"],
   connecting: ["\u8FDE\u63A5\u4E2D", "Connecting"],
   multiPurpose: ["\u53EF\u4F9B\u901A\u77E5\u4E2D\u5FC3\u6216\u5176\u4ED6\u63D2\u4EF6\u72EC\u7ACB\u4F7F\u7528\u3002", "Available to the notification center and other plugins."],
   channels: ["\u6E20\u9053", "Channels"],
@@ -2475,6 +2478,10 @@ function mountProvider(container, sdk, platform) {
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin + item.endpoint)}</code>` : ""}
           ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} \xB7 ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} \xB7 ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}
+          ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
+      const info = item.lastTyping?.[phase];
+      return info?.at ? `<p class="lm-help">${escape(t(caption))} \xB7 ${escape(new Date(info.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
+    }).join("")}
         </div>
         <div class="lm-actions">
           ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}

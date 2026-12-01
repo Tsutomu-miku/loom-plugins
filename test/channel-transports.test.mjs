@@ -1,7 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createTransport, ilinkBase } from "../src/channels/transport.mjs";
-import { openWeixinProgress } from "../src/channels/weixin-progress.mjs";
+import { openWeixinTyping } from "../src/channels/weixin-typing.mjs";
+
+test("WeChat typing stops at its deadline and releases the lease exactly once", async t => {
+  const keepAlive = setTimeout(() => {}, 5_000);
+  t.after(() => clearTimeout(keepAlive));
+  const statuses = [];
+  const ended = Promise.withResolvers();
+  const stop = openWeixinTyping(async () => "ticket", async (ticket, status) => {
+    assert.equal(ticket, "ticket");
+    statuses.push(status);
+  }, new AbortController().signal, { maxDuration: 20, onClosed: ended.resolve });
+  await ended.promise;
+  await stop();
+  await stop();
+  assert.deepEqual(statuses, [1, 2]);
+});
 
 test("official transports use scoped credentials and bind recipients", async () => {
   let retained;
@@ -67,31 +82,6 @@ test("official transports use scoped credentials and bind recipients", async () 
   await transport.deliver({ type: "qq-bot", config: { ...qq, openid: destination.openid } }, message);
   assert.deepEqual(retained, { content: "Loom\nTest", msg_type: 0 });
   await assert.rejects(transport.activateWeixin({ ...config, baseUrl: "https://weixin.qq.com.example.org" }), /invalid_weixin_server/);
-});
-
-test("WeChat sends native progress and the final reply under the same run", async () => {
-  const packets = [];
-  const transport = createTransport({ async fetcher(url, request) {
-    assert.equal(new URL(url).pathname, "/ilink/bot/sendmessage");
-    const { msg } = JSON.parse(request.body);
-    packets.push(msg);
-    return Response.json(msg.item_list[0].type === 1 ? { ret: 0, message_id: "one-final" } : { ret: 0 });
-  } });
-  const config = { baseUrl: ilinkBase, token: "wx-token", userId: "owner", context: "context" };
-  const signal = new AbortController().signal;
-  const progress = openWeixinProgress(update => transport.weixinProgress(config, update, signal), "zh-CN", signal);
-  await new Promise(resolve => setImmediate(resolve));
-  progress.update({ id: "call-1", tool: "invoke_action", phase: "start", argument: "internal input" });
-  await new Promise(resolve => setImmediate(resolve));
-  progress.update({ id: "call-1", tool: "invoke_action", phase: "end", status: "blocked" });
-  await progress.finish("completed");
-  await transport.deliver({ type: "weixin-ilink", config }, { text: "Final", runId: progress.runId });
-  assert.deepEqual(packets.map(msg => msg.item_list[0].type), [11, 12, 1]);
-  assert.ok(packets.every(msg => msg.run_id === progress.runId && msg.context_token === "context"));
-  assert.equal(packets[0].item_list[0].tool_call_start_item.tool_call_id,
-    packets[1].item_list[0].tool_call_result_item.tool_call_id);
-  assert.equal(packets[1].item_list[0].tool_call_result_item.status, "blocked");
-  assert.doesNotMatch(JSON.stringify(packets), /internal input/);
 });
 
 test("HTTP adapters recognize provider results and redact upstream failures", async () => {

@@ -5,9 +5,8 @@ export class DeliveryError extends Error {}
 const qqApi = "https://api.sgroup.qq.com";
 const qqToken = "https://bots.qq.com/app/getAppAccessToken";
 export const ilinkBase = "https://ilinkai.weixin.qq.com";
-const runIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-async function read(fetcher, url, { signal, timeout = 15000, structuredProgress, ...options } = {}) {
+async function read(fetcher, url, { signal, timeout = 15000, ...options } = {}) {
   const deadline = AbortSignal.timeout(timeout);
   let response;
   try {
@@ -18,7 +17,6 @@ async function read(fetcher, url, { signal, timeout = 15000, structuredProgress,
     if (!response.ok) throw new DeliveryError(`HTTP ${response.status}`);
     const reader = response.body?.getReader();
     if (!reader) {
-      if (structuredProgress) throw new DeliveryError("weixin_progress_empty_response");
       return null;
     }
     const decoder = new TextDecoder();
@@ -36,13 +34,11 @@ async function read(fetcher, url, { signal, timeout = 15000, structuredProgress,
     }
     text += decoder.decode();
     if (!text.trim()) {
-      if (structuredProgress) throw new DeliveryError("weixin_progress_empty_response");
       return null;
     }
     try { return JSON.parse(text, (key, value, source) =>
       key === "message_id" && typeof value === "number" ? (source?.source ?? String(value)) : value); }
     catch {
-      if (structuredProgress) throw new DeliveryError("weixin_progress_invalid_response");
       return null;
     }
   } catch (error) {
@@ -103,12 +99,11 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
     if (!config.token || !target || !context) throw new DeliveryError("weixin_activation_required");
     const value = await ilinkPost("sendmessage", config, { msg: {
       to_user_id: target, from_user_id: "", client_id: randomUUID(), message_type: 2, message_state: 2,
-      context_token: context, ...(runIdPattern.test(message.runId ?? "") && { run_id: message.runId }),
+      context_token: context,
       item_list: [item],
     } }, options);
     if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
-    if (!value || (!value.message_id && item.type === 1)) throw new DeliveryError("weixin_delivery_unconfirmed");
-    if (!value?.message_id) return;
+    if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
     return String(value.message_id);
   }
 
@@ -228,17 +223,6 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       }, { signal, timeout: 2500 });
       if (value?.ret || value?.errcode) throw new DeliveryError("weixin_typing_rejected");
       return value?.ret === 0 ? "ret_0" : "http_ok";
-    },
-    weixinProgress(config, message, signal) {
-      const start = message.phase === "start";
-      const part = { tool_name: message.name, tool_call_id: message.id };
-      return weixinItem(config, message, {
-        type: start ? 11 : 12, create_time_ms: Date.now(), is_completed: !start,
-        ...(start ? { tool_call_start_item: part } : {
-          tool_call_result_item: { ...part, status: ["completed", "failed", "blocked"].includes(message.status)
-            ? message.status : "unknown" },
-        }),
-      }, { signal, timeout: 2500, structuredProgress: true });
     },
     async deliver({ type, config: c }, message, signal) {
       const opts = { signal };

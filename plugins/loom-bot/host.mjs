@@ -170,6 +170,7 @@ export function installBot(ctx) {
   }
 
   async function catalog(config) {
+    if (ctx.actions) return ctx.actions.catalog({ enabled: true });
     const bridge = ctx.createMcpBridge({ allowWrite: config.mcpAllowWrite });
     try {
       const response = await fetch(new URL("/api/v1/catalog?enabled=true", bridge.env.LOOM_API_URL), {
@@ -262,7 +263,15 @@ export function installBot(ctx) {
       const controller = new AbortController();
       controllers.set(id, controller);
       const signal = AbortSignal.any([controller.signal, shutdown.signal, AbortSignal.timeout(180000), ...externalSignal ? [externalSignal] : []]);
-      let progress;
+      let announceTyping = false;
+      const typing = active => Promise.resolve().then(() => ctx.channels.setTyping?.(inbound.channelId, {
+        conversationId: inbound.conversationId, contextToken: inbound.contextToken, active,
+      })).catch(() => false);
+      const stopTyping = async () => {
+        if (!announceTyping) return;
+        announceTyping = false;
+        await typing(false);
+      };
       const sendToInbound = message => ctx.channels.send(inbound.channelId, {
         conversationId: inbound.conversationId, replyTo: inbound.messageId, contextToken: inbound.contextToken,
         ...message,
@@ -275,9 +284,9 @@ export function installBot(ctx) {
         }
         async function deliver(reply) {
           if (inbound && !shutdown.signal.aborted) {
-            await progress?.finish();
+            await stopTyping();
             const result = await sendToInbound({
-              text: reply.content.slice(0, 4000), ...(progress && { runId: progress.runId }),
+              text: reply.content.slice(0, 4000),
             });
             note(inbound.channelId, result.ok ? "reply" : "sendError", result.ok ? undefined : safeCode(result.error, "channel_send_failed"));
           }
@@ -289,9 +298,9 @@ export function installBot(ctx) {
         const registered = selectedEngine(session.engine) ?? selectedEngine(config.engine);
         let outcome = { ok: false, text: "", errorCode: "engine_unavailable" };
         if (registered) {
-          if (inbound?.platform === "weixin") {
-            try { progress = ctx.getService("weixin-progress")?.start(inbound, { locale: session.locale, signal }); }
-            catch { /* Progress failure does not interrupt the reply. */ }
+          if (inbound && ctx.channels.get(inbound.channelId)?.capabilities.typing) {
+            announceTyping = true;
+            await typing(true);
           }
           if (session.engine !== registered.id) {
             session.engine = registered.id;
@@ -308,7 +317,7 @@ export function installBot(ctx) {
             outcome = await ctx.engines.run(session.engine, {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
               prompt: await promptFor(session, user, config), model: model || undefined, mcpBridge: bridge,
-              sandbox: "read-only", signal, ...(progress && { onProgress: progress.update }),
+              sandbox: "read-only", signal,
             });
           } finally { bridge?.dispose(); }
         }
@@ -327,7 +336,7 @@ export function installBot(ctx) {
           await summarize(session).catch(() => { if (inbound) note(inbound.channelId, "memoryError", "memory_unavailable"); });
         return await deliver(assistant);
       } finally {
-        await Promise.allSettled([progress?.finish(), progress?.stopTyping?.()]);
+        await stopTyping();
         controllers.delete(id);
       }
     });

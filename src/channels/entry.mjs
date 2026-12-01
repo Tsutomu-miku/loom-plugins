@@ -8,7 +8,6 @@ export function installChannels(ctx, transport) {
   const platforms = new Map(Object.keys(providers).map(platform => [
     platform, installChannelProvider(ctx, platform, transport, "/" + platform),
   ]));
-  ctx.provideService("weixin-progress", { start: (inbound, options) => platforms.get("weixin").progress(inbound, options) });
   const channel = { type: "string", pattern: "^(weixin|qq|webhook):[a-z0-9-]+$" };
   const schema = (properties, required = []) => ({
     type: "object", additionalProperties: false, properties, required,
