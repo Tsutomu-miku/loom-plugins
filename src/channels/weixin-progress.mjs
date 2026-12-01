@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 const stages = {
   catalog_list: ["查找可用能力", "Finding available actions"],
@@ -8,18 +9,41 @@ const stages = {
   list_runs: ["检查运行记录", "Checking execution history"],
 };
 
+export function openWeixinTyping(getTicket, send, signal) {
+  const controller = new AbortController();
+  const active = AbortSignal.any([signal, controller.signal]);
+  let ticket, attempted, stopping;
+  const running = (async () => {
+    active.throwIfAborted();
+    ticket = await getTicket(active);
+    active.throwIfAborted();
+    for (;;) {
+      attempted = true;
+      await send(ticket, 1, active);
+      await delay(5000, undefined, { signal: active, ref: false });
+    }
+  })().catch(() => {});
+
+  return () => {
+    if (stopping) return stopping;
+    controller.abort();
+    stopping = running.then(() => {
+      if (attempted) return send(ticket, 2);
+    }).catch(() => {});
+    return stopping;
+  };
+}
+
 export function openWeixinProgress(send, locale, signal) {
-  const runId = randomUUID(), initialId = randomUUID();
-  const initial = locale === "en" ? "Working on your request" : "已接收，正在处理";
+  const runId = randomUUID();
   const pending = [], known = new Map();
-  let current, stopped = false, failures = 0, initialSent = false, latestStage;
+  let current, stopped = false, failures = 0;
 
   function drain() {
     if (current || stopped || signal.aborted || failures >= 3 || !pending.length) return;
     const update = pending.shift();
     current = Promise.resolve().then(() => send({ ...update, runId })).then(() => {
       failures = 0;
-      if (update.id === initialId) initialSent = true;
     }, () => { failures++; }).finally(() => {
       current = undefined;
       drain();
@@ -30,17 +54,14 @@ export function openWeixinProgress(send, locale, signal) {
     pending.push(update);
     drain();
   }
-  enqueue({ id: initialId, name: initial, phase: "start" });
   return {
     runId,
-    latestStage: () => latestStage,
     update(event) {
       if (stopped || signal.aborted || failures >= 3 || !/^[\w:.-]{1,100}$/.test(event?.id ?? "")) return;
       const labels = stages[event.tool];
       if (!Array.isArray(labels)) return;
       const name = labels[locale === "en" ? 1 : 0];
       if (event.phase === "start" && !known.has(event.id) && known.size < 24) {
-        latestStage = name;
         const id = randomUUID();
         known.set(event.id, id);
         enqueue({ id, name, phase: "start" });
@@ -50,17 +71,18 @@ export function openWeixinProgress(send, locale, signal) {
         enqueue({ id, name, phase: "end", status: event.status });
       }
     },
-    async finish(status) {
+    async finish() {
       if (stopped) return;
       stopped = true;
-      const latest = pending.pop();
-      pending.length = 0;
-      const deadline = AbortSignal.timeout(3500);
-      const flush = update => deadline.aborted || signal.aborted || failures >= 3 ? undefined :
-        Promise.resolve().then(() => send({ ...update, runId }, deadline)).catch(() => {});
+      const deadline = AbortSignal.timeout(2500);
       await current;
-      if (latest) await flush(latest);
-      if (initialSent) await flush({ id: initialId, name: initial, phase: "end", status });
+      for (const update of pending.splice(0)) {
+        if (deadline.aborted || signal.aborted || failures >= 3) break;
+        try {
+          await send({ ...update, runId }, deadline);
+          failures = 0;
+        } catch { failures++; }
+      }
     },
   };
 }

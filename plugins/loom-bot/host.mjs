@@ -16,7 +16,6 @@ const idList = value => Array.isArray(value) ? [...new Set(value.filter(id => ty
 const scrub = value => String(value ?? "").replace(/\bloom_mcp_[a-f0-9]{64}\b/g, "[REDACTED]");
 const trimmed = (value, limit) => typeof value === "string" ? scrub(value).trim().slice(0, limit) : "";
 const iso = () => new Date().toISOString();
-const weixinWaitMs = 4000;
 
 class BotError extends Error {
   constructor(code, status = 422) { super(code); this.status = status; }
@@ -263,7 +262,7 @@ export function installBot(ctx) {
       const controller = new AbortController();
       controllers.set(id, controller);
       const signal = AbortSignal.any([controller.signal, shutdown.signal, AbortSignal.timeout(180000), ...externalSignal ? [externalSignal] : []]);
-      let progress, waitingTimer, waitingNotice;
+      let progress;
       const sendToInbound = message => ctx.channels.send(inbound.channelId, {
         conversationId: inbound.conversationId, replyTo: inbound.messageId, contextToken: inbound.contextToken,
         ...message,
@@ -276,8 +275,7 @@ export function installBot(ctx) {
         }
         async function deliver(reply) {
           if (inbound && !shutdown.signal.aborted) {
-            clearTimeout(waitingTimer);
-            await Promise.all([waitingNotice, progress?.finish(reply.error_code ? "failed" : "completed")]);
+            await progress?.finish();
             const result = await sendToInbound({
               text: reply.content.slice(0, 4000), ...(progress && { runId: progress.runId }),
             });
@@ -294,17 +292,6 @@ export function installBot(ctx) {
           if (inbound?.platform === "weixin") {
             try { progress = ctx.getService("weixin-progress")?.start(inbound, { locale: session.locale, signal }); }
             catch { /* Progress failure does not interrupt the reply. */ }
-            waitingTimer = setTimeout(() => {
-              if (signal.aborted) return;
-              const stage = progress?.latestStage?.();
-              const text = stage
-                ? localized(session.locale, `进度：${stage}，完成后会在这里回复。`, `Progress: ${stage}. I’ll reply here when it’s ready.`)
-                : localized(session.locale, "已收到，正在处理，完成后会在这里回复。", "I’m working on your request and will reply here when it’s ready.");
-              waitingNotice = Promise.resolve().then(() => sendToInbound({ text, progressNotice: true })).then(
-                result => note(inbound.channelId, "waitingNotice", result.ok ? "sent" : safeCode(result.error, "channel_send_failed")),
-                () => note(inbound.channelId, "waitingNotice", "channel_send_failed"),
-              ).catch(() => {});
-            }, weixinWaitMs).unref();
           }
           if (session.engine !== registered.id) {
             session.engine = registered.id;
@@ -340,8 +327,7 @@ export function installBot(ctx) {
           await summarize(session).catch(() => { if (inbound) note(inbound.channelId, "memoryError", "memory_unavailable"); });
         return await deliver(assistant);
       } finally {
-        clearTimeout(waitingTimer);
-        await Promise.allSettled([waitingNotice, progress?.finish("failed")]);
+        await Promise.allSettled([progress?.finish(), progress?.stopTyping?.()]);
         controllers.delete(id);
       }
     });

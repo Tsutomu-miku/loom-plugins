@@ -86,15 +86,12 @@ test("WeChat sends native progress and the final reply under the same run", asyn
   progress.update({ id: "call-1", tool: "invoke_action", phase: "end", status: "blocked" });
   await progress.finish("completed");
   await transport.deliver({ type: "weixin-ilink", config }, { text: "Final", runId: progress.runId });
-  assert.deepEqual(packets.map(msg => msg.item_list[0].type), [11, 11, 12, 12, 1]);
+  assert.deepEqual(packets.map(msg => msg.item_list[0].type), [11, 12, 1]);
   assert.ok(packets.every(msg => msg.run_id === progress.runId && msg.context_token === "context"));
-  assert.equal(packets[1].item_list[0].tool_call_start_item.tool_call_id,
-    packets[2].item_list[0].tool_call_result_item.tool_call_id);
-  assert.equal(packets[2].item_list[0].tool_call_result_item.status, "blocked");
+  assert.equal(packets[0].item_list[0].tool_call_start_item.tool_call_id,
+    packets[1].item_list[0].tool_call_result_item.tool_call_id);
+  assert.equal(packets[1].item_list[0].tool_call_result_item.status, "blocked");
   assert.doesNotMatch(JSON.stringify(packets), /internal input/);
-  await transport.deliver({ type: "weixin-ilink", config }, { text: "Visible waiting update", progressNotice: true });
-  assert.equal(packets.at(-1).run_id, undefined);
-  assert.equal(packets.at(-1).item_list[0].text_item.text, "Visible waiting update");
 });
 
 test("HTTP adapters recognize provider results and redact upstream failures", async () => {
