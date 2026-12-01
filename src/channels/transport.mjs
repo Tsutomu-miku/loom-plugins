@@ -97,7 +97,7 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       item_list: [item],
     } }, options);
     if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
-    if (!value?.message_id && item.type === 1) throw new DeliveryError("weixin_delivery_unconfirmed");
+    if (!value || (!value.message_id && item.type === 1)) throw new DeliveryError("weixin_delivery_unconfirmed");
     if (!value?.message_id) return;
     return String(value.message_id);
   }
@@ -219,7 +219,8 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       const text = [message.title, message.markdown || message.text || message.body, message.url].filter(Boolean).join("\n");
       switch (type) {
         case "weixin-ilink":
-          return weixinItem(c, message, { type: 1, text_item: { text } }, opts);
+          return weixinItem(c, message, { type: 1, text_item: { text } },
+            message.progressNotice === true ? { ...opts, timeout: 2500 } : opts);
         case "qq-bot": {
           const [type, openid] = destination(message.conversationId, c.targetType, c.openid);
           if (!openid) throw new DeliveryError("qq_pairing_required");

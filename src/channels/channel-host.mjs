@@ -66,6 +66,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
   const read = id => ctx.kv.get(dataKey(id));
   const persist = account => ctx.kv.set(dataKey(account.id), account);
   const registrations = new Map(), workers = new Map(), qr = new Map(), pairings = new Map();
+  const nativeProgress = new Map();
   const polls = new Set();
   const advertised = id => platform + ":" + id;
   let active = false;
@@ -90,6 +91,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       ready: ready({ type: account.type, config }),
       bound: account.type === "weixin-ilink" && !!config.token,
       connection: workers.get(account.id)?.status,
+      lastNativeProgress: nativeProgress.get(account.id),
       receiveError: workers.get(account.id)?.error,
       endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : undefined,
     };
@@ -304,6 +306,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     registrations.delete(account.id);
     workers.get(account.id)?.controller.abort();
     workers.delete(account.id);
+    nativeProgress.delete(account.id);
     ctx.kv.delete(dataKey(account.id));
     ctx.kv.delete("qq-challenge:" + account.id);
     return { removed: true };
@@ -452,12 +455,18 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         (account.config.userId === conversationId ? account.config.context : undefined);
       if (!stored || inbound.contextToken && inbound.contextToken !== stored) return;
       const stop = scoped(signal);
-      return openWeixinProgress((update, deadline) => {
+      return openWeixinProgress(async (update, deadline) => {
         const current = read(id);
         if (!current?.enabled || !current.receive || current.config.token !== account.config.token)
           throw new DeliveryError("channel_not_found");
-        return transport.weixinProgress(current.config, { ...update, conversationId, contextToken: stored },
-          deadline ? AbortSignal.any([stop, deadline]) : stop);
+        try {
+          const messageId = await transport.weixinProgress(current.config, { ...update, conversationId, contextToken: stored },
+            deadline ? AbortSignal.any([stop, deadline]) : stop);
+          nativeProgress.set(id, { at: timestamp(), ok: true, acknowledged: Boolean(messageId) });
+        } catch (error) {
+          nativeProgress.set(id, { at: timestamp(), ok: false, error: sanitizeError(error) });
+          throw error;
+        }
       }, locale, stop);
     },
     list() {
