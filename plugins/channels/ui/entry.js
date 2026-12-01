@@ -1,40 +1,2600 @@
-var rn=Object.create;var Ge=Object.defineProperty;var on=Object.getOwnPropertyDescriptor;var sn=Object.getOwnPropertyNames;var an=Object.getPrototypeOf,cn=Object.prototype.hasOwnProperty;var E=(n,e)=>()=>{try{return e||n((e={exports:{}}).exports,e),e.exports}catch(t){throw e=0,t}};var ln=(n,e,t,r)=>{if(e&&typeof e=="object"||typeof e=="function")for(let o of sn(e))!cn.call(n,o)&&o!==t&&Ge(n,o,{get:()=>e[o],enumerable:!(r=on(e,o))||r.enumerable});return n};var un=(n,e,t)=>(t=n!=null?rn(an(n)):{},ln(e||!n||!n.__esModule?Ge(t,"default",{value:n,enumerable:!0}):t,n));var Xe=E((cr,Ze)=>{Ze.exports=function(){return typeof Promise=="function"&&Promise.prototype&&Promise.prototype.then}});var Q=E(J=>{var Ie,dn=[0,26,44,70,100,134,172,196,242,292,346,404,466,532,581,655,733,815,901,991,1085,1156,1258,1364,1474,1588,1706,1828,1921,2051,2185,2323,2465,2611,2761,2876,3034,3196,3362,3532,3706];J.getSymbolSize=function(e){if(!e)throw new Error('"version" cannot be null or undefined');if(e<1||e>40)throw new Error('"version" should be in range from 1 to 40');return e*4+17};J.getSymbolTotalCodewords=function(e){return dn[e]};J.getBCHDigit=function(n){let e=0;for(;n!==0;)e++,n>>>=1;return e};J.setToSJISFunction=function(e){if(typeof e!="function")throw new Error('"toSJISFunc" is not a valid function.');Ie=e};J.isKanjiModeEnabled=function(){return typeof Ie<"u"};J.toSJIS=function(e){return Ie(e)}});var pe=E(L=>{L.L={bit:1};L.M={bit:0};L.Q={bit:3};L.H={bit:2};function fn(n){if(typeof n!="string")throw new Error("Param is not a string");switch(n.toLowerCase()){case"l":case"low":return L.L;case"m":case"medium":return L.M;case"q":case"quartile":return L.Q;case"h":case"high":return L.H;default:throw new Error("Unknown EC Level: "+n)}}L.isValid=function(e){return e&&typeof e.bit<"u"&&e.bit>=0&&e.bit<4};L.from=function(e,t){if(L.isValid(e))return e;try{return fn(e)}catch{return t}}});var nt=E((dr,tt)=>{function et(){this.buffer=[],this.length=0}et.prototype={get:function(n){let e=Math.floor(n/8);return(this.buffer[e]>>>7-n%8&1)===1},put:function(n,e){for(let t=0;t<e;t++)this.putBit((n>>>e-t-1&1)===1)},getLengthInBits:function(){return this.length},putBit:function(n){let e=Math.floor(this.length/8);this.buffer.length<=e&&this.buffer.push(0),n&&(this.buffer[e]|=128>>>this.length%8),this.length++}};tt.exports=et});var ot=E((fr,rt)=>{function ie(n){if(!n||n<1)throw new Error("BitMatrix size must be defined and greater than 0");this.size=n,this.data=new Uint8Array(n*n),this.reservedBit=new Uint8Array(n*n)}ie.prototype.set=function(n,e,t,r){let o=n*this.size+e;this.data[o]=t,r&&(this.reservedBit[o]=!0)};ie.prototype.get=function(n,e){return this.data[n*this.size+e]};ie.prototype.xor=function(n,e,t){this.data[n*this.size+e]^=t};ie.prototype.isReserved=function(n,e){return this.reservedBit[n*this.size+e]};rt.exports=ie});var it=E(me=>{var hn=Q().getSymbolSize;me.getRowColCoords=function(e){if(e===1)return[];let t=Math.floor(e/7)+2,r=hn(e),o=r===145?26:Math.ceil((r-13)/(2*t-2))*2,i=[r-7];for(let a=1;a<t-1;a++)i[a]=i[a-1]-o;return i.push(6),i.reverse()};me.getPositions=function(e){let t=[],r=me.getRowColCoords(e),o=r.length;for(let i=0;i<o;i++)for(let a=0;a<o;a++)i===0&&a===0||i===0&&a===o-1||i===o-1&&a===0||t.push([r[i],r[a]]);return t}});var ct=E(at=>{var gn=Q().getSymbolSize,st=7;at.getPositions=function(e){let t=gn(e);return[[0,0],[t-st,0],[0,t-st]]}});var lt=E(S=>{S.Patterns={PATTERN000:0,PATTERN001:1,PATTERN010:2,PATTERN011:3,PATTERN100:4,PATTERN101:5,PATTERN110:6,PATTERN111:7};var W={N1:3,N2:3,N3:40,N4:10};S.isValid=function(e){return e!=null&&e!==""&&!isNaN(e)&&e>=0&&e<=7};S.from=function(e){return S.isValid(e)?parseInt(e,10):void 0};S.getPenaltyN1=function(e){let t=e.size,r=0,o=0,i=0,a=null,s=null;for(let c=0;c<t;c++){o=i=0,a=s=null;for(let u=0;u<t;u++){let f=e.get(c,u);f===a?o++:(o>=5&&(r+=W.N1+(o-5)),a=f,o=1),f=e.get(u,c),f===s?i++:(i>=5&&(r+=W.N1+(i-5)),s=f,i=1)}o>=5&&(r+=W.N1+(o-5)),i>=5&&(r+=W.N1+(i-5))}return r};S.getPenaltyN2=function(e){let t=e.size,r=0;for(let o=0;o<t-1;o++)for(let i=0;i<t-1;i++){let a=e.get(o,i)+e.get(o,i+1)+e.get(o+1,i)+e.get(o+1,i+1);(a===4||a===0)&&r++}return r*W.N2};S.getPenaltyN3=function(e){let t=e.size,r=0,o=0,i=0;for(let a=0;a<t;a++){o=i=0;for(let s=0;s<t;s++)o=o<<1&2047|e.get(a,s),s>=10&&(o===1488||o===93)&&r++,i=i<<1&2047|e.get(s,a),s>=10&&(i===1488||i===93)&&r++}return r*W.N3};S.getPenaltyN4=function(e){let t=0,r=e.data.length;for(let i=0;i<r;i++)t+=e.data[i];return Math.abs(Math.ceil(t*100/r/5)-10)*W.N4};function pn(n,e,t){switch(n){case S.Patterns.PATTERN000:return(e+t)%2===0;case S.Patterns.PATTERN001:return e%2===0;case S.Patterns.PATTERN010:return t%3===0;case S.Patterns.PATTERN011:return(e+t)%3===0;case S.Patterns.PATTERN100:return(Math.floor(e/2)+Math.floor(t/3))%2===0;case S.Patterns.PATTERN101:return e*t%2+e*t%3===0;case S.Patterns.PATTERN110:return(e*t%2+e*t%3)%2===0;case S.Patterns.PATTERN111:return(e*t%3+(e+t)%2)%2===0;default:throw new Error("bad maskPattern:"+n)}}S.applyMask=function(e,t){let r=t.size;for(let o=0;o<r;o++)for(let i=0;i<r;i++)t.isReserved(i,o)||t.xor(i,o,pn(e,i,o))};S.getBestMask=function(e,t){let r=Object.keys(S.Patterns).length,o=0,i=1/0;for(let a=0;a<r;a++){t(a),S.applyMask(a,e);let s=S.getPenaltyN1(e)+S.getPenaltyN2(e)+S.getPenaltyN3(e)+S.getPenaltyN4(e);S.applyMask(a,e),s<i&&(i=s,o=a)}return o}});var xe=E(ve=>{var O=pe(),we=[1,1,1,1,1,1,1,1,1,1,2,2,1,2,2,4,1,2,4,4,2,4,4,4,2,4,6,5,2,4,6,6,2,5,8,8,4,5,8,8,4,5,8,11,4,8,10,11,4,9,12,16,4,9,16,16,6,10,12,18,6,10,17,16,6,11,16,19,6,13,18,21,7,14,21,25,8,16,20,25,8,17,23,25,9,17,23,34,9,18,25,30,10,20,27,32,12,21,29,35,12,23,34,37,12,25,34,40,13,26,35,42,14,28,38,45,15,29,40,48,16,31,43,51,17,33,45,54,18,35,48,57,19,37,51,60,19,38,53,63,20,40,56,66,21,43,59,70,22,45,62,74,24,47,65,77,25,49,68,81],be=[7,10,13,17,10,16,22,28,15,26,36,44,20,36,52,64,26,48,72,88,36,64,96,112,40,72,108,130,48,88,132,156,60,110,160,192,72,130,192,224,80,150,224,264,96,176,260,308,104,198,288,352,120,216,320,384,132,240,360,432,144,280,408,480,168,308,448,532,180,338,504,588,196,364,546,650,224,416,600,700,224,442,644,750,252,476,690,816,270,504,750,900,300,560,810,960,312,588,870,1050,336,644,952,1110,360,700,1020,1200,390,728,1050,1260,420,784,1140,1350,450,812,1200,1440,480,868,1290,1530,510,924,1350,1620,540,980,1440,1710,570,1036,1530,1800,570,1064,1590,1890,600,1120,1680,1980,630,1204,1770,2100,660,1260,1860,2220,720,1316,1950,2310,750,1372,2040,2430];ve.getBlocksCount=function(e,t){switch(t){case O.L:return we[(e-1)*4+0];case O.M:return we[(e-1)*4+1];case O.Q:return we[(e-1)*4+2];case O.H:return we[(e-1)*4+3];default:return}};ve.getTotalCodewordsCount=function(e,t){switch(t){case O.L:return be[(e-1)*4+0];case O.M:return be[(e-1)*4+1];case O.Q:return be[(e-1)*4+2];case O.H:return be[(e-1)*4+3];default:return}}});var ut=E(Ce=>{var se=new Uint8Array(512),ye=new Uint8Array(256);(function(){let e=1;for(let t=0;t<255;t++)se[t]=e,ye[e]=t,e<<=1,e&256&&(e^=285);for(let t=255;t<512;t++)se[t]=se[t-255]})();Ce.log=function(e){if(e<1)throw new Error("log("+e+")");return ye[e]};Ce.exp=function(e){return se[e]};Ce.mul=function(e,t){return e===0||t===0?0:se[ye[e]+ye[t]]}});var dt=E(ae=>{var Ne=ut();ae.mul=function(e,t){let r=new Uint8Array(e.length+t.length-1);for(let o=0;o<e.length;o++)for(let i=0;i<t.length;i++)r[o+i]^=Ne.mul(e[o],t[i]);return r};ae.mod=function(e,t){let r=new Uint8Array(e);for(;r.length-t.length>=0;){let o=r[0];for(let a=0;a<t.length;a++)r[a]^=Ne.mul(t[a],o);let i=0;for(;i<r.length&&r[i]===0;)i++;r=r.slice(i)}return r};ae.generateECPolynomial=function(e){let t=new Uint8Array([1]);for(let r=0;r<e;r++)t=ae.mul(t,new Uint8Array([1,Ne.exp(r)]));return t}});var gt=E((yr,ht)=>{var ft=dt();function Pe(n){this.genPoly=void 0,this.degree=n,this.degree&&this.initialize(this.degree)}Pe.prototype.initialize=function(e){this.degree=e,this.genPoly=ft.generateECPolynomial(this.degree)};Pe.prototype.encode=function(e){if(!this.genPoly)throw new Error("Encoder not initialized");let t=new Uint8Array(e.length+this.degree);t.set(e);let r=ft.mod(t,this.genPoly),o=this.degree-r.length;if(o>0){let i=new Uint8Array(this.degree);return i.set(r,o),i}return r};ht.exports=Pe});var Re=E(pt=>{pt.isValid=function(e){return!isNaN(e)&&e>=1&&e<=40}});var Me=E(U=>{var mt="[0-9]+",mn="[A-Z $%*+\\-./:]+",ce="(?:[u3000-u303F]|[u3040-u309F]|[u30A0-u30FF]|[uFF00-uFFEF]|[u4E00-u9FAF]|[u2605-u2606]|[u2190-u2195]|u203B|[u2010u2015u2018u2019u2025u2026u201Cu201Du2225u2260]|[u0391-u0451]|[u00A7u00A8u00B1u00B4u00D7u00F7])+";ce=ce.replace(/u/g,"\\u");var wn="(?:(?![A-Z0-9 $%*+\\-./:]|"+ce+`)(?:.|[\r
-]))+`;U.KANJI=new RegExp(ce,"g");U.BYTE_KANJI=new RegExp("[^A-Z0-9 $%*+\\-./:]+","g");U.BYTE=new RegExp(wn,"g");U.NUMERIC=new RegExp(mt,"g");U.ALPHANUMERIC=new RegExp(mn,"g");var bn=new RegExp("^"+ce+"$"),yn=new RegExp("^"+mt+"$"),Cn=new RegExp("^[A-Z0-9 $%*+\\-./:]+$");U.testKanji=function(e){return bn.test(e)};U.testNumeric=function(e){return yn.test(e)};U.testAlphanumeric=function(e){return Cn.test(e)}});var H=E(A=>{var En=Re(),Le=Me();A.NUMERIC={id:"Numeric",bit:1,ccBits:[10,12,14]};A.ALPHANUMERIC={id:"Alphanumeric",bit:2,ccBits:[9,11,13]};A.BYTE={id:"Byte",bit:4,ccBits:[8,16,16]};A.KANJI={id:"Kanji",bit:8,ccBits:[8,10,12]};A.MIXED={bit:-1};A.getCharCountIndicator=function(e,t){if(!e.ccBits)throw new Error("Invalid mode: "+e);if(!En.isValid(t))throw new Error("Invalid version: "+t);return t>=1&&t<10?e.ccBits[0]:t<27?e.ccBits[1]:e.ccBits[2]};A.getBestModeForData=function(e){return Le.testNumeric(e)?A.NUMERIC:Le.testAlphanumeric(e)?A.ALPHANUMERIC:Le.testKanji(e)?A.KANJI:A.BYTE};A.toString=function(e){if(e&&e.id)return e.id;throw new Error("Invalid mode")};A.isValid=function(e){return e&&e.bit&&e.ccBits};function Sn(n){if(typeof n!="string")throw new Error("Param is not a string");switch(n.toLowerCase()){case"numeric":return A.NUMERIC;case"alphanumeric":return A.ALPHANUMERIC;case"kanji":return A.KANJI;case"byte":return A.BYTE;default:throw new Error("Unknown mode: "+n)}}A.from=function(e,t){if(A.isValid(e))return e;try{return Sn(e)}catch{return t}}});var Et=E(j=>{var Ee=Q(),qn=xe(),wt=pe(),z=H(),ke=Re(),yt=7973,bt=Ee.getBCHDigit(yt);function Bn(n,e,t){for(let r=1;r<=40;r++)if(e<=j.getCapacity(r,t,n))return r}function Ct(n,e){return z.getCharCountIndicator(n,e)+4}function An(n,e){let t=0;return n.forEach(function(r){let o=Ct(r.mode,e);t+=o+r.getBitsLength()}),t}function Tn(n,e){for(let t=1;t<=40;t++)if(An(n,t)<=j.getCapacity(t,e,z.MIXED))return t}j.from=function(e,t){return ke.isValid(e)?parseInt(e,10):t};j.getCapacity=function(e,t,r){if(!ke.isValid(e))throw new Error("Invalid QR Code version");typeof r>"u"&&(r=z.BYTE);let o=Ee.getSymbolTotalCodewords(e),i=qn.getTotalCodewordsCount(e,t),a=(o-i)*8;if(r===z.MIXED)return a;let s=a-Ct(r,e);switch(r){case z.NUMERIC:return Math.floor(s/10*3);case z.ALPHANUMERIC:return Math.floor(s/11*2);case z.KANJI:return Math.floor(s/13);case z.BYTE:default:return Math.floor(s/8)}};j.getBestVersionForData=function(e,t){let r,o=wt.from(t,wt.M);if(Array.isArray(e)){if(e.length>1)return Tn(e,o);if(e.length===0)return 1;r=e[0]}else r=e;return Bn(r.mode,r.getLength(),o)};j.getEncodedBits=function(e){if(!ke.isValid(e)||e<7)throw new Error("Invalid QR Code version");let t=e<<12;for(;Ee.getBCHDigit(t)-bt>=0;)t^=yt<<Ee.getBCHDigit(t)-bt;return e<<12|t}});var At=E(Bt=>{var $e=Q(),qt=1335,In=21522,St=$e.getBCHDigit(qt);Bt.getEncodedBits=function(e,t){let r=e.bit<<3|t,o=r<<10;for(;$e.getBCHDigit(o)-St>=0;)o^=qt<<$e.getBCHDigit(o)-St;return(r<<10|o)^In}});var It=E((Ar,Tt)=>{var vn=H();function G(n){this.mode=vn.NUMERIC,this.data=n.toString()}G.getBitsLength=function(e){return 10*Math.floor(e/3)+(e%3?e%3*3+1:0)};G.prototype.getLength=function(){return this.data.length};G.prototype.getBitsLength=function(){return G.getBitsLength(this.data.length)};G.prototype.write=function(e){let t,r,o;for(t=0;t+3<=this.data.length;t+=3)r=this.data.substr(t,3),o=parseInt(r,10),e.put(o,10);let i=this.data.length-t;i>0&&(r=this.data.substr(t),o=parseInt(r,10),e.put(o,i*3+1))};Tt.exports=G});var xt=E((Tr,vt)=>{var xn=H(),_e=["0","1","2","3","4","5","6","7","8","9","A","B","C","D","E","F","G","H","I","J","K","L","M","N","O","P","Q","R","S","T","U","V","W","X","Y","Z"," ","$","%","*","+","-",".","/",":"];function Z(n){this.mode=xn.ALPHANUMERIC,this.data=n}Z.getBitsLength=function(e){return 11*Math.floor(e/2)+6*(e%2)};Z.prototype.getLength=function(){return this.data.length};Z.prototype.getBitsLength=function(){return Z.getBitsLength(this.data.length)};Z.prototype.write=function(e){let t;for(t=0;t+2<=this.data.length;t+=2){let r=_e.indexOf(this.data[t])*45;r+=_e.indexOf(this.data[t+1]),e.put(r,11)}this.data.length%2&&e.put(_e.indexOf(this.data[t]),6)};vt.exports=Z});var Pt=E((Ir,Nt)=>{var Nn=H();function X(n){this.mode=Nn.BYTE,typeof n=="string"?this.data=new TextEncoder().encode(n):this.data=new Uint8Array(n)}X.getBitsLength=function(e){return e*8};X.prototype.getLength=function(){return this.data.length};X.prototype.getBitsLength=function(){return X.getBitsLength(this.data.length)};X.prototype.write=function(n){for(let e=0,t=this.data.length;e<t;e++)n.put(this.data[e],8)};Nt.exports=X});var Mt=E((vr,Rt)=>{var Pn=H(),Rn=Q();function ee(n){this.mode=Pn.KANJI,this.data=n}ee.getBitsLength=function(e){return e*13};ee.prototype.getLength=function(){return this.data.length};ee.prototype.getBitsLength=function(){return ee.getBitsLength(this.data.length)};ee.prototype.write=function(n){let e;for(e=0;e<this.data.length;e++){let t=Rn.toSJIS(this.data[e]);if(t>=33088&&t<=40956)t-=33088;else if(t>=57408&&t<=60351)t-=49472;else throw new Error("Invalid SJIS character: "+this.data[e]+`
-Make sure your charset is UTF-8`);t=(t>>>8&255)*192+(t&255),n.put(t,13)}};Rt.exports=ee});var Lt=E((xr,De)=>{"use strict";var le={single_source_shortest_paths:function(n,e,t){var r={},o={};o[e]=0;var i=le.PriorityQueue.make();i.push(e,0);for(var a,s,c,u,f,b,m,B,I;!i.empty();){a=i.pop(),s=a.value,u=a.cost,f=n[s]||{};for(c in f)f.hasOwnProperty(c)&&(b=f[c],m=u+b,B=o[c],I=typeof o[c]>"u",(I||B>m)&&(o[c]=m,i.push(c,m),r[c]=s))}if(typeof t<"u"&&typeof o[t]>"u"){var T=["Could not find a path from ",e," to ",t,"."].join("");throw new Error(T)}return r},extract_shortest_path_from_predecessor_list:function(n,e){for(var t=[],r=e,o;r;)t.push(r),o=n[r],r=n[r];return t.reverse(),t},find_path:function(n,e,t){var r=le.single_source_shortest_paths(n,e,t);return le.extract_shortest_path_from_predecessor_list(r,t)},PriorityQueue:{make:function(n){var e=le.PriorityQueue,t={},r;n=n||{};for(r in e)e.hasOwnProperty(r)&&(t[r]=e[r]);return t.queue=[],t.sorter=n.sorter||e.default_sorter,t},default_sorter:function(n,e){return n.cost-e.cost},push:function(n,e){var t={value:n,cost:e};this.queue.push(t),this.queue.sort(this.sorter)},pop:function(){return this.queue.shift()},empty:function(){return this.queue.length===0}}};typeof De<"u"&&(De.exports=le)});var Ot=E(te=>{var C=H(),_t=It(),Dt=xt(),Ut=Pt(),Ft=Mt(),ue=Me(),Se=Q(),Mn=Lt();function kt(n){return unescape(encodeURIComponent(n)).length}function de(n,e,t){let r=[],o;for(;(o=n.exec(t))!==null;)r.push({data:o[0],index:o.index,mode:e,length:o[0].length});return r}function Qt(n){let e=de(ue.NUMERIC,C.NUMERIC,n),t=de(ue.ALPHANUMERIC,C.ALPHANUMERIC,n),r,o;return Se.isKanjiModeEnabled()?(r=de(ue.BYTE,C.BYTE,n),o=de(ue.KANJI,C.KANJI,n)):(r=de(ue.BYTE_KANJI,C.BYTE,n),o=[]),e.concat(t,r,o).sort(function(a,s){return a.index-s.index}).map(function(a){return{data:a.data,mode:a.mode,length:a.length}})}function Ue(n,e){switch(e){case C.NUMERIC:return _t.getBitsLength(n);case C.ALPHANUMERIC:return Dt.getBitsLength(n);case C.KANJI:return Ft.getBitsLength(n);case C.BYTE:return Ut.getBitsLength(n)}}function Ln(n){return n.reduce(function(e,t){let r=e.length-1>=0?e[e.length-1]:null;return r&&r.mode===t.mode?(e[e.length-1].data+=t.data,e):(e.push(t),e)},[])}function kn(n){let e=[];for(let t=0;t<n.length;t++){let r=n[t];switch(r.mode){case C.NUMERIC:e.push([r,{data:r.data,mode:C.ALPHANUMERIC,length:r.length},{data:r.data,mode:C.BYTE,length:r.length}]);break;case C.ALPHANUMERIC:e.push([r,{data:r.data,mode:C.BYTE,length:r.length}]);break;case C.KANJI:e.push([r,{data:r.data,mode:C.BYTE,length:kt(r.data)}]);break;case C.BYTE:e.push([{data:r.data,mode:C.BYTE,length:kt(r.data)}])}}return e}function $n(n,e){let t={},r={start:{}},o=["start"];for(let i=0;i<n.length;i++){let a=n[i],s=[];for(let c=0;c<a.length;c++){let u=a[c],f=""+i+c;s.push(f),t[f]={node:u,lastCount:0},r[f]={};for(let b=0;b<o.length;b++){let m=o[b];t[m]&&t[m].node.mode===u.mode?(r[m][f]=Ue(t[m].lastCount+u.length,u.mode)-Ue(t[m].lastCount,u.mode),t[m].lastCount+=u.length):(t[m]&&(t[m].lastCount=u.length),r[m][f]=Ue(u.length,u.mode)+4+C.getCharCountIndicator(u.mode,e))}}o=s}for(let i=0;i<o.length;i++)r[o[i]].end=0;return{map:r,table:t}}function $t(n,e){let t,r=C.getBestModeForData(n);if(t=C.from(e,r),t!==C.BYTE&&t.bit<r.bit)throw new Error('"'+n+'" cannot be encoded with mode '+C.toString(t)+`.
- Suggested mode is: `+C.toString(r));switch(t===C.KANJI&&!Se.isKanjiModeEnabled()&&(t=C.BYTE),t){case C.NUMERIC:return new _t(n);case C.ALPHANUMERIC:return new Dt(n);case C.KANJI:return new Ft(n);case C.BYTE:return new Ut(n)}}te.fromArray=function(e){return e.reduce(function(t,r){return typeof r=="string"?t.push($t(r,null)):r.data&&t.push($t(r.data,r.mode)),t},[])};te.fromString=function(e,t){let r=Qt(e,Se.isKanjiModeEnabled()),o=kn(r),i=$n(o,t),a=Mn.find_path(i.map,"start","end"),s=[];for(let c=1;c<a.length-1;c++)s.push(i.table[a[c]].node);return te.fromArray(Ln(s))};te.rawSplit=function(e){return te.fromArray(Qt(e,Se.isKanjiModeEnabled()))}});var zt=E(Ht=>{var Be=Q(),Fe=pe(),_n=nt(),Dn=ot(),Un=it(),Fn=ct(),He=lt(),ze=xe(),Qn=gt(),qe=Et(),On=At(),Hn=H(),Qe=Ot();function zn(n,e){let t=n.size,r=Fn.getPositions(e);for(let o=0;o<r.length;o++){let i=r[o][0],a=r[o][1];for(let s=-1;s<=7;s++)if(!(i+s<=-1||t<=i+s))for(let c=-1;c<=7;c++)a+c<=-1||t<=a+c||(s>=0&&s<=6&&(c===0||c===6)||c>=0&&c<=6&&(s===0||s===6)||s>=2&&s<=4&&c>=2&&c<=4?n.set(i+s,a+c,!0,!0):n.set(i+s,a+c,!1,!0))}}function Vn(n){let e=n.size;for(let t=8;t<e-8;t++){let r=t%2===0;n.set(t,6,r,!0),n.set(6,t,r,!0)}}function Kn(n,e){let t=Un.getPositions(e);for(let r=0;r<t.length;r++){let o=t[r][0],i=t[r][1];for(let a=-2;a<=2;a++)for(let s=-2;s<=2;s++)a===-2||a===2||s===-2||s===2||a===0&&s===0?n.set(o+a,i+s,!0,!0):n.set(o+a,i+s,!1,!0)}}function Jn(n,e){let t=n.size,r=qe.getEncodedBits(e),o,i,a;for(let s=0;s<18;s++)o=Math.floor(s/3),i=s%3+t-8-3,a=(r>>s&1)===1,n.set(o,i,a,!0),n.set(i,o,a,!0)}function Oe(n,e,t){let r=n.size,o=On.getEncodedBits(e,t),i,a;for(i=0;i<15;i++)a=(o>>i&1)===1,i<6?n.set(i,8,a,!0):i<8?n.set(i+1,8,a,!0):n.set(r-15+i,8,a,!0),i<8?n.set(8,r-i-1,a,!0):i<9?n.set(8,15-i-1+1,a,!0):n.set(8,15-i-1,a,!0);n.set(r-8,8,1,!0)}function Wn(n,e){let t=n.size,r=-1,o=t-1,i=7,a=0;for(let s=t-1;s>0;s-=2)for(s===6&&s--;;){for(let c=0;c<2;c++)if(!n.isReserved(o,s-c)){let u=!1;a<e.length&&(u=(e[a]>>>i&1)===1),n.set(o,s-c,u),i--,i===-1&&(a++,i=7)}if(o+=r,o<0||t<=o){o-=r,r=-r;break}}}function jn(n,e,t){let r=new _n;t.forEach(function(c){r.put(c.mode.bit,4),r.put(c.getLength(),Hn.getCharCountIndicator(c.mode,n)),c.write(r)});let o=Be.getSymbolTotalCodewords(n),i=ze.getTotalCodewordsCount(n,e),a=(o-i)*8;for(r.getLengthInBits()+4<=a&&r.put(0,4);r.getLengthInBits()%8!==0;)r.putBit(0);let s=(a-r.getLengthInBits())/8;for(let c=0;c<s;c++)r.put(c%2?17:236,8);return Yn(r,n,e)}function Yn(n,e,t){let r=Be.getSymbolTotalCodewords(e),o=ze.getTotalCodewordsCount(e,t),i=r-o,a=ze.getBlocksCount(e,t),s=r%a,c=a-s,u=Math.floor(r/a),f=Math.floor(i/a),b=f+1,m=u-f,B=new Qn(m),I=0,T=new Array(a),D=new Array(a),V=0,P=new Uint8Array(n.buffer);for(let F=0;F<a;F++){let l=F<c?f:b;T[F]=P.slice(I,I+l),D[F]=B.encode(T[F]),I+=l,V=Math.max(V,l)}let ne=new Uint8Array(r),re=0,N,k;for(N=0;N<V;N++)for(k=0;k<a;k++)N<T[k].length&&(ne[re++]=T[k][N]);for(N=0;N<m;N++)for(k=0;k<a;k++)ne[re++]=D[k][N];return ne}function Gn(n,e,t,r){let o;if(Array.isArray(n))o=Qe.fromArray(n);else if(typeof n=="string"){let u=e;if(!u){let f=Qe.rawSplit(n);u=qe.getBestVersionForData(f,t)}o=Qe.fromString(n,u||40)}else throw new Error("Invalid data");let i=qe.getBestVersionForData(o,t);if(!i)throw new Error("The amount of data is too big to be stored in a QR Code");if(!e)e=i;else if(e<i)throw new Error(`
-The chosen QR Code version cannot contain this amount of data.
-Minimum version required to store current data is: `+i+`.
-`);let a=jn(e,t,o),s=Be.getSymbolSize(e),c=new Dn(s);return zn(c,e),Vn(c),Kn(c,e),Oe(c,t,0),e>=7&&Jn(c,e),Wn(c,a),isNaN(r)&&(r=He.getBestMask(c,Oe.bind(null,c,t))),He.applyMask(r,c),Oe(c,t,r),{modules:c,version:e,errorCorrectionLevel:t,maskPattern:r,segments:o}}Ht.create=function(e,t){if(typeof e>"u"||e==="")throw new Error("No input text");let r=Fe.M,o,i;return typeof t<"u"&&(r=Fe.from(t.errorCorrectionLevel,Fe.M),o=qe.from(t.version),i=He.from(t.maskPattern),t.toSJISFunc&&Be.setToSJISFunction(t.toSJISFunc)),Gn(e,o,r,i)}});var Ve=E(Y=>{function Vt(n){if(typeof n=="number"&&(n=n.toString()),typeof n!="string")throw new Error("Color should be defined as hex string");let e=n.slice().replace("#","").split("");if(e.length<3||e.length===5||e.length>8)throw new Error("Invalid hex color: "+n);(e.length===3||e.length===4)&&(e=Array.prototype.concat.apply([],e.map(function(r){return[r,r]}))),e.length===6&&e.push("F","F");let t=parseInt(e.join(""),16);return{r:t>>24&255,g:t>>16&255,b:t>>8&255,a:t&255,hex:"#"+e.slice(0,6).join("")}}Y.getOptions=function(e){e||(e={}),e.color||(e.color={});let t=typeof e.margin>"u"||e.margin===null||e.margin<0?4:e.margin,r=e.width&&e.width>=21?e.width:void 0,o=e.scale||4;return{width:r,scale:r?4:o,margin:t,color:{dark:Vt(e.color.dark||"#000000ff"),light:Vt(e.color.light||"#ffffffff")},type:e.type,rendererOpts:e.rendererOpts||{}}};Y.getScale=function(e,t){return t.width&&t.width>=e+t.margin*2?t.width/(e+t.margin*2):t.scale};Y.getImageWidth=function(e,t){let r=Y.getScale(e,t);return Math.floor((e+t.margin*2)*r)};Y.qrToImageData=function(e,t,r){let o=t.modules.size,i=t.modules.data,a=Y.getScale(o,r),s=Math.floor((o+r.margin*2)*a),c=r.margin*a,u=[r.color.light,r.color.dark];for(let f=0;f<s;f++)for(let b=0;b<s;b++){let m=(f*s+b)*4,B=r.color.light;if(f>=c&&b>=c&&f<s-c&&b<s-c){let I=Math.floor((f-c)/a),T=Math.floor((b-c)/a);B=u[i[I*o+T]?1:0]}e[m++]=B.r,e[m++]=B.g,e[m++]=B.b,e[m]=B.a}}});var Kt=E(Ae=>{var Ke=Ve();function Zn(n,e,t){n.clearRect(0,0,e.width,e.height),e.style||(e.style={}),e.height=t,e.width=t,e.style.height=t+"px",e.style.width=t+"px"}function Xn(){try{return document.createElement("canvas")}catch{throw new Error("You need to specify a canvas element")}}Ae.render=function(e,t,r){let o=r,i=t;typeof o>"u"&&(!t||!t.getContext)&&(o=t,t=void 0),t||(i=Xn()),o=Ke.getOptions(o);let a=Ke.getImageWidth(e.modules.size,o),s=i.getContext("2d"),c=s.createImageData(a,a);return Ke.qrToImageData(c.data,e,o),Zn(s,i,a),s.putImageData(c,0,0),i};Ae.renderToDataURL=function(e,t,r){let o=r;typeof o>"u"&&(!t||!t.getContext)&&(o=t,t=void 0),o||(o={});let i=Ae.render(e,t,o),a=o.type||"image/png",s=o.rendererOpts||{};return i.toDataURL(a,s.quality)}});var jt=E(Wt=>{var er=Ve();function Jt(n,e){let t=n.a/255,r=e+'="'+n.hex+'"';return t<1?r+" "+e+'-opacity="'+t.toFixed(2).slice(1)+'"':r}function Je(n,e,t){let r=n+e;return typeof t<"u"&&(r+=" "+t),r}function tr(n,e,t){let r="",o=0,i=!1,a=0;for(let s=0;s<n.length;s++){let c=Math.floor(s%e),u=Math.floor(s/e);!c&&!i&&(i=!0),n[s]?(a++,s>0&&c>0&&n[s-1]||(r+=i?Je("M",c+t,.5+u+t):Je("m",o,0),o=0,i=!1),c+1<e&&n[s+1]||(r+=Je("h",a),a=0)):o++}return r}Wt.render=function(e,t,r){let o=er.getOptions(t),i=e.modules.size,a=e.modules.data,s=i+o.margin*2,c=o.color.light.a?"<path "+Jt(o.color.light,"fill")+' d="M0 0h'+s+"v"+s+'H0z"/>':"",u="<path "+Jt(o.color.dark,"stroke")+' d="'+tr(a,i,o.margin)+'"/>',f='viewBox="0 0 '+s+" "+s+'"',m='<svg xmlns="http://www.w3.org/2000/svg" '+(o.width?'width="'+o.width+'" height="'+o.width+'" ':"")+f+' shape-rendering="crispEdges">'+c+u+`</svg>
-`;return typeof r=="function"&&r(null,m),m}});var Gt=E(fe=>{var nr=Xe(),We=zt(),Yt=Kt(),rr=jt();function je(n,e,t,r,o){let i=[].slice.call(arguments,1),a=i.length,s=typeof i[a-1]=="function";if(!s&&!nr())throw new Error("Callback required as last argument");if(s){if(a<2)throw new Error("Too few arguments provided");a===2?(o=t,t=e,e=r=void 0):a===3&&(e.getContext&&typeof o>"u"?(o=r,r=void 0):(o=r,r=t,t=e,e=void 0))}else{if(a<1)throw new Error("Too few arguments provided");return a===1?(t=e,e=r=void 0):a===2&&!e.getContext&&(r=t,t=e,e=void 0),new Promise(function(c,u){try{let f=We.create(t,r);c(n(f,e,r))}catch(f){u(f)}})}try{let c=We.create(t,r);o(null,n(c,e,r))}catch(c){o(c)}}fe.create=We.create;fe.toCanvas=je.bind(null,Yt.render);fe.toDataURL=je.bind(null,Yt.renderToDataURL);fe.toString=je.bind(null,function(n,e,t){return rr.render(n,t)})});var Ye=un(Gt(),1),Te={weixinTitle:["\u5FAE\u4FE1\u6E20\u9053","WeChat channel"],qqTitle:["QQ \u6E20\u9053","QQ channel"],webhookTitle:["Webhook \u6E20\u9053","Webhook channels"],receive:["\u5165\u7AD9\u63A5\u6536","Receive messages"],listening:["\u6B63\u5728\u76D1\u542C\u5165\u7AD9","Listening for messages"],receiveOff:["\u672A\u5F00\u542F\u5165\u7AD9","Receiving is off"],waitingReceive:["\u6B63\u5728\u8FDE\u63A5","Connecting"],mainTitle:["\u901A\u4FE1\u6E20\u9053","Channels"],signingSecret:["OneBot \u4E0A\u62A5\u7B7E\u540D\u5BC6\u94A5","OneBot event signing secret"],onebotHint:["\u5C06\u4E0B\u65B9\u4E0A\u62A5\u5730\u5740\u586B\u5165 OneBot\uFF0C\u914D\u7F6E\u76F8\u540C\u7684\u7B7E\u540D\u5BC6\u94A5\u3002","Configure the reporting URL and the same signing secret in OneBot."],weak_signing_secret:["\u7B7E\u540D\u5BC6\u94A5\u81F3\u5C11 16 \u4E2A\u5B57\u7B26","Use a signing secret of at least 16 characters"],signing_secret_required:["\u63A5\u6536 OneBot \u6D88\u606F\u9700\u8981\u7B7E\u540D\u5BC6\u94A5","A signing secret is required for OneBot reports"],duplicate_qq_listener:["\u8BE5 AppID \u5DF2\u542F\u7528 Gateway \u63A5\u6536","This AppID already has an active Gateway listener"],unbind:["\u89E3\u7ED1","Unbind"],unbindConfirm:["\u89E3\u9664\u8BE5\u5FAE\u4FE1\u6E20\u9053\u7ED1\u5B9A\uFF1F","Unbind this WeChat channel?"],inbound:["\u6700\u8FD1\u63A5\u6536","Last received"],outbound:["\u6700\u8FD1\u53D1\u9001","Last sent"],connecting:["\u8FDE\u63A5\u4E2D","Connecting"],multiPurpose:["\u53EF\u4F9B\u901A\u77E5\u4E2D\u5FC3\u6216\u5176\u4ED6\u63D2\u4EF6\u72EC\u7ACB\u4F7F\u7528\u3002","Available to the notification center and other plugins."],channels:["\u6E20\u9053","Channels"],add:["\u6DFB\u52A0\u6E20\u9053","Add channel"],edit:["\u7F16\u8F91","Edit"],remove:["\u5220\u9664","Delete"],removeConfirm:["\u5220\u9664\u6B64\u901A\u77E5\u6E20\u9053\uFF1F","Delete this notification channel?"],test:["\u53D1\u9001\u6D4B\u8BD5\u6D88\u606F","Send test message"],enabled:["\u5DF2\u542F\u7528","Enabled"],disabled:["\u5DF2\u505C\u7528","Disabled"],name:["\u540D\u79F0","Name"],type:["\u6E20\u9053\u7C7B\u578B","Channel type"],save:["\u4FDD\u5B58","Save"],cancel:["\u53D6\u6D88","Cancel"],close:["\u5173\u95ED","Close"],noChannels:["\u8FD8\u6CA1\u6709\u6E20\u9053","No channels configured"],accepted:["\u6E20\u9053\u5DF2\u63A5\u53D7","Accepted by channel"],failed:["\u6295\u9012\u5931\u8D25","Delivery failed"],saved:["\u5DF2\u4FDD\u5B58","Saved"],appId:["QQ AppID","QQ AppID"],appSecret:["QQ AppSecret","QQ AppSecret"],openid:["\u76EE\u6807 OpenID\uFF08\u53EF\u9009\uFF09","Target OpenID (optional)"],targetType:["\u76EE\u6807\u7C7B\u578B","Recipient type"],user:["\u79C1\u804A","Direct message"],group:["\u7FA4\u804A","Group"],token:["\u6E20\u9053\u4EE4\u724C\u6216\u7B7E\u540D\u5BC6\u94A5","Channel token or signing secret"],target:["\u63A5\u6536\u8005","Recipient"],corpId:["\u4F01\u4E1A ID","Company ID"],agentId:["\u5E94\u7528 ID","Agent ID"],url:["\u5730\u5740","Endpoint URL"],unchanged:["\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u6CBF\u7528","Stored. Leave blank to keep it."],weixinBind:["\u626B\u7801\u7ED1\u5B9A","Scan to bind"],weixinRebind:["\u91CD\u65B0\u7ED1\u5B9A","Rebind"],weixinRetry:["\u91CD\u65B0\u83B7\u53D6\u4E8C\u7EF4\u7801","Get a new QR code"],weixinQr:["\u5FAE\u4FE1\u7ED1\u5B9A\u4E8C\u7EF4\u7801","WeChat pairing QR code"],weixinPollFailed:["\u6682\u65F6\u65E0\u6CD5\u67E5\u770B\u626B\u7801\u72B6\u6001\uFF0C\u6B63\u5728\u91CD\u8BD5\u3002","Could not check pairing status. Retrying."],weixinQrFailed:["\u4E8C\u7EF4\u7801\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u3002","Could not load the QR code. Try again."],weixinScan:["\u8BF7\u7528\u5FAE\u4FE1\u626B\u63CF\u4E8C\u7EF4\u7801\u5E76\u786E\u8BA4\u3002","Scan the QR code in WeChat and confirm."],weixinScanned:["\u5DF2\u626B\u7801\uFF0C\u8BF7\u5728\u5FAE\u4FE1\u4E2D\u786E\u8BA4\u3002","Code scanned. Confirm in WeChat."],weixinCode:["\u8F93\u5165\u5FAE\u4FE1\u663E\u793A\u7684\u9A8C\u8BC1\u7801","Enter the verification code shown in WeChat"],weixinExpired:["\u5F53\u524D\u4E8C\u7EF4\u7801\u5DF2\u5931\u6548\uFF0C\u8BF7\u5173\u95ED\u540E\u91CD\u65B0\u7ED1\u5B9A\u3002","The QR code expired. Close and start binding again."],weixinActivate:["\u8BFB\u53D6\u6FC0\u6D3B\u6D88\u606F","Read activation message"],weixinActivateHint:["\u8BF7\u5148\u4ECE\u7ED1\u5B9A\u7684\u5FAE\u4FE1\u8D26\u53F7\u7ED9\u673A\u5668\u4EBA\u53D1\u9001\u4E00\u6761\u6D88\u606F\uFF0C\u7136\u540E\u70B9\u51FB\u8BFB\u53D6\u6FC0\u6D3B\u6D88\u606F\u3002","Send the bot a message from the bound WeChat account, then read the activation message."],weixinNoMessage:["\u8FD8\u6CA1\u6709\u6536\u5230\u6FC0\u6D3B\u6D88\u606F\uFF0C\u53EF\u91CD\u8BD5\u3002","No activation message yet. You can retry."],weixinReady:["\u5FAE\u4FE1\u5DF2\u6FC0\u6D3B","WeChat conversation is active"],qqBind:["\u7ED1\u5B9A QQ \u76EE\u6807","Pair QQ recipient"],qqHint:["\u628A\u6B64\u914D\u5BF9\u7801\u79C1\u53D1\u7ED9\u673A\u5668\u4EBA\uFF0C\u6216\u5728\u7FA4\u91CC @ \u673A\u5668\u4EBA\u5E76\u53D1\u9001\u6B64\u914D\u5BF9\u7801\u3002","DM this code to the bot, or mention the bot with the code in a group."],qqLimit:["QQ \u53EF\u80FD\u62D2\u7EDD\u6CA1\u6709\u8FD1\u671F\u4E92\u52A8\u6216\u8D85\u989D\u7684\u4E3B\u52A8\u6D88\u606F\u3002","QQ may reject proactive messages without recent interaction or when a limit is reached."],pairing:["\u6B63\u5728\u7B49\u5F85\u914D\u5BF9\u6D88\u606F\u2026","Waiting for the pairing message\u2026"],loading:["\u8BF7\u6C42\u4E2D\u2026","Working\u2026"],ready:["\u53EF\u53D1\u9001","Ready"],setup:["\u5F85\u7ED1\u5B9A\u6216\u6FC0\u6D3B","Pairing or activation required"],timeout:["\u6E20\u9053\u8BF7\u6C42\u8D85\u65F6","Channel request timed out"],network_error:["\u65E0\u6CD5\u8FDE\u63A5\u6E20\u9053","Could not connect to channel"],provider_rejected:["\u6E20\u9053\u62D2\u7EDD\u4E86\u8BF7\u6C42\uFF0C\u8BF7\u68C0\u67E5\u914D\u7F6E\u6216\u63A5\u6536\u8303\u56F4","Provider rejected the request. Check the configuration and recipient."],qq_proactive_denied:["QQ \u62D2\u7EDD\u4E3B\u52A8\u6D88\u606F\uFF0C\u8BF7\u5148\u4E0E\u673A\u5668\u4EBA\u4E92\u52A8\u5E76\u68C0\u67E5\u6388\u6743","QQ rejected the proactive message. Interact with the bot and check its permissions."],weixin_delivery_unconfirmed:["\u5FAE\u4FE1\u672A\u8FD4\u56DE\u6D88\u606F\u7F16\u53F7\uFF0C\u624B\u673A\u7AEF\u6536\u4EF6\u672A\u786E\u8BA4","WeChat returned no message ID. Receipt on the phone is unconfirmed."],qq_pairing_timeout:["\u914D\u5BF9\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210\u914D\u5BF9\u7801","Pairing timed out. Generate a new code."]},or={"weixin-ilink":"\u5FAE\u4FE1 iLink","qq-bot":"QQ Bot",wxpusher:"WxPusher",pushplus:"PushPlus",serverchan:"Server\u9171\xB3","wecom-app":"WeCom","qq-onebot":"OneBot v11","feishu-webhook":"Feishu","generic-webhook":"Webhook"},Zt={"weixin-ilink":[],"qq-bot":["appId","appSecret","openid","targetType"],wxpusher:["token","target"],pushplus:["token","target"],serverchan:["token"],"wecom-app":["corpId","agentId","token","target","url"],"qq-onebot":["url","token","target","targetType","signingSecret"],"feishu-webhook":["url","token"],"generic-webhook":["url","token"]},Xt=new Set(["token","appSecret","url","signingSecret"]),g=n=>String(n??"").replace(/[&<>"']/g,e=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[e]),ir={weixin:["weixin-ilink"],qq:["qq-bot","qq-onebot"],webhook:["wxpusher","pushplus","serverchan","wecom-app","feishu-webhook","generic-webhook"]};function sr(n,e,t){let r=ir[t],o,i="",a=!1,s=l=>Te[l]?.[e.locale==="en"?1:0]??l,c=l=>l==="weixin-ilink"&&e.locale==="en"?"WeChat iLink":or[l],u=(l,y="GET",d,w)=>e.apiResponse(t+"/"+l,{method:y,body:d},w).then(h=>h.json()),f=(l,y=!1)=>{i=l,a=y},b=(l,y="",d="lm-btn-sm")=>`<button type="button" class="lm-btn ${d}" ${y}>${g(s(l))}</button>`,m=(l,y)=>`<label class="lm-field"><span class="lm-label">${g(s(l))}</span>${y}</label>`;function B(){return u("settings").then(l=>{o=l,N()})}function I(l){e.signal.aborted||(f(l?.message??"failed",!0),N())}function T(l,y,d=""){let w=n.querySelector("dialog");w?.close(),w?.remove();let h=document.createElement("dialog");h.className="lm-dialog",h.setAttribute("aria-label",s(l)),h.innerHTML=`<header class="lm-dialog-head"><h2>${g(s(l))}</h2>
-      <button type="button" class="lm-btn lm-btn-sm lm-btn-ghost lm-dialog-close" data-close aria-label="${g(s("close"))}">\xD7</button>
-      </header><div class="lm-dialog-body">${y}<p role="status" data-feedback hidden></p></div>
-      ${d?`<footer class="lm-dialog-foot">${d}</footer>`:""}`,n.append(h);let q=new AbortController;h.addEventListener("close",()=>{q.abort(),h.remove()},{once:!0}),h.querySelector("[data-close]").onclick=()=>h.close(),h.showModal();let v=(p,x=!1)=>{if(q.signal.aborted)return;let R=h.querySelector("[data-feedback]");R.textContent=p?s(p):"",R.hidden=!p,R.className=x?"lm-banner is-error":"lm-help"};return{dialog:h,signal:q.signal,feedback:v}}function D(l){let{dialog:y,signal:d,feedback:w}=T(l?"edit":"add",`<form id="ntf-editor" class="ntf-fields">
-      ${m("name",`<input class="lm-input" name="name" maxlength="80" required value="${g(l?.name)}">`)}
-      ${m("type",`<select class="lm-select" aria-label="${g(s("type"))}" name="type" ${l?"disabled":""}>${r.map(p=>`<option value="${p}" ${p===l?.type?"selected":""}>${g(c(p))}</option>`).join("")}</select>`)}
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __commonJS = (cb, mod) => function __require() {
+  try {
+    return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+  } catch (e) {
+    throw mod = 0, e;
+  }
+};
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+
+// node_modules/qrcode/lib/can-promise.js
+var require_can_promise = __commonJS({
+  "node_modules/qrcode/lib/can-promise.js"(exports, module) {
+    module.exports = function() {
+      return typeof Promise === "function" && Promise.prototype && Promise.prototype.then;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/utils.js
+var require_utils = __commonJS({
+  "node_modules/qrcode/lib/core/utils.js"(exports) {
+    var toSJISFunction;
+    var CODEWORDS_COUNT = [
+      0,
+      // Not used
+      26,
+      44,
+      70,
+      100,
+      134,
+      172,
+      196,
+      242,
+      292,
+      346,
+      404,
+      466,
+      532,
+      581,
+      655,
+      733,
+      815,
+      901,
+      991,
+      1085,
+      1156,
+      1258,
+      1364,
+      1474,
+      1588,
+      1706,
+      1828,
+      1921,
+      2051,
+      2185,
+      2323,
+      2465,
+      2611,
+      2761,
+      2876,
+      3034,
+      3196,
+      3362,
+      3532,
+      3706
+    ];
+    exports.getSymbolSize = function getSymbolSize(version) {
+      if (!version) throw new Error('"version" cannot be null or undefined');
+      if (version < 1 || version > 40) throw new Error('"version" should be in range from 1 to 40');
+      return version * 4 + 17;
+    };
+    exports.getSymbolTotalCodewords = function getSymbolTotalCodewords(version) {
+      return CODEWORDS_COUNT[version];
+    };
+    exports.getBCHDigit = function(data) {
+      let digit = 0;
+      while (data !== 0) {
+        digit++;
+        data >>>= 1;
+      }
+      return digit;
+    };
+    exports.setToSJISFunction = function setToSJISFunction(f) {
+      if (typeof f !== "function") {
+        throw new Error('"toSJISFunc" is not a valid function.');
+      }
+      toSJISFunction = f;
+    };
+    exports.isKanjiModeEnabled = function() {
+      return typeof toSJISFunction !== "undefined";
+    };
+    exports.toSJIS = function toSJIS(kanji) {
+      return toSJISFunction(kanji);
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/error-correction-level.js
+var require_error_correction_level = __commonJS({
+  "node_modules/qrcode/lib/core/error-correction-level.js"(exports) {
+    exports.L = { bit: 1 };
+    exports.M = { bit: 0 };
+    exports.Q = { bit: 3 };
+    exports.H = { bit: 2 };
+    function fromString(string) {
+      if (typeof string !== "string") {
+        throw new Error("Param is not a string");
+      }
+      const lcStr = string.toLowerCase();
+      switch (lcStr) {
+        case "l":
+        case "low":
+          return exports.L;
+        case "m":
+        case "medium":
+          return exports.M;
+        case "q":
+        case "quartile":
+          return exports.Q;
+        case "h":
+        case "high":
+          return exports.H;
+        default:
+          throw new Error("Unknown EC Level: " + string);
+      }
+    }
+    exports.isValid = function isValid(level) {
+      return level && typeof level.bit !== "undefined" && level.bit >= 0 && level.bit < 4;
+    };
+    exports.from = function from(value, defaultValue) {
+      if (exports.isValid(value)) {
+        return value;
+      }
+      try {
+        return fromString(value);
+      } catch (e) {
+        return defaultValue;
+      }
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/bit-buffer.js
+var require_bit_buffer = __commonJS({
+  "node_modules/qrcode/lib/core/bit-buffer.js"(exports, module) {
+    function BitBuffer() {
+      this.buffer = [];
+      this.length = 0;
+    }
+    BitBuffer.prototype = {
+      get: function(index) {
+        const bufIndex = Math.floor(index / 8);
+        return (this.buffer[bufIndex] >>> 7 - index % 8 & 1) === 1;
+      },
+      put: function(num, length) {
+        for (let i = 0; i < length; i++) {
+          this.putBit((num >>> length - i - 1 & 1) === 1);
+        }
+      },
+      getLengthInBits: function() {
+        return this.length;
+      },
+      putBit: function(bit) {
+        const bufIndex = Math.floor(this.length / 8);
+        if (this.buffer.length <= bufIndex) {
+          this.buffer.push(0);
+        }
+        if (bit) {
+          this.buffer[bufIndex] |= 128 >>> this.length % 8;
+        }
+        this.length++;
+      }
+    };
+    module.exports = BitBuffer;
+  }
+});
+
+// node_modules/qrcode/lib/core/bit-matrix.js
+var require_bit_matrix = __commonJS({
+  "node_modules/qrcode/lib/core/bit-matrix.js"(exports, module) {
+    function BitMatrix(size) {
+      if (!size || size < 1) {
+        throw new Error("BitMatrix size must be defined and greater than 0");
+      }
+      this.size = size;
+      this.data = new Uint8Array(size * size);
+      this.reservedBit = new Uint8Array(size * size);
+    }
+    BitMatrix.prototype.set = function(row, col, value, reserved) {
+      const index = row * this.size + col;
+      this.data[index] = value;
+      if (reserved) this.reservedBit[index] = true;
+    };
+    BitMatrix.prototype.get = function(row, col) {
+      return this.data[row * this.size + col];
+    };
+    BitMatrix.prototype.xor = function(row, col, value) {
+      this.data[row * this.size + col] ^= value;
+    };
+    BitMatrix.prototype.isReserved = function(row, col) {
+      return this.reservedBit[row * this.size + col];
+    };
+    module.exports = BitMatrix;
+  }
+});
+
+// node_modules/qrcode/lib/core/alignment-pattern.js
+var require_alignment_pattern = __commonJS({
+  "node_modules/qrcode/lib/core/alignment-pattern.js"(exports) {
+    var getSymbolSize = require_utils().getSymbolSize;
+    exports.getRowColCoords = function getRowColCoords(version) {
+      if (version === 1) return [];
+      const posCount = Math.floor(version / 7) + 2;
+      const size = getSymbolSize(version);
+      const intervals = size === 145 ? 26 : Math.ceil((size - 13) / (2 * posCount - 2)) * 2;
+      const positions = [size - 7];
+      for (let i = 1; i < posCount - 1; i++) {
+        positions[i] = positions[i - 1] - intervals;
+      }
+      positions.push(6);
+      return positions.reverse();
+    };
+    exports.getPositions = function getPositions(version) {
+      const coords = [];
+      const pos = exports.getRowColCoords(version);
+      const posLength = pos.length;
+      for (let i = 0; i < posLength; i++) {
+        for (let j = 0; j < posLength; j++) {
+          if (i === 0 && j === 0 || // top-left
+          i === 0 && j === posLength - 1 || // bottom-left
+          i === posLength - 1 && j === 0) {
+            continue;
+          }
+          coords.push([pos[i], pos[j]]);
+        }
+      }
+      return coords;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/finder-pattern.js
+var require_finder_pattern = __commonJS({
+  "node_modules/qrcode/lib/core/finder-pattern.js"(exports) {
+    var getSymbolSize = require_utils().getSymbolSize;
+    var FINDER_PATTERN_SIZE = 7;
+    exports.getPositions = function getPositions(version) {
+      const size = getSymbolSize(version);
+      return [
+        // top-left
+        [0, 0],
+        // top-right
+        [size - FINDER_PATTERN_SIZE, 0],
+        // bottom-left
+        [0, size - FINDER_PATTERN_SIZE]
+      ];
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/mask-pattern.js
+var require_mask_pattern = __commonJS({
+  "node_modules/qrcode/lib/core/mask-pattern.js"(exports) {
+    exports.Patterns = {
+      PATTERN000: 0,
+      PATTERN001: 1,
+      PATTERN010: 2,
+      PATTERN011: 3,
+      PATTERN100: 4,
+      PATTERN101: 5,
+      PATTERN110: 6,
+      PATTERN111: 7
+    };
+    var PenaltyScores = {
+      N1: 3,
+      N2: 3,
+      N3: 40,
+      N4: 10
+    };
+    exports.isValid = function isValid(mask) {
+      return mask != null && mask !== "" && !isNaN(mask) && mask >= 0 && mask <= 7;
+    };
+    exports.from = function from(value) {
+      return exports.isValid(value) ? parseInt(value, 10) : void 0;
+    };
+    exports.getPenaltyN1 = function getPenaltyN1(data) {
+      const size = data.size;
+      let points = 0;
+      let sameCountCol = 0;
+      let sameCountRow = 0;
+      let lastCol = null;
+      let lastRow = null;
+      for (let row = 0; row < size; row++) {
+        sameCountCol = sameCountRow = 0;
+        lastCol = lastRow = null;
+        for (let col = 0; col < size; col++) {
+          let module2 = data.get(row, col);
+          if (module2 === lastCol) {
+            sameCountCol++;
+          } else {
+            if (sameCountCol >= 5) points += PenaltyScores.N1 + (sameCountCol - 5);
+            lastCol = module2;
+            sameCountCol = 1;
+          }
+          module2 = data.get(col, row);
+          if (module2 === lastRow) {
+            sameCountRow++;
+          } else {
+            if (sameCountRow >= 5) points += PenaltyScores.N1 + (sameCountRow - 5);
+            lastRow = module2;
+            sameCountRow = 1;
+          }
+        }
+        if (sameCountCol >= 5) points += PenaltyScores.N1 + (sameCountCol - 5);
+        if (sameCountRow >= 5) points += PenaltyScores.N1 + (sameCountRow - 5);
+      }
+      return points;
+    };
+    exports.getPenaltyN2 = function getPenaltyN2(data) {
+      const size = data.size;
+      let points = 0;
+      for (let row = 0; row < size - 1; row++) {
+        for (let col = 0; col < size - 1; col++) {
+          const last = data.get(row, col) + data.get(row, col + 1) + data.get(row + 1, col) + data.get(row + 1, col + 1);
+          if (last === 4 || last === 0) points++;
+        }
+      }
+      return points * PenaltyScores.N2;
+    };
+    exports.getPenaltyN3 = function getPenaltyN3(data) {
+      const size = data.size;
+      let points = 0;
+      let bitsCol = 0;
+      let bitsRow = 0;
+      for (let row = 0; row < size; row++) {
+        bitsCol = bitsRow = 0;
+        for (let col = 0; col < size; col++) {
+          bitsCol = bitsCol << 1 & 2047 | data.get(row, col);
+          if (col >= 10 && (bitsCol === 1488 || bitsCol === 93)) points++;
+          bitsRow = bitsRow << 1 & 2047 | data.get(col, row);
+          if (col >= 10 && (bitsRow === 1488 || bitsRow === 93)) points++;
+        }
+      }
+      return points * PenaltyScores.N3;
+    };
+    exports.getPenaltyN4 = function getPenaltyN4(data) {
+      let darkCount = 0;
+      const modulesCount = data.data.length;
+      for (let i = 0; i < modulesCount; i++) darkCount += data.data[i];
+      const k = Math.abs(Math.ceil(darkCount * 100 / modulesCount / 5) - 10);
+      return k * PenaltyScores.N4;
+    };
+    function getMaskAt(maskPattern, i, j) {
+      switch (maskPattern) {
+        case exports.Patterns.PATTERN000:
+          return (i + j) % 2 === 0;
+        case exports.Patterns.PATTERN001:
+          return i % 2 === 0;
+        case exports.Patterns.PATTERN010:
+          return j % 3 === 0;
+        case exports.Patterns.PATTERN011:
+          return (i + j) % 3 === 0;
+        case exports.Patterns.PATTERN100:
+          return (Math.floor(i / 2) + Math.floor(j / 3)) % 2 === 0;
+        case exports.Patterns.PATTERN101:
+          return i * j % 2 + i * j % 3 === 0;
+        case exports.Patterns.PATTERN110:
+          return (i * j % 2 + i * j % 3) % 2 === 0;
+        case exports.Patterns.PATTERN111:
+          return (i * j % 3 + (i + j) % 2) % 2 === 0;
+        default:
+          throw new Error("bad maskPattern:" + maskPattern);
+      }
+    }
+    exports.applyMask = function applyMask(pattern, data) {
+      const size = data.size;
+      for (let col = 0; col < size; col++) {
+        for (let row = 0; row < size; row++) {
+          if (data.isReserved(row, col)) continue;
+          data.xor(row, col, getMaskAt(pattern, row, col));
+        }
+      }
+    };
+    exports.getBestMask = function getBestMask(data, setupFormatFunc) {
+      const numPatterns = Object.keys(exports.Patterns).length;
+      let bestPattern = 0;
+      let lowerPenalty = Infinity;
+      for (let p = 0; p < numPatterns; p++) {
+        setupFormatFunc(p);
+        exports.applyMask(p, data);
+        const penalty = exports.getPenaltyN1(data) + exports.getPenaltyN2(data) + exports.getPenaltyN3(data) + exports.getPenaltyN4(data);
+        exports.applyMask(p, data);
+        if (penalty < lowerPenalty) {
+          lowerPenalty = penalty;
+          bestPattern = p;
+        }
+      }
+      return bestPattern;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/error-correction-code.js
+var require_error_correction_code = __commonJS({
+  "node_modules/qrcode/lib/core/error-correction-code.js"(exports) {
+    var ECLevel = require_error_correction_level();
+    var EC_BLOCKS_TABLE = [
+      // L  M  Q  H
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      2,
+      2,
+      1,
+      2,
+      2,
+      4,
+      1,
+      2,
+      4,
+      4,
+      2,
+      4,
+      4,
+      4,
+      2,
+      4,
+      6,
+      5,
+      2,
+      4,
+      6,
+      6,
+      2,
+      5,
+      8,
+      8,
+      4,
+      5,
+      8,
+      8,
+      4,
+      5,
+      8,
+      11,
+      4,
+      8,
+      10,
+      11,
+      4,
+      9,
+      12,
+      16,
+      4,
+      9,
+      16,
+      16,
+      6,
+      10,
+      12,
+      18,
+      6,
+      10,
+      17,
+      16,
+      6,
+      11,
+      16,
+      19,
+      6,
+      13,
+      18,
+      21,
+      7,
+      14,
+      21,
+      25,
+      8,
+      16,
+      20,
+      25,
+      8,
+      17,
+      23,
+      25,
+      9,
+      17,
+      23,
+      34,
+      9,
+      18,
+      25,
+      30,
+      10,
+      20,
+      27,
+      32,
+      12,
+      21,
+      29,
+      35,
+      12,
+      23,
+      34,
+      37,
+      12,
+      25,
+      34,
+      40,
+      13,
+      26,
+      35,
+      42,
+      14,
+      28,
+      38,
+      45,
+      15,
+      29,
+      40,
+      48,
+      16,
+      31,
+      43,
+      51,
+      17,
+      33,
+      45,
+      54,
+      18,
+      35,
+      48,
+      57,
+      19,
+      37,
+      51,
+      60,
+      19,
+      38,
+      53,
+      63,
+      20,
+      40,
+      56,
+      66,
+      21,
+      43,
+      59,
+      70,
+      22,
+      45,
+      62,
+      74,
+      24,
+      47,
+      65,
+      77,
+      25,
+      49,
+      68,
+      81
+    ];
+    var EC_CODEWORDS_TABLE = [
+      // L  M  Q  H
+      7,
+      10,
+      13,
+      17,
+      10,
+      16,
+      22,
+      28,
+      15,
+      26,
+      36,
+      44,
+      20,
+      36,
+      52,
+      64,
+      26,
+      48,
+      72,
+      88,
+      36,
+      64,
+      96,
+      112,
+      40,
+      72,
+      108,
+      130,
+      48,
+      88,
+      132,
+      156,
+      60,
+      110,
+      160,
+      192,
+      72,
+      130,
+      192,
+      224,
+      80,
+      150,
+      224,
+      264,
+      96,
+      176,
+      260,
+      308,
+      104,
+      198,
+      288,
+      352,
+      120,
+      216,
+      320,
+      384,
+      132,
+      240,
+      360,
+      432,
+      144,
+      280,
+      408,
+      480,
+      168,
+      308,
+      448,
+      532,
+      180,
+      338,
+      504,
+      588,
+      196,
+      364,
+      546,
+      650,
+      224,
+      416,
+      600,
+      700,
+      224,
+      442,
+      644,
+      750,
+      252,
+      476,
+      690,
+      816,
+      270,
+      504,
+      750,
+      900,
+      300,
+      560,
+      810,
+      960,
+      312,
+      588,
+      870,
+      1050,
+      336,
+      644,
+      952,
+      1110,
+      360,
+      700,
+      1020,
+      1200,
+      390,
+      728,
+      1050,
+      1260,
+      420,
+      784,
+      1140,
+      1350,
+      450,
+      812,
+      1200,
+      1440,
+      480,
+      868,
+      1290,
+      1530,
+      510,
+      924,
+      1350,
+      1620,
+      540,
+      980,
+      1440,
+      1710,
+      570,
+      1036,
+      1530,
+      1800,
+      570,
+      1064,
+      1590,
+      1890,
+      600,
+      1120,
+      1680,
+      1980,
+      630,
+      1204,
+      1770,
+      2100,
+      660,
+      1260,
+      1860,
+      2220,
+      720,
+      1316,
+      1950,
+      2310,
+      750,
+      1372,
+      2040,
+      2430
+    ];
+    exports.getBlocksCount = function getBlocksCount(version, errorCorrectionLevel) {
+      switch (errorCorrectionLevel) {
+        case ECLevel.L:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 0];
+        case ECLevel.M:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 1];
+        case ECLevel.Q:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 2];
+        case ECLevel.H:
+          return EC_BLOCKS_TABLE[(version - 1) * 4 + 3];
+        default:
+          return void 0;
+      }
+    };
+    exports.getTotalCodewordsCount = function getTotalCodewordsCount(version, errorCorrectionLevel) {
+      switch (errorCorrectionLevel) {
+        case ECLevel.L:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 0];
+        case ECLevel.M:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 1];
+        case ECLevel.Q:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 2];
+        case ECLevel.H:
+          return EC_CODEWORDS_TABLE[(version - 1) * 4 + 3];
+        default:
+          return void 0;
+      }
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/galois-field.js
+var require_galois_field = __commonJS({
+  "node_modules/qrcode/lib/core/galois-field.js"(exports) {
+    var EXP_TABLE = new Uint8Array(512);
+    var LOG_TABLE = new Uint8Array(256);
+    (function initTables() {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        EXP_TABLE[i] = x;
+        LOG_TABLE[x] = i;
+        x <<= 1;
+        if (x & 256) {
+          x ^= 285;
+        }
+      }
+      for (let i = 255; i < 512; i++) {
+        EXP_TABLE[i] = EXP_TABLE[i - 255];
+      }
+    })();
+    exports.log = function log(n) {
+      if (n < 1) throw new Error("log(" + n + ")");
+      return LOG_TABLE[n];
+    };
+    exports.exp = function exp(n) {
+      return EXP_TABLE[n];
+    };
+    exports.mul = function mul(x, y) {
+      if (x === 0 || y === 0) return 0;
+      return EXP_TABLE[LOG_TABLE[x] + LOG_TABLE[y]];
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/polynomial.js
+var require_polynomial = __commonJS({
+  "node_modules/qrcode/lib/core/polynomial.js"(exports) {
+    var GF = require_galois_field();
+    exports.mul = function mul(p1, p2) {
+      const coeff = new Uint8Array(p1.length + p2.length - 1);
+      for (let i = 0; i < p1.length; i++) {
+        for (let j = 0; j < p2.length; j++) {
+          coeff[i + j] ^= GF.mul(p1[i], p2[j]);
+        }
+      }
+      return coeff;
+    };
+    exports.mod = function mod(divident, divisor) {
+      let result = new Uint8Array(divident);
+      while (result.length - divisor.length >= 0) {
+        const coeff = result[0];
+        for (let i = 0; i < divisor.length; i++) {
+          result[i] ^= GF.mul(divisor[i], coeff);
+        }
+        let offset = 0;
+        while (offset < result.length && result[offset] === 0) offset++;
+        result = result.slice(offset);
+      }
+      return result;
+    };
+    exports.generateECPolynomial = function generateECPolynomial(degree) {
+      let poly = new Uint8Array([1]);
+      for (let i = 0; i < degree; i++) {
+        poly = exports.mul(poly, new Uint8Array([1, GF.exp(i)]));
+      }
+      return poly;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/reed-solomon-encoder.js
+var require_reed_solomon_encoder = __commonJS({
+  "node_modules/qrcode/lib/core/reed-solomon-encoder.js"(exports, module) {
+    var Polynomial = require_polynomial();
+    function ReedSolomonEncoder(degree) {
+      this.genPoly = void 0;
+      this.degree = degree;
+      if (this.degree) this.initialize(this.degree);
+    }
+    ReedSolomonEncoder.prototype.initialize = function initialize(degree) {
+      this.degree = degree;
+      this.genPoly = Polynomial.generateECPolynomial(this.degree);
+    };
+    ReedSolomonEncoder.prototype.encode = function encode(data) {
+      if (!this.genPoly) {
+        throw new Error("Encoder not initialized");
+      }
+      const paddedData = new Uint8Array(data.length + this.degree);
+      paddedData.set(data);
+      const remainder = Polynomial.mod(paddedData, this.genPoly);
+      const start = this.degree - remainder.length;
+      if (start > 0) {
+        const buff = new Uint8Array(this.degree);
+        buff.set(remainder, start);
+        return buff;
+      }
+      return remainder;
+    };
+    module.exports = ReedSolomonEncoder;
+  }
+});
+
+// node_modules/qrcode/lib/core/version-check.js
+var require_version_check = __commonJS({
+  "node_modules/qrcode/lib/core/version-check.js"(exports) {
+    exports.isValid = function isValid(version) {
+      return !isNaN(version) && version >= 1 && version <= 40;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/regex.js
+var require_regex = __commonJS({
+  "node_modules/qrcode/lib/core/regex.js"(exports) {
+    var numeric = "[0-9]+";
+    var alphanumeric = "[A-Z $%*+\\-./:]+";
+    var kanji = "(?:[u3000-u303F]|[u3040-u309F]|[u30A0-u30FF]|[uFF00-uFFEF]|[u4E00-u9FAF]|[u2605-u2606]|[u2190-u2195]|u203B|[u2010u2015u2018u2019u2025u2026u201Cu201Du2225u2260]|[u0391-u0451]|[u00A7u00A8u00B1u00B4u00D7u00F7])+";
+    kanji = kanji.replace(/u/g, "\\u");
+    var byte = "(?:(?![A-Z0-9 $%*+\\-./:]|" + kanji + ")(?:.|[\r\n]))+";
+    exports.KANJI = new RegExp(kanji, "g");
+    exports.BYTE_KANJI = new RegExp("[^A-Z0-9 $%*+\\-./:]+", "g");
+    exports.BYTE = new RegExp(byte, "g");
+    exports.NUMERIC = new RegExp(numeric, "g");
+    exports.ALPHANUMERIC = new RegExp(alphanumeric, "g");
+    var TEST_KANJI = new RegExp("^" + kanji + "$");
+    var TEST_NUMERIC = new RegExp("^" + numeric + "$");
+    var TEST_ALPHANUMERIC = new RegExp("^[A-Z0-9 $%*+\\-./:]+$");
+    exports.testKanji = function testKanji(str) {
+      return TEST_KANJI.test(str);
+    };
+    exports.testNumeric = function testNumeric(str) {
+      return TEST_NUMERIC.test(str);
+    };
+    exports.testAlphanumeric = function testAlphanumeric(str) {
+      return TEST_ALPHANUMERIC.test(str);
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/mode.js
+var require_mode = __commonJS({
+  "node_modules/qrcode/lib/core/mode.js"(exports) {
+    var VersionCheck = require_version_check();
+    var Regex = require_regex();
+    exports.NUMERIC = {
+      id: "Numeric",
+      bit: 1 << 0,
+      ccBits: [10, 12, 14]
+    };
+    exports.ALPHANUMERIC = {
+      id: "Alphanumeric",
+      bit: 1 << 1,
+      ccBits: [9, 11, 13]
+    };
+    exports.BYTE = {
+      id: "Byte",
+      bit: 1 << 2,
+      ccBits: [8, 16, 16]
+    };
+    exports.KANJI = {
+      id: "Kanji",
+      bit: 1 << 3,
+      ccBits: [8, 10, 12]
+    };
+    exports.MIXED = {
+      bit: -1
+    };
+    exports.getCharCountIndicator = function getCharCountIndicator(mode, version) {
+      if (!mode.ccBits) throw new Error("Invalid mode: " + mode);
+      if (!VersionCheck.isValid(version)) {
+        throw new Error("Invalid version: " + version);
+      }
+      if (version >= 1 && version < 10) return mode.ccBits[0];
+      else if (version < 27) return mode.ccBits[1];
+      return mode.ccBits[2];
+    };
+    exports.getBestModeForData = function getBestModeForData(dataStr) {
+      if (Regex.testNumeric(dataStr)) return exports.NUMERIC;
+      else if (Regex.testAlphanumeric(dataStr)) return exports.ALPHANUMERIC;
+      else if (Regex.testKanji(dataStr)) return exports.KANJI;
+      else return exports.BYTE;
+    };
+    exports.toString = function toString(mode) {
+      if (mode && mode.id) return mode.id;
+      throw new Error("Invalid mode");
+    };
+    exports.isValid = function isValid(mode) {
+      return mode && mode.bit && mode.ccBits;
+    };
+    function fromString(string) {
+      if (typeof string !== "string") {
+        throw new Error("Param is not a string");
+      }
+      const lcStr = string.toLowerCase();
+      switch (lcStr) {
+        case "numeric":
+          return exports.NUMERIC;
+        case "alphanumeric":
+          return exports.ALPHANUMERIC;
+        case "kanji":
+          return exports.KANJI;
+        case "byte":
+          return exports.BYTE;
+        default:
+          throw new Error("Unknown mode: " + string);
+      }
+    }
+    exports.from = function from(value, defaultValue) {
+      if (exports.isValid(value)) {
+        return value;
+      }
+      try {
+        return fromString(value);
+      } catch (e) {
+        return defaultValue;
+      }
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/version.js
+var require_version = __commonJS({
+  "node_modules/qrcode/lib/core/version.js"(exports) {
+    var Utils = require_utils();
+    var ECCode = require_error_correction_code();
+    var ECLevel = require_error_correction_level();
+    var Mode = require_mode();
+    var VersionCheck = require_version_check();
+    var G18 = 1 << 12 | 1 << 11 | 1 << 10 | 1 << 9 | 1 << 8 | 1 << 5 | 1 << 2 | 1 << 0;
+    var G18_BCH = Utils.getBCHDigit(G18);
+    function getBestVersionForDataLength(mode, length, errorCorrectionLevel) {
+      for (let currentVersion = 1; currentVersion <= 40; currentVersion++) {
+        if (length <= exports.getCapacity(currentVersion, errorCorrectionLevel, mode)) {
+          return currentVersion;
+        }
+      }
+      return void 0;
+    }
+    function getReservedBitsCount(mode, version) {
+      return Mode.getCharCountIndicator(mode, version) + 4;
+    }
+    function getTotalBitsFromDataArray(segments, version) {
+      let totalBits = 0;
+      segments.forEach(function(data) {
+        const reservedBits = getReservedBitsCount(data.mode, version);
+        totalBits += reservedBits + data.getBitsLength();
+      });
+      return totalBits;
+    }
+    function getBestVersionForMixedData(segments, errorCorrectionLevel) {
+      for (let currentVersion = 1; currentVersion <= 40; currentVersion++) {
+        const length = getTotalBitsFromDataArray(segments, currentVersion);
+        if (length <= exports.getCapacity(currentVersion, errorCorrectionLevel, Mode.MIXED)) {
+          return currentVersion;
+        }
+      }
+      return void 0;
+    }
+    exports.from = function from(value, defaultValue) {
+      if (VersionCheck.isValid(value)) {
+        return parseInt(value, 10);
+      }
+      return defaultValue;
+    };
+    exports.getCapacity = function getCapacity(version, errorCorrectionLevel, mode) {
+      if (!VersionCheck.isValid(version)) {
+        throw new Error("Invalid QR Code version");
+      }
+      if (typeof mode === "undefined") mode = Mode.BYTE;
+      const totalCodewords = Utils.getSymbolTotalCodewords(version);
+      const ecTotalCodewords = ECCode.getTotalCodewordsCount(version, errorCorrectionLevel);
+      const dataTotalCodewordsBits = (totalCodewords - ecTotalCodewords) * 8;
+      if (mode === Mode.MIXED) return dataTotalCodewordsBits;
+      const usableBits = dataTotalCodewordsBits - getReservedBitsCount(mode, version);
+      switch (mode) {
+        case Mode.NUMERIC:
+          return Math.floor(usableBits / 10 * 3);
+        case Mode.ALPHANUMERIC:
+          return Math.floor(usableBits / 11 * 2);
+        case Mode.KANJI:
+          return Math.floor(usableBits / 13);
+        case Mode.BYTE:
+        default:
+          return Math.floor(usableBits / 8);
+      }
+    };
+    exports.getBestVersionForData = function getBestVersionForData(data, errorCorrectionLevel) {
+      let seg;
+      const ecl = ECLevel.from(errorCorrectionLevel, ECLevel.M);
+      if (Array.isArray(data)) {
+        if (data.length > 1) {
+          return getBestVersionForMixedData(data, ecl);
+        }
+        if (data.length === 0) {
+          return 1;
+        }
+        seg = data[0];
+      } else {
+        seg = data;
+      }
+      return getBestVersionForDataLength(seg.mode, seg.getLength(), ecl);
+    };
+    exports.getEncodedBits = function getEncodedBits(version) {
+      if (!VersionCheck.isValid(version) || version < 7) {
+        throw new Error("Invalid QR Code version");
+      }
+      let d = version << 12;
+      while (Utils.getBCHDigit(d) - G18_BCH >= 0) {
+        d ^= G18 << Utils.getBCHDigit(d) - G18_BCH;
+      }
+      return version << 12 | d;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/format-info.js
+var require_format_info = __commonJS({
+  "node_modules/qrcode/lib/core/format-info.js"(exports) {
+    var Utils = require_utils();
+    var G15 = 1 << 10 | 1 << 8 | 1 << 5 | 1 << 4 | 1 << 2 | 1 << 1 | 1 << 0;
+    var G15_MASK = 1 << 14 | 1 << 12 | 1 << 10 | 1 << 4 | 1 << 1;
+    var G15_BCH = Utils.getBCHDigit(G15);
+    exports.getEncodedBits = function getEncodedBits(errorCorrectionLevel, mask) {
+      const data = errorCorrectionLevel.bit << 3 | mask;
+      let d = data << 10;
+      while (Utils.getBCHDigit(d) - G15_BCH >= 0) {
+        d ^= G15 << Utils.getBCHDigit(d) - G15_BCH;
+      }
+      return (data << 10 | d) ^ G15_MASK;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/numeric-data.js
+var require_numeric_data = __commonJS({
+  "node_modules/qrcode/lib/core/numeric-data.js"(exports, module) {
+    var Mode = require_mode();
+    function NumericData(data) {
+      this.mode = Mode.NUMERIC;
+      this.data = data.toString();
+    }
+    NumericData.getBitsLength = function getBitsLength(length) {
+      return 10 * Math.floor(length / 3) + (length % 3 ? length % 3 * 3 + 1 : 0);
+    };
+    NumericData.prototype.getLength = function getLength() {
+      return this.data.length;
+    };
+    NumericData.prototype.getBitsLength = function getBitsLength() {
+      return NumericData.getBitsLength(this.data.length);
+    };
+    NumericData.prototype.write = function write(bitBuffer) {
+      let i, group, value;
+      for (i = 0; i + 3 <= this.data.length; i += 3) {
+        group = this.data.substr(i, 3);
+        value = parseInt(group, 10);
+        bitBuffer.put(value, 10);
+      }
+      const remainingNum = this.data.length - i;
+      if (remainingNum > 0) {
+        group = this.data.substr(i);
+        value = parseInt(group, 10);
+        bitBuffer.put(value, remainingNum * 3 + 1);
+      }
+    };
+    module.exports = NumericData;
+  }
+});
+
+// node_modules/qrcode/lib/core/alphanumeric-data.js
+var require_alphanumeric_data = __commonJS({
+  "node_modules/qrcode/lib/core/alphanumeric-data.js"(exports, module) {
+    var Mode = require_mode();
+    var ALPHA_NUM_CHARS = [
+      "0",
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+      "9",
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "F",
+      "G",
+      "H",
+      "I",
+      "J",
+      "K",
+      "L",
+      "M",
+      "N",
+      "O",
+      "P",
+      "Q",
+      "R",
+      "S",
+      "T",
+      "U",
+      "V",
+      "W",
+      "X",
+      "Y",
+      "Z",
+      " ",
+      "$",
+      "%",
+      "*",
+      "+",
+      "-",
+      ".",
+      "/",
+      ":"
+    ];
+    function AlphanumericData(data) {
+      this.mode = Mode.ALPHANUMERIC;
+      this.data = data;
+    }
+    AlphanumericData.getBitsLength = function getBitsLength(length) {
+      return 11 * Math.floor(length / 2) + 6 * (length % 2);
+    };
+    AlphanumericData.prototype.getLength = function getLength() {
+      return this.data.length;
+    };
+    AlphanumericData.prototype.getBitsLength = function getBitsLength() {
+      return AlphanumericData.getBitsLength(this.data.length);
+    };
+    AlphanumericData.prototype.write = function write(bitBuffer) {
+      let i;
+      for (i = 0; i + 2 <= this.data.length; i += 2) {
+        let value = ALPHA_NUM_CHARS.indexOf(this.data[i]) * 45;
+        value += ALPHA_NUM_CHARS.indexOf(this.data[i + 1]);
+        bitBuffer.put(value, 11);
+      }
+      if (this.data.length % 2) {
+        bitBuffer.put(ALPHA_NUM_CHARS.indexOf(this.data[i]), 6);
+      }
+    };
+    module.exports = AlphanumericData;
+  }
+});
+
+// node_modules/qrcode/lib/core/byte-data.js
+var require_byte_data = __commonJS({
+  "node_modules/qrcode/lib/core/byte-data.js"(exports, module) {
+    var Mode = require_mode();
+    function ByteData(data) {
+      this.mode = Mode.BYTE;
+      if (typeof data === "string") {
+        this.data = new TextEncoder().encode(data);
+      } else {
+        this.data = new Uint8Array(data);
+      }
+    }
+    ByteData.getBitsLength = function getBitsLength(length) {
+      return length * 8;
+    };
+    ByteData.prototype.getLength = function getLength() {
+      return this.data.length;
+    };
+    ByteData.prototype.getBitsLength = function getBitsLength() {
+      return ByteData.getBitsLength(this.data.length);
+    };
+    ByteData.prototype.write = function(bitBuffer) {
+      for (let i = 0, l = this.data.length; i < l; i++) {
+        bitBuffer.put(this.data[i], 8);
+      }
+    };
+    module.exports = ByteData;
+  }
+});
+
+// node_modules/qrcode/lib/core/kanji-data.js
+var require_kanji_data = __commonJS({
+  "node_modules/qrcode/lib/core/kanji-data.js"(exports, module) {
+    var Mode = require_mode();
+    var Utils = require_utils();
+    function KanjiData(data) {
+      this.mode = Mode.KANJI;
+      this.data = data;
+    }
+    KanjiData.getBitsLength = function getBitsLength(length) {
+      return length * 13;
+    };
+    KanjiData.prototype.getLength = function getLength() {
+      return this.data.length;
+    };
+    KanjiData.prototype.getBitsLength = function getBitsLength() {
+      return KanjiData.getBitsLength(this.data.length);
+    };
+    KanjiData.prototype.write = function(bitBuffer) {
+      let i;
+      for (i = 0; i < this.data.length; i++) {
+        let value = Utils.toSJIS(this.data[i]);
+        if (value >= 33088 && value <= 40956) {
+          value -= 33088;
+        } else if (value >= 57408 && value <= 60351) {
+          value -= 49472;
+        } else {
+          throw new Error(
+            "Invalid SJIS character: " + this.data[i] + "\nMake sure your charset is UTF-8"
+          );
+        }
+        value = (value >>> 8 & 255) * 192 + (value & 255);
+        bitBuffer.put(value, 13);
+      }
+    };
+    module.exports = KanjiData;
+  }
+});
+
+// node_modules/dijkstrajs/dijkstra.js
+var require_dijkstra = __commonJS({
+  "node_modules/dijkstrajs/dijkstra.js"(exports, module) {
+    "use strict";
+    var dijkstra = {
+      single_source_shortest_paths: function(graph, s, d) {
+        var predecessors = {};
+        var costs = {};
+        costs[s] = 0;
+        var open = dijkstra.PriorityQueue.make();
+        open.push(s, 0);
+        var closest, u, v, cost_of_s_to_u, adjacent_nodes, cost_of_e, cost_of_s_to_u_plus_cost_of_e, cost_of_s_to_v, first_visit;
+        while (!open.empty()) {
+          closest = open.pop();
+          u = closest.value;
+          cost_of_s_to_u = closest.cost;
+          adjacent_nodes = graph[u] || {};
+          for (v in adjacent_nodes) {
+            if (adjacent_nodes.hasOwnProperty(v)) {
+              cost_of_e = adjacent_nodes[v];
+              cost_of_s_to_u_plus_cost_of_e = cost_of_s_to_u + cost_of_e;
+              cost_of_s_to_v = costs[v];
+              first_visit = typeof costs[v] === "undefined";
+              if (first_visit || cost_of_s_to_v > cost_of_s_to_u_plus_cost_of_e) {
+                costs[v] = cost_of_s_to_u_plus_cost_of_e;
+                open.push(v, cost_of_s_to_u_plus_cost_of_e);
+                predecessors[v] = u;
+              }
+            }
+          }
+        }
+        if (typeof d !== "undefined" && typeof costs[d] === "undefined") {
+          var msg = ["Could not find a path from ", s, " to ", d, "."].join("");
+          throw new Error(msg);
+        }
+        return predecessors;
+      },
+      extract_shortest_path_from_predecessor_list: function(predecessors, d) {
+        var nodes = [];
+        var u = d;
+        var predecessor;
+        while (u) {
+          nodes.push(u);
+          predecessor = predecessors[u];
+          u = predecessors[u];
+        }
+        nodes.reverse();
+        return nodes;
+      },
+      find_path: function(graph, s, d) {
+        var predecessors = dijkstra.single_source_shortest_paths(graph, s, d);
+        return dijkstra.extract_shortest_path_from_predecessor_list(
+          predecessors,
+          d
+        );
+      },
+      /**
+       * A very naive priority queue implementation.
+       */
+      PriorityQueue: {
+        make: function(opts) {
+          var T = dijkstra.PriorityQueue, t = {}, key;
+          opts = opts || {};
+          for (key in T) {
+            if (T.hasOwnProperty(key)) {
+              t[key] = T[key];
+            }
+          }
+          t.queue = [];
+          t.sorter = opts.sorter || T.default_sorter;
+          return t;
+        },
+        default_sorter: function(a, b) {
+          return a.cost - b.cost;
+        },
+        /**
+         * Add a new item to the queue and ensure the highest priority element
+         * is at the front of the queue.
+         */
+        push: function(value, cost) {
+          var item = { value, cost };
+          this.queue.push(item);
+          this.queue.sort(this.sorter);
+        },
+        /**
+         * Return the highest priority element in the queue.
+         */
+        pop: function() {
+          return this.queue.shift();
+        },
+        empty: function() {
+          return this.queue.length === 0;
+        }
+      }
+    };
+    if (typeof module !== "undefined") {
+      module.exports = dijkstra;
+    }
+  }
+});
+
+// node_modules/qrcode/lib/core/segments.js
+var require_segments = __commonJS({
+  "node_modules/qrcode/lib/core/segments.js"(exports) {
+    var Mode = require_mode();
+    var NumericData = require_numeric_data();
+    var AlphanumericData = require_alphanumeric_data();
+    var ByteData = require_byte_data();
+    var KanjiData = require_kanji_data();
+    var Regex = require_regex();
+    var Utils = require_utils();
+    var dijkstra = require_dijkstra();
+    function getStringByteLength(str) {
+      return unescape(encodeURIComponent(str)).length;
+    }
+    function getSegments(regex, mode, str) {
+      const segments = [];
+      let result;
+      while ((result = regex.exec(str)) !== null) {
+        segments.push({
+          data: result[0],
+          index: result.index,
+          mode,
+          length: result[0].length
+        });
+      }
+      return segments;
+    }
+    function getSegmentsFromString(dataStr) {
+      const numSegs = getSegments(Regex.NUMERIC, Mode.NUMERIC, dataStr);
+      const alphaNumSegs = getSegments(Regex.ALPHANUMERIC, Mode.ALPHANUMERIC, dataStr);
+      let byteSegs;
+      let kanjiSegs;
+      if (Utils.isKanjiModeEnabled()) {
+        byteSegs = getSegments(Regex.BYTE, Mode.BYTE, dataStr);
+        kanjiSegs = getSegments(Regex.KANJI, Mode.KANJI, dataStr);
+      } else {
+        byteSegs = getSegments(Regex.BYTE_KANJI, Mode.BYTE, dataStr);
+        kanjiSegs = [];
+      }
+      const segs = numSegs.concat(alphaNumSegs, byteSegs, kanjiSegs);
+      return segs.sort(function(s1, s2) {
+        return s1.index - s2.index;
+      }).map(function(obj) {
+        return {
+          data: obj.data,
+          mode: obj.mode,
+          length: obj.length
+        };
+      });
+    }
+    function getSegmentBitsLength(length, mode) {
+      switch (mode) {
+        case Mode.NUMERIC:
+          return NumericData.getBitsLength(length);
+        case Mode.ALPHANUMERIC:
+          return AlphanumericData.getBitsLength(length);
+        case Mode.KANJI:
+          return KanjiData.getBitsLength(length);
+        case Mode.BYTE:
+          return ByteData.getBitsLength(length);
+      }
+    }
+    function mergeSegments(segs) {
+      return segs.reduce(function(acc, curr) {
+        const prevSeg = acc.length - 1 >= 0 ? acc[acc.length - 1] : null;
+        if (prevSeg && prevSeg.mode === curr.mode) {
+          acc[acc.length - 1].data += curr.data;
+          return acc;
+        }
+        acc.push(curr);
+        return acc;
+      }, []);
+    }
+    function buildNodes(segs) {
+      const nodes = [];
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i];
+        switch (seg.mode) {
+          case Mode.NUMERIC:
+            nodes.push([
+              seg,
+              { data: seg.data, mode: Mode.ALPHANUMERIC, length: seg.length },
+              { data: seg.data, mode: Mode.BYTE, length: seg.length }
+            ]);
+            break;
+          case Mode.ALPHANUMERIC:
+            nodes.push([
+              seg,
+              { data: seg.data, mode: Mode.BYTE, length: seg.length }
+            ]);
+            break;
+          case Mode.KANJI:
+            nodes.push([
+              seg,
+              { data: seg.data, mode: Mode.BYTE, length: getStringByteLength(seg.data) }
+            ]);
+            break;
+          case Mode.BYTE:
+            nodes.push([
+              { data: seg.data, mode: Mode.BYTE, length: getStringByteLength(seg.data) }
+            ]);
+        }
+      }
+      return nodes;
+    }
+    function buildGraph(nodes, version) {
+      const table = {};
+      const graph = { start: {} };
+      let prevNodeIds = ["start"];
+      for (let i = 0; i < nodes.length; i++) {
+        const nodeGroup = nodes[i];
+        const currentNodeIds = [];
+        for (let j = 0; j < nodeGroup.length; j++) {
+          const node = nodeGroup[j];
+          const key = "" + i + j;
+          currentNodeIds.push(key);
+          table[key] = { node, lastCount: 0 };
+          graph[key] = {};
+          for (let n = 0; n < prevNodeIds.length; n++) {
+            const prevNodeId = prevNodeIds[n];
+            if (table[prevNodeId] && table[prevNodeId].node.mode === node.mode) {
+              graph[prevNodeId][key] = getSegmentBitsLength(table[prevNodeId].lastCount + node.length, node.mode) - getSegmentBitsLength(table[prevNodeId].lastCount, node.mode);
+              table[prevNodeId].lastCount += node.length;
+            } else {
+              if (table[prevNodeId]) table[prevNodeId].lastCount = node.length;
+              graph[prevNodeId][key] = getSegmentBitsLength(node.length, node.mode) + 4 + Mode.getCharCountIndicator(node.mode, version);
+            }
+          }
+        }
+        prevNodeIds = currentNodeIds;
+      }
+      for (let n = 0; n < prevNodeIds.length; n++) {
+        graph[prevNodeIds[n]].end = 0;
+      }
+      return { map: graph, table };
+    }
+    function buildSingleSegment(data, modesHint) {
+      let mode;
+      const bestMode = Mode.getBestModeForData(data);
+      mode = Mode.from(modesHint, bestMode);
+      if (mode !== Mode.BYTE && mode.bit < bestMode.bit) {
+        throw new Error('"' + data + '" cannot be encoded with mode ' + Mode.toString(mode) + ".\n Suggested mode is: " + Mode.toString(bestMode));
+      }
+      if (mode === Mode.KANJI && !Utils.isKanjiModeEnabled()) {
+        mode = Mode.BYTE;
+      }
+      switch (mode) {
+        case Mode.NUMERIC:
+          return new NumericData(data);
+        case Mode.ALPHANUMERIC:
+          return new AlphanumericData(data);
+        case Mode.KANJI:
+          return new KanjiData(data);
+        case Mode.BYTE:
+          return new ByteData(data);
+      }
+    }
+    exports.fromArray = function fromArray(array) {
+      return array.reduce(function(acc, seg) {
+        if (typeof seg === "string") {
+          acc.push(buildSingleSegment(seg, null));
+        } else if (seg.data) {
+          acc.push(buildSingleSegment(seg.data, seg.mode));
+        }
+        return acc;
+      }, []);
+    };
+    exports.fromString = function fromString(data, version) {
+      const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
+      const nodes = buildNodes(segs);
+      const graph = buildGraph(nodes, version);
+      const path = dijkstra.find_path(graph.map, "start", "end");
+      const optimizedSegs = [];
+      for (let i = 1; i < path.length - 1; i++) {
+        optimizedSegs.push(graph.table[path[i]].node);
+      }
+      return exports.fromArray(mergeSegments(optimizedSegs));
+    };
+    exports.rawSplit = function rawSplit(data) {
+      return exports.fromArray(
+        getSegmentsFromString(data, Utils.isKanjiModeEnabled())
+      );
+    };
+  }
+});
+
+// node_modules/qrcode/lib/core/qrcode.js
+var require_qrcode = __commonJS({
+  "node_modules/qrcode/lib/core/qrcode.js"(exports) {
+    var Utils = require_utils();
+    var ECLevel = require_error_correction_level();
+    var BitBuffer = require_bit_buffer();
+    var BitMatrix = require_bit_matrix();
+    var AlignmentPattern = require_alignment_pattern();
+    var FinderPattern = require_finder_pattern();
+    var MaskPattern = require_mask_pattern();
+    var ECCode = require_error_correction_code();
+    var ReedSolomonEncoder = require_reed_solomon_encoder();
+    var Version = require_version();
+    var FormatInfo = require_format_info();
+    var Mode = require_mode();
+    var Segments = require_segments();
+    function setupFinderPattern(matrix, version) {
+      const size = matrix.size;
+      const pos = FinderPattern.getPositions(version);
+      for (let i = 0; i < pos.length; i++) {
+        const row = pos[i][0];
+        const col = pos[i][1];
+        for (let r = -1; r <= 7; r++) {
+          if (row + r <= -1 || size <= row + r) continue;
+          for (let c = -1; c <= 7; c++) {
+            if (col + c <= -1 || size <= col + c) continue;
+            if (r >= 0 && r <= 6 && (c === 0 || c === 6) || c >= 0 && c <= 6 && (r === 0 || r === 6) || r >= 2 && r <= 4 && c >= 2 && c <= 4) {
+              matrix.set(row + r, col + c, true, true);
+            } else {
+              matrix.set(row + r, col + c, false, true);
+            }
+          }
+        }
+      }
+    }
+    function setupTimingPattern(matrix) {
+      const size = matrix.size;
+      for (let r = 8; r < size - 8; r++) {
+        const value = r % 2 === 0;
+        matrix.set(r, 6, value, true);
+        matrix.set(6, r, value, true);
+      }
+    }
+    function setupAlignmentPattern(matrix, version) {
+      const pos = AlignmentPattern.getPositions(version);
+      for (let i = 0; i < pos.length; i++) {
+        const row = pos[i][0];
+        const col = pos[i][1];
+        for (let r = -2; r <= 2; r++) {
+          for (let c = -2; c <= 2; c++) {
+            if (r === -2 || r === 2 || c === -2 || c === 2 || r === 0 && c === 0) {
+              matrix.set(row + r, col + c, true, true);
+            } else {
+              matrix.set(row + r, col + c, false, true);
+            }
+          }
+        }
+      }
+    }
+    function setupVersionInfo(matrix, version) {
+      const size = matrix.size;
+      const bits = Version.getEncodedBits(version);
+      let row, col, mod;
+      for (let i = 0; i < 18; i++) {
+        row = Math.floor(i / 3);
+        col = i % 3 + size - 8 - 3;
+        mod = (bits >> i & 1) === 1;
+        matrix.set(row, col, mod, true);
+        matrix.set(col, row, mod, true);
+      }
+    }
+    function setupFormatInfo(matrix, errorCorrectionLevel, maskPattern) {
+      const size = matrix.size;
+      const bits = FormatInfo.getEncodedBits(errorCorrectionLevel, maskPattern);
+      let i, mod;
+      for (i = 0; i < 15; i++) {
+        mod = (bits >> i & 1) === 1;
+        if (i < 6) {
+          matrix.set(i, 8, mod, true);
+        } else if (i < 8) {
+          matrix.set(i + 1, 8, mod, true);
+        } else {
+          matrix.set(size - 15 + i, 8, mod, true);
+        }
+        if (i < 8) {
+          matrix.set(8, size - i - 1, mod, true);
+        } else if (i < 9) {
+          matrix.set(8, 15 - i - 1 + 1, mod, true);
+        } else {
+          matrix.set(8, 15 - i - 1, mod, true);
+        }
+      }
+      matrix.set(size - 8, 8, 1, true);
+    }
+    function setupData(matrix, data) {
+      const size = matrix.size;
+      let inc = -1;
+      let row = size - 1;
+      let bitIndex = 7;
+      let byteIndex = 0;
+      for (let col = size - 1; col > 0; col -= 2) {
+        if (col === 6) col--;
+        while (true) {
+          for (let c = 0; c < 2; c++) {
+            if (!matrix.isReserved(row, col - c)) {
+              let dark = false;
+              if (byteIndex < data.length) {
+                dark = (data[byteIndex] >>> bitIndex & 1) === 1;
+              }
+              matrix.set(row, col - c, dark);
+              bitIndex--;
+              if (bitIndex === -1) {
+                byteIndex++;
+                bitIndex = 7;
+              }
+            }
+          }
+          row += inc;
+          if (row < 0 || size <= row) {
+            row -= inc;
+            inc = -inc;
+            break;
+          }
+        }
+      }
+    }
+    function createData(version, errorCorrectionLevel, segments) {
+      const buffer = new BitBuffer();
+      segments.forEach(function(data) {
+        buffer.put(data.mode.bit, 4);
+        buffer.put(data.getLength(), Mode.getCharCountIndicator(data.mode, version));
+        data.write(buffer);
+      });
+      const totalCodewords = Utils.getSymbolTotalCodewords(version);
+      const ecTotalCodewords = ECCode.getTotalCodewordsCount(version, errorCorrectionLevel);
+      const dataTotalCodewordsBits = (totalCodewords - ecTotalCodewords) * 8;
+      if (buffer.getLengthInBits() + 4 <= dataTotalCodewordsBits) {
+        buffer.put(0, 4);
+      }
+      while (buffer.getLengthInBits() % 8 !== 0) {
+        buffer.putBit(0);
+      }
+      const remainingByte = (dataTotalCodewordsBits - buffer.getLengthInBits()) / 8;
+      for (let i = 0; i < remainingByte; i++) {
+        buffer.put(i % 2 ? 17 : 236, 8);
+      }
+      return createCodewords(buffer, version, errorCorrectionLevel);
+    }
+    function createCodewords(bitBuffer, version, errorCorrectionLevel) {
+      const totalCodewords = Utils.getSymbolTotalCodewords(version);
+      const ecTotalCodewords = ECCode.getTotalCodewordsCount(version, errorCorrectionLevel);
+      const dataTotalCodewords = totalCodewords - ecTotalCodewords;
+      const ecTotalBlocks = ECCode.getBlocksCount(version, errorCorrectionLevel);
+      const blocksInGroup2 = totalCodewords % ecTotalBlocks;
+      const blocksInGroup1 = ecTotalBlocks - blocksInGroup2;
+      const totalCodewordsInGroup1 = Math.floor(totalCodewords / ecTotalBlocks);
+      const dataCodewordsInGroup1 = Math.floor(dataTotalCodewords / ecTotalBlocks);
+      const dataCodewordsInGroup2 = dataCodewordsInGroup1 + 1;
+      const ecCount = totalCodewordsInGroup1 - dataCodewordsInGroup1;
+      const rs = new ReedSolomonEncoder(ecCount);
+      let offset = 0;
+      const dcData = new Array(ecTotalBlocks);
+      const ecData = new Array(ecTotalBlocks);
+      let maxDataSize = 0;
+      const buffer = new Uint8Array(bitBuffer.buffer);
+      for (let b = 0; b < ecTotalBlocks; b++) {
+        const dataSize = b < blocksInGroup1 ? dataCodewordsInGroup1 : dataCodewordsInGroup2;
+        dcData[b] = buffer.slice(offset, offset + dataSize);
+        ecData[b] = rs.encode(dcData[b]);
+        offset += dataSize;
+        maxDataSize = Math.max(maxDataSize, dataSize);
+      }
+      const data = new Uint8Array(totalCodewords);
+      let index = 0;
+      let i, r;
+      for (i = 0; i < maxDataSize; i++) {
+        for (r = 0; r < ecTotalBlocks; r++) {
+          if (i < dcData[r].length) {
+            data[index++] = dcData[r][i];
+          }
+        }
+      }
+      for (i = 0; i < ecCount; i++) {
+        for (r = 0; r < ecTotalBlocks; r++) {
+          data[index++] = ecData[r][i];
+        }
+      }
+      return data;
+    }
+    function createSymbol(data, version, errorCorrectionLevel, maskPattern) {
+      let segments;
+      if (Array.isArray(data)) {
+        segments = Segments.fromArray(data);
+      } else if (typeof data === "string") {
+        let estimatedVersion = version;
+        if (!estimatedVersion) {
+          const rawSegments = Segments.rawSplit(data);
+          estimatedVersion = Version.getBestVersionForData(rawSegments, errorCorrectionLevel);
+        }
+        segments = Segments.fromString(data, estimatedVersion || 40);
+      } else {
+        throw new Error("Invalid data");
+      }
+      const bestVersion = Version.getBestVersionForData(segments, errorCorrectionLevel);
+      if (!bestVersion) {
+        throw new Error("The amount of data is too big to be stored in a QR Code");
+      }
+      if (!version) {
+        version = bestVersion;
+      } else if (version < bestVersion) {
+        throw new Error(
+          "\nThe chosen QR Code version cannot contain this amount of data.\nMinimum version required to store current data is: " + bestVersion + ".\n"
+        );
+      }
+      const dataBits = createData(version, errorCorrectionLevel, segments);
+      const moduleCount = Utils.getSymbolSize(version);
+      const modules = new BitMatrix(moduleCount);
+      setupFinderPattern(modules, version);
+      setupTimingPattern(modules);
+      setupAlignmentPattern(modules, version);
+      setupFormatInfo(modules, errorCorrectionLevel, 0);
+      if (version >= 7) {
+        setupVersionInfo(modules, version);
+      }
+      setupData(modules, dataBits);
+      if (isNaN(maskPattern)) {
+        maskPattern = MaskPattern.getBestMask(
+          modules,
+          setupFormatInfo.bind(null, modules, errorCorrectionLevel)
+        );
+      }
+      MaskPattern.applyMask(maskPattern, modules);
+      setupFormatInfo(modules, errorCorrectionLevel, maskPattern);
+      return {
+        modules,
+        version,
+        errorCorrectionLevel,
+        maskPattern,
+        segments
+      };
+    }
+    exports.create = function create(data, options) {
+      if (typeof data === "undefined" || data === "") {
+        throw new Error("No input text");
+      }
+      let errorCorrectionLevel = ECLevel.M;
+      let version;
+      let mask;
+      if (typeof options !== "undefined") {
+        errorCorrectionLevel = ECLevel.from(options.errorCorrectionLevel, ECLevel.M);
+        version = Version.from(options.version);
+        mask = MaskPattern.from(options.maskPattern);
+        if (options.toSJISFunc) {
+          Utils.setToSJISFunction(options.toSJISFunc);
+        }
+      }
+      return createSymbol(data, version, errorCorrectionLevel, mask);
+    };
+  }
+});
+
+// node_modules/qrcode/lib/renderer/utils.js
+var require_utils2 = __commonJS({
+  "node_modules/qrcode/lib/renderer/utils.js"(exports) {
+    function hex2rgba(hex) {
+      if (typeof hex === "number") {
+        hex = hex.toString();
+      }
+      if (typeof hex !== "string") {
+        throw new Error("Color should be defined as hex string");
+      }
+      let hexCode = hex.slice().replace("#", "").split("");
+      if (hexCode.length < 3 || hexCode.length === 5 || hexCode.length > 8) {
+        throw new Error("Invalid hex color: " + hex);
+      }
+      if (hexCode.length === 3 || hexCode.length === 4) {
+        hexCode = Array.prototype.concat.apply([], hexCode.map(function(c) {
+          return [c, c];
+        }));
+      }
+      if (hexCode.length === 6) hexCode.push("F", "F");
+      const hexValue = parseInt(hexCode.join(""), 16);
+      return {
+        r: hexValue >> 24 & 255,
+        g: hexValue >> 16 & 255,
+        b: hexValue >> 8 & 255,
+        a: hexValue & 255,
+        hex: "#" + hexCode.slice(0, 6).join("")
+      };
+    }
+    exports.getOptions = function getOptions(options) {
+      if (!options) options = {};
+      if (!options.color) options.color = {};
+      const margin = typeof options.margin === "undefined" || options.margin === null || options.margin < 0 ? 4 : options.margin;
+      const width = options.width && options.width >= 21 ? options.width : void 0;
+      const scale = options.scale || 4;
+      return {
+        width,
+        scale: width ? 4 : scale,
+        margin,
+        color: {
+          dark: hex2rgba(options.color.dark || "#000000ff"),
+          light: hex2rgba(options.color.light || "#ffffffff")
+        },
+        type: options.type,
+        rendererOpts: options.rendererOpts || {}
+      };
+    };
+    exports.getScale = function getScale(qrSize, opts) {
+      return opts.width && opts.width >= qrSize + opts.margin * 2 ? opts.width / (qrSize + opts.margin * 2) : opts.scale;
+    };
+    exports.getImageWidth = function getImageWidth(qrSize, opts) {
+      const scale = exports.getScale(qrSize, opts);
+      return Math.floor((qrSize + opts.margin * 2) * scale);
+    };
+    exports.qrToImageData = function qrToImageData(imgData, qr, opts) {
+      const size = qr.modules.size;
+      const data = qr.modules.data;
+      const scale = exports.getScale(size, opts);
+      const symbolSize = Math.floor((size + opts.margin * 2) * scale);
+      const scaledMargin = opts.margin * scale;
+      const palette = [opts.color.light, opts.color.dark];
+      for (let i = 0; i < symbolSize; i++) {
+        for (let j = 0; j < symbolSize; j++) {
+          let posDst = (i * symbolSize + j) * 4;
+          let pxColor = opts.color.light;
+          if (i >= scaledMargin && j >= scaledMargin && i < symbolSize - scaledMargin && j < symbolSize - scaledMargin) {
+            const iSrc = Math.floor((i - scaledMargin) / scale);
+            const jSrc = Math.floor((j - scaledMargin) / scale);
+            pxColor = palette[data[iSrc * size + jSrc] ? 1 : 0];
+          }
+          imgData[posDst++] = pxColor.r;
+          imgData[posDst++] = pxColor.g;
+          imgData[posDst++] = pxColor.b;
+          imgData[posDst] = pxColor.a;
+        }
+      }
+    };
+  }
+});
+
+// node_modules/qrcode/lib/renderer/canvas.js
+var require_canvas = __commonJS({
+  "node_modules/qrcode/lib/renderer/canvas.js"(exports) {
+    var Utils = require_utils2();
+    function clearCanvas(ctx, canvas, size) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!canvas.style) canvas.style = {};
+      canvas.height = size;
+      canvas.width = size;
+      canvas.style.height = size + "px";
+      canvas.style.width = size + "px";
+    }
+    function getCanvasElement() {
+      try {
+        return document.createElement("canvas");
+      } catch (e) {
+        throw new Error("You need to specify a canvas element");
+      }
+    }
+    exports.render = function render(qrData, canvas, options) {
+      let opts = options;
+      let canvasEl = canvas;
+      if (typeof opts === "undefined" && (!canvas || !canvas.getContext)) {
+        opts = canvas;
+        canvas = void 0;
+      }
+      if (!canvas) {
+        canvasEl = getCanvasElement();
+      }
+      opts = Utils.getOptions(opts);
+      const size = Utils.getImageWidth(qrData.modules.size, opts);
+      const ctx = canvasEl.getContext("2d");
+      const image = ctx.createImageData(size, size);
+      Utils.qrToImageData(image.data, qrData, opts);
+      clearCanvas(ctx, canvasEl, size);
+      ctx.putImageData(image, 0, 0);
+      return canvasEl;
+    };
+    exports.renderToDataURL = function renderToDataURL(qrData, canvas, options) {
+      let opts = options;
+      if (typeof opts === "undefined" && (!canvas || !canvas.getContext)) {
+        opts = canvas;
+        canvas = void 0;
+      }
+      if (!opts) opts = {};
+      const canvasEl = exports.render(qrData, canvas, opts);
+      const type = opts.type || "image/png";
+      const rendererOpts = opts.rendererOpts || {};
+      return canvasEl.toDataURL(type, rendererOpts.quality);
+    };
+  }
+});
+
+// node_modules/qrcode/lib/renderer/svg-tag.js
+var require_svg_tag = __commonJS({
+  "node_modules/qrcode/lib/renderer/svg-tag.js"(exports) {
+    var Utils = require_utils2();
+    function getColorAttrib(color, attrib) {
+      const alpha = color.a / 255;
+      const str = attrib + '="' + color.hex + '"';
+      return alpha < 1 ? str + " " + attrib + '-opacity="' + alpha.toFixed(2).slice(1) + '"' : str;
+    }
+    function svgCmd(cmd, x, y) {
+      let str = cmd + x;
+      if (typeof y !== "undefined") str += " " + y;
+      return str;
+    }
+    function qrToPath(data, size, margin) {
+      let path = "";
+      let moveBy = 0;
+      let newRow = false;
+      let lineLength = 0;
+      for (let i = 0; i < data.length; i++) {
+        const col = Math.floor(i % size);
+        const row = Math.floor(i / size);
+        if (!col && !newRow) newRow = true;
+        if (data[i]) {
+          lineLength++;
+          if (!(i > 0 && col > 0 && data[i - 1])) {
+            path += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            moveBy = 0;
+            newRow = false;
+          }
+          if (!(col + 1 < size && data[i + 1])) {
+            path += svgCmd("h", lineLength);
+            lineLength = 0;
+          }
+        } else {
+          moveBy++;
+        }
+      }
+      return path;
+    }
+    exports.render = function render(qrData, options, cb) {
+      const opts = Utils.getOptions(options);
+      const size = qrData.modules.size;
+      const data = qrData.modules.data;
+      const qrcodesize = size + opts.margin * 2;
+      const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
+      const path = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
+      const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path + "</svg>\n";
+      if (typeof cb === "function") {
+        cb(null, svgTag);
+      }
+      return svgTag;
+    };
+  }
+});
+
+// node_modules/qrcode/lib/browser.js
+var require_browser = __commonJS({
+  "node_modules/qrcode/lib/browser.js"(exports) {
+    var canPromise = require_can_promise();
+    var QRCode2 = require_qrcode();
+    var CanvasRenderer = require_canvas();
+    var SvgRenderer = require_svg_tag();
+    function renderCanvas(renderFunc, canvas, text, opts, cb) {
+      const args = [].slice.call(arguments, 1);
+      const argsNum = args.length;
+      const isLastArgCb = typeof args[argsNum - 1] === "function";
+      if (!isLastArgCb && !canPromise()) {
+        throw new Error("Callback required as last argument");
+      }
+      if (isLastArgCb) {
+        if (argsNum < 2) {
+          throw new Error("Too few arguments provided");
+        }
+        if (argsNum === 2) {
+          cb = text;
+          text = canvas;
+          canvas = opts = void 0;
+        } else if (argsNum === 3) {
+          if (canvas.getContext && typeof cb === "undefined") {
+            cb = opts;
+            opts = void 0;
+          } else {
+            cb = opts;
+            opts = text;
+            text = canvas;
+            canvas = void 0;
+          }
+        }
+      } else {
+        if (argsNum < 1) {
+          throw new Error("Too few arguments provided");
+        }
+        if (argsNum === 1) {
+          text = canvas;
+          canvas = opts = void 0;
+        } else if (argsNum === 2 && !canvas.getContext) {
+          opts = text;
+          text = canvas;
+          canvas = void 0;
+        }
+        return new Promise(function(resolve, reject) {
+          try {
+            const data = QRCode2.create(text, opts);
+            resolve(renderFunc(data, canvas, opts));
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+      try {
+        const data = QRCode2.create(text, opts);
+        cb(null, renderFunc(data, canvas, opts));
+      } catch (e) {
+        cb(e);
+      }
+    }
+    exports.create = QRCode2.create;
+    exports.toCanvas = renderCanvas.bind(null, CanvasRenderer.render);
+    exports.toDataURL = renderCanvas.bind(null, CanvasRenderer.renderToDataURL);
+    exports.toString = renderCanvas.bind(null, function(data, _, opts) {
+      return SvgRenderer.render(data, opts);
+    });
+  }
+});
+
+// src/channels/ui.js
+var import_qrcode = __toESM(require_browser(), 1);
+var copy = {
+  weixinTitle: ["\u5FAE\u4FE1\u6E20\u9053", "WeChat channel"],
+  qqTitle: ["QQ \u6E20\u9053", "QQ channel"],
+  webhookTitle: ["Webhook \u6E20\u9053", "Webhook channels"],
+  receive: ["\u5165\u7AD9\u63A5\u6536", "Receive messages"],
+  listening: ["\u6B63\u5728\u76D1\u542C\u5165\u7AD9", "Listening for messages"],
+  receiveOff: ["\u672A\u5F00\u542F\u5165\u7AD9", "Receiving is off"],
+  waitingReceive: ["\u6B63\u5728\u8FDE\u63A5", "Connecting"],
+  mainTitle: ["\u901A\u4FE1\u6E20\u9053", "Channels"],
+  signingSecret: ["OneBot \u4E0A\u62A5\u7B7E\u540D\u5BC6\u94A5", "OneBot event signing secret"],
+  onebotHint: ["\u5C06\u4E0B\u65B9\u4E0A\u62A5\u5730\u5740\u586B\u5165 OneBot\uFF0C\u914D\u7F6E\u76F8\u540C\u7684\u7B7E\u540D\u5BC6\u94A5\u3002", "Configure the reporting URL and the same signing secret in OneBot."],
+  weak_signing_secret: ["\u7B7E\u540D\u5BC6\u94A5\u81F3\u5C11 16 \u4E2A\u5B57\u7B26", "Use a signing secret of at least 16 characters"],
+  signing_secret_required: ["\u63A5\u6536 OneBot \u6D88\u606F\u9700\u8981\u7B7E\u540D\u5BC6\u94A5", "A signing secret is required for OneBot reports"],
+  duplicate_qq_listener: ["\u8BE5 AppID \u5DF2\u542F\u7528 Gateway \u63A5\u6536", "This AppID already has an active Gateway listener"],
+  unbind: ["\u89E3\u7ED1", "Unbind"],
+  unbindConfirm: ["\u89E3\u9664\u8BE5\u5FAE\u4FE1\u6E20\u9053\u7ED1\u5B9A\uFF1F", "Unbind this WeChat channel?"],
+  inbound: ["\u6700\u8FD1\u63A5\u6536", "Last received"],
+  outbound: ["\u6700\u8FD1\u53D1\u9001", "Last sent"],
+  typingTicket: ["\u8F93\u5165\u6001\u51ED\u8BC1", "Typing ticket"],
+  typingStart: ["\u5F00\u59CB\u8F93\u5165\u6001", "Typing started"],
+  typingStop: ["\u505C\u6B62\u8F93\u5165\u6001", "Typing stopped"],
+  connecting: ["\u8FDE\u63A5\u4E2D", "Connecting"],
+  multiPurpose: ["\u53EF\u4F9B\u901A\u77E5\u4E2D\u5FC3\u6216\u5176\u4ED6\u63D2\u4EF6\u72EC\u7ACB\u4F7F\u7528\u3002", "Available to the notification center and other plugins."],
+  channels: ["\u6E20\u9053", "Channels"],
+  add: ["\u6DFB\u52A0\u6E20\u9053", "Add channel"],
+  edit: ["\u7F16\u8F91", "Edit"],
+  remove: ["\u5220\u9664", "Delete"],
+  removeConfirm: ["\u5220\u9664\u6B64\u901A\u77E5\u6E20\u9053\uFF1F", "Delete this notification channel?"],
+  test: ["\u53D1\u9001\u6D4B\u8BD5\u6D88\u606F", "Send test message"],
+  enabled: ["\u5DF2\u542F\u7528", "Enabled"],
+  disabled: ["\u5DF2\u505C\u7528", "Disabled"],
+  name: ["\u540D\u79F0", "Name"],
+  type: ["\u6E20\u9053\u7C7B\u578B", "Channel type"],
+  save: ["\u4FDD\u5B58", "Save"],
+  cancel: ["\u53D6\u6D88", "Cancel"],
+  close: ["\u5173\u95ED", "Close"],
+  noChannels: ["\u8FD8\u6CA1\u6709\u6E20\u9053", "No channels configured"],
+  accepted: ["\u6E20\u9053\u5DF2\u63A5\u53D7", "Accepted by channel"],
+  failed: ["\u6295\u9012\u5931\u8D25", "Delivery failed"],
+  saved: ["\u5DF2\u4FDD\u5B58", "Saved"],
+  appId: ["QQ AppID", "QQ AppID"],
+  appSecret: ["QQ AppSecret", "QQ AppSecret"],
+  openid: ["\u76EE\u6807 OpenID\uFF08\u53EF\u9009\uFF09", "Target OpenID (optional)"],
+  targetType: ["\u76EE\u6807\u7C7B\u578B", "Recipient type"],
+  user: ["\u79C1\u804A", "Direct message"],
+  group: ["\u7FA4\u804A", "Group"],
+  token: ["\u6E20\u9053\u4EE4\u724C\u6216\u7B7E\u540D\u5BC6\u94A5", "Channel token or signing secret"],
+  target: ["\u63A5\u6536\u8005", "Recipient"],
+  corpId: ["\u4F01\u4E1A ID", "Company ID"],
+  agentId: ["\u5E94\u7528 ID", "Agent ID"],
+  url: ["\u5730\u5740", "Endpoint URL"],
+  unchanged: ["\u5DF2\u4FDD\u5B58\uFF0C\u7559\u7A7A\u6CBF\u7528", "Stored. Leave blank to keep it."],
+  weixinBind: ["\u626B\u7801\u7ED1\u5B9A", "Scan to bind"],
+  weixinRebind: ["\u91CD\u65B0\u7ED1\u5B9A", "Rebind"],
+  weixinRetry: ["\u91CD\u65B0\u83B7\u53D6\u4E8C\u7EF4\u7801", "Get a new QR code"],
+  weixinQr: ["\u5FAE\u4FE1\u7ED1\u5B9A\u4E8C\u7EF4\u7801", "WeChat pairing QR code"],
+  weixinPollFailed: ["\u6682\u65F6\u65E0\u6CD5\u67E5\u770B\u626B\u7801\u72B6\u6001\uFF0C\u6B63\u5728\u91CD\u8BD5\u3002", "Could not check pairing status. Retrying."],
+  weixinQrFailed: ["\u4E8C\u7EF4\u7801\u52A0\u8F7D\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u83B7\u53D6\u3002", "Could not load the QR code. Try again."],
+  weixinScan: ["\u8BF7\u7528\u5FAE\u4FE1\u626B\u63CF\u4E8C\u7EF4\u7801\u5E76\u786E\u8BA4\u3002", "Scan the QR code in WeChat and confirm."],
+  weixinScanned: ["\u5DF2\u626B\u7801\uFF0C\u8BF7\u5728\u5FAE\u4FE1\u4E2D\u786E\u8BA4\u3002", "Code scanned. Confirm in WeChat."],
+  weixinCode: ["\u8F93\u5165\u5FAE\u4FE1\u663E\u793A\u7684\u9A8C\u8BC1\u7801", "Enter the verification code shown in WeChat"],
+  weixinExpired: ["\u5F53\u524D\u4E8C\u7EF4\u7801\u5DF2\u5931\u6548\uFF0C\u8BF7\u5173\u95ED\u540E\u91CD\u65B0\u7ED1\u5B9A\u3002", "The QR code expired. Close and start binding again."],
+  weixinActivate: ["\u8BFB\u53D6\u6FC0\u6D3B\u6D88\u606F", "Read activation message"],
+  weixinActivateHint: ["\u8BF7\u5148\u4ECE\u7ED1\u5B9A\u7684\u5FAE\u4FE1\u8D26\u53F7\u7ED9\u673A\u5668\u4EBA\u53D1\u9001\u4E00\u6761\u6D88\u606F\uFF0C\u7136\u540E\u70B9\u51FB\u8BFB\u53D6\u6FC0\u6D3B\u6D88\u606F\u3002", "Send the bot a message from the bound WeChat account, then read the activation message."],
+  weixinNoMessage: ["\u8FD8\u6CA1\u6709\u6536\u5230\u6FC0\u6D3B\u6D88\u606F\uFF0C\u53EF\u91CD\u8BD5\u3002", "No activation message yet. You can retry."],
+  weixinReady: ["\u5FAE\u4FE1\u5DF2\u6FC0\u6D3B", "WeChat conversation is active"],
+  qqBind: ["\u7ED1\u5B9A QQ \u76EE\u6807", "Pair QQ recipient"],
+  qqHint: ["\u628A\u6B64\u914D\u5BF9\u7801\u79C1\u53D1\u7ED9\u673A\u5668\u4EBA\uFF0C\u6216\u5728\u7FA4\u91CC @ \u673A\u5668\u4EBA\u5E76\u53D1\u9001\u6B64\u914D\u5BF9\u7801\u3002", "DM this code to the bot, or mention the bot with the code in a group."],
+  qqLimit: ["QQ \u53EF\u80FD\u62D2\u7EDD\u6CA1\u6709\u8FD1\u671F\u4E92\u52A8\u6216\u8D85\u989D\u7684\u4E3B\u52A8\u6D88\u606F\u3002", "QQ may reject proactive messages without recent interaction or when a limit is reached."],
+  pairing: ["\u6B63\u5728\u7B49\u5F85\u914D\u5BF9\u6D88\u606F\u2026", "Waiting for the pairing message\u2026"],
+  loading: ["\u8BF7\u6C42\u4E2D\u2026", "Working\u2026"],
+  ready: ["\u53EF\u53D1\u9001", "Ready"],
+  setup: ["\u5F85\u7ED1\u5B9A\u6216\u6FC0\u6D3B", "Pairing or activation required"],
+  timeout: ["\u6E20\u9053\u8BF7\u6C42\u8D85\u65F6", "Channel request timed out"],
+  network_error: ["\u65E0\u6CD5\u8FDE\u63A5\u6E20\u9053", "Could not connect to channel"],
+  provider_rejected: ["\u6E20\u9053\u62D2\u7EDD\u4E86\u8BF7\u6C42\uFF0C\u8BF7\u68C0\u67E5\u914D\u7F6E\u6216\u63A5\u6536\u8303\u56F4", "Provider rejected the request. Check the configuration and recipient."],
+  qq_proactive_denied: ["QQ \u62D2\u7EDD\u4E3B\u52A8\u6D88\u606F\uFF0C\u8BF7\u5148\u4E0E\u673A\u5668\u4EBA\u4E92\u52A8\u5E76\u68C0\u67E5\u6388\u6743", "QQ rejected the proactive message. Interact with the bot and check its permissions."],
+  weixin_delivery_unconfirmed: ["\u5FAE\u4FE1\u672A\u8FD4\u56DE\u6D88\u606F\u7F16\u53F7\uFF0C\u624B\u673A\u7AEF\u6536\u4EF6\u672A\u786E\u8BA4", "WeChat returned no message ID. Receipt on the phone is unconfirmed."],
+  qq_pairing_timeout: ["\u914D\u5BF9\u8D85\u65F6\uFF0C\u8BF7\u91CD\u65B0\u751F\u6210\u914D\u5BF9\u7801", "Pairing timed out. Generate a new code."]
+};
+var typeNames = {
+  "weixin-ilink": "\u5FAE\u4FE1 iLink",
+  "qq-bot": "QQ Bot",
+  wxpusher: "WxPusher",
+  pushplus: "PushPlus",
+  serverchan: "Server\u9171\xB3",
+  "wecom-app": "WeCom",
+  "qq-onebot": "OneBot v11",
+  "feishu-webhook": "Feishu",
+  "generic-webhook": "Webhook"
+};
+var fields = {
+  "weixin-ilink": [],
+  "qq-bot": ["appId", "appSecret", "openid", "targetType"],
+  wxpusher: ["token", "target"],
+  pushplus: ["token", "target"],
+  serverchan: ["token"],
+  "wecom-app": ["corpId", "agentId", "token", "target", "url"],
+  "qq-onebot": ["url", "token", "target", "targetType", "signingSecret"],
+  "feishu-webhook": ["url", "token"],
+  "generic-webhook": ["url", "token"]
+};
+var secretFields = /* @__PURE__ */ new Set(["token", "appSecret", "url", "signingSecret"]);
+var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+var optionsByPlatform = {
+  weixin: ["weixin-ilink"],
+  qq: ["qq-bot", "qq-onebot"],
+  webhook: ["wxpusher", "pushplus", "serverchan", "wecom-app", "feishu-webhook", "generic-webhook"]
+};
+function mountProvider(container, sdk, platform) {
+  const typeOptions = optionsByPlatform[platform];
+  let data, message = "", messageError = false;
+  const t = (key) => copy[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
+  const typeTitle = (type) => type === "weixin-ilink" && sdk.locale === "en" ? "WeChat iLink" : typeNames[type];
+  const call = (path, method = "GET", body, signal) => sdk.apiResponse(platform + "/" + path, { method, body }, signal).then((response) => response.json());
+  const notice = (key, error = false) => {
+    message = key;
+    messageError = error;
+  };
+  const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
+  const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
+  function refresh() {
+    return call("settings").then((result) => {
+      data = result;
+      render();
+    });
+  }
+  function report(error) {
+    if (sdk.signal.aborted) return;
+    notice(error?.message ?? "failed", true);
+    render();
+  }
+  function setDialog(title, body, footer = "") {
+    const current = container.querySelector("dialog");
+    current?.close();
+    current?.remove();
+    const dialog = document.createElement("dialog");
+    dialog.className = "lm-dialog";
+    dialog.setAttribute("aria-label", t(title));
+    dialog.innerHTML = `<header class="lm-dialog-head"><h2>${escape(t(title))}</h2>
+      <button type="button" class="lm-btn lm-btn-sm lm-btn-ghost lm-dialog-close" data-close aria-label="${escape(t("close"))}">\xD7</button>
+      </header><div class="lm-dialog-body">${body}<p role="status" data-feedback hidden></p></div>
+      ${footer ? `<footer class="lm-dialog-foot">${footer}</footer>` : ""}`;
+    container.append(dialog);
+    const controller = new AbortController();
+    dialog.addEventListener("close", () => {
+      controller.abort();
+      dialog.remove();
+    }, { once: true });
+    dialog.querySelector("[data-close]").onclick = () => dialog.close();
+    dialog.showModal();
+    const feedback = (value, error = false) => {
+      if (controller.signal.aborted) return;
+      const node = dialog.querySelector("[data-feedback]");
+      node.textContent = value ? t(value) : "";
+      node.hidden = !value;
+      node.className = error ? "lm-banner is-error" : "lm-help";
+    };
+    return { dialog, signal: controller.signal, feedback };
+  }
+  function editChannel(existing) {
+    const { dialog, signal, feedback } = setDialog(existing ? "edit" : "add", `<form id="ntf-editor" class="ntf-fields">
+      ${labelInput("name", `<input class="lm-input" name="name" maxlength="80" required value="${escape(existing?.name)}">`)}
+      ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${typeOptions.map((type) => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
       <div data-fields class="ntf-fields"></div>
       <div class="lm-check-row">
-      <label class="lm-check"><input type="checkbox" name="enabled" ${l?.enabled!==!1?"checked":""}> ${g(s("enabled"))}</label>${t!=="webhook"?`<label class="lm-check"><input type="checkbox" name="receive" ${l?.receive??t==="weixin"?"checked":""}> ${g(s("receive"))}</label>`:""}
+      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${existing?.receive ?? platform === "weixin" ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
       </div>
-      </form>`,`<button class="lm-btn lm-btn-primary" form="ntf-editor">${g(s("save"))}</button>`),h=y.querySelector("form"),q=h.elements.type,v=()=>{y.querySelector("[data-fields]").innerHTML=Zt[q.value].map(p=>{if(p==="targetType")return m(p,`<select class="lm-select" name="${p}"><option value="user">${g(s("user"))}</option><option value="group" ${l?.config[p]==="group"?"selected":""}>${g(s("group"))}</option></select>`);let x=Xt.has(p);return m(p,`<input class="lm-input" autocomplete="off" name="${p}" type="${x?"password":"text"}" placeholder="${x&&l?.stored.includes(p)?g(s("unchanged")):""}" value="${x?"":g(l?.config[p])}">`)}).join("")+(q.value==="qq-bot"?`<p class="lm-help">${g(s("qqLimit"))}</p>`:"")};q.onchange=v,v(),h.onsubmit=async p=>{p.preventDefault();let x=y.querySelector("[form=ntf-editor]");x.disabled=!0;try{let R=q.value,M=Object.fromEntries(Zt[R].flatMap($=>{let _=h.elements[$].value.trim();return Xt.has($)&&!_?[]:[[$,_]]}));await u(l?"channels/"+l.id:"channels",l?"PUT":"POST",{name:h.elements.name.value,enabled:h.elements.enabled.checked,receive:h.elements.receive?.checked,type:R,config:M},d),y.close(),f("saved"),await B()}catch(R){w(R.message,!0)}finally{x.disabled=!1}}}function V(l){let{dialog:y,signal:d,feedback:w}=T("weixinBind",`<p>${g(s("weixinScan"))}</p>
+      </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
+    const form = dialog.querySelector("form"), select = form.elements.type;
+    const renderFields = () => {
+      dialog.querySelector("[data-fields]").innerHTML = fields[select.value].map((key) => {
+        if (key === "targetType") return labelInput(key, `<select class="lm-select" name="${key}"><option value="user">${escape(t("user"))}</option><option value="group" ${existing?.config[key] === "group" ? "selected" : ""}>${escape(t("group"))}</option></select>`);
+        const secret = secretFields.has(key);
+        return labelInput(key, `<input class="lm-input" autocomplete="off" name="${key}" type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key])}">`);
+      }).join("") + (select.value === "qq-bot" ? `<p class="lm-help">${escape(t("qqLimit"))}</p>` : "");
+    };
+    select.onchange = renderFields;
+    renderFields();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const submit = dialog.querySelector("[form=ntf-editor]");
+      submit.disabled = true;
+      try {
+        const type = select.value;
+        const config = Object.fromEntries(fields[type].flatMap((key) => {
+          const value = form.elements[key].value.trim();
+          return secretFields.has(key) && !value ? [] : [[key, value]];
+        }));
+        await call(
+          existing ? "channels/" + existing.id : "channels",
+          existing ? "PUT" : "POST",
+          { name: form.elements.name.value, enabled: form.elements.enabled.checked, receive: form.elements.receive?.checked, type, config },
+          signal
+        );
+        dialog.close();
+        notice("saved");
+        await refresh();
+      } catch (error) {
+        feedback(error.message, true);
+      } finally {
+        submit.disabled = false;
+      }
+    };
+  }
+  function bindWeixin(id) {
+    const { dialog, signal, feedback } = setDialog(
+      "weixinBind",
+      `<p>${escape(t("weixinScan"))}</p>
       <div data-qr class="ntf-qr"></div><form hidden data-code>
-      ${m("weixinCode",'<input class="lm-input" name="code" inputmode="numeric" maxlength="8" required>')}
-      <button class="lm-btn lm-btn-primary">${g(s("save"))}</button></form>`,b("weixinRetry","data-retry")),h=y.querySelector("[data-retry]"),q=y.querySelector("[data-qr]"),v=y.querySelector("[data-code]"),p;async function x(){p?.abort();let R=new AbortController;p=R;let M=AbortSignal.any([d,R.signal]);v.hidden=!0,h.disabled=!0,q.replaceChildren(),w("loading");try{let $=await u(`weixin/${l}/qr`,"POST",{},M);if(typeof $.qr!="string"||!$.qr.trim())throw new Error("weixinQrFailed");let _=document.createElement("canvas");_.setAttribute("role","img"),_.setAttribute("aria-label",s("weixinQr"));let en=Ye.default.create($.qr,{errorCorrectionLevel:"M"}).modules.size,tn=Math.max(1,Math.floor(264/(en+8)));if(await Ye.default.toCanvas(_,$.qr,{scale:tn,margin:4,errorCorrectionLevel:"M"}),M.aborted)return;q.replaceChildren(_),w(""),h.disabled=!1;let he;for(;!M.aborted;){let oe;try{oe=await u(`weixin/${l}/status`,"POST",he?{code:he}:{},M)}catch(K){if(M.aborted)return;if(!["network_error","timeout","Failed to fetch"].includes(K.message))throw K;w("weixinPollFailed",!0),await new Promise(ge=>setTimeout(ge,1400));continue}if(w(""),he=void 0,oe.status==="confirmed"){y.close(),await B(),e.signal.aborted||P(l);return}if(["expired","verify_code_blocked","binded_redirect"].includes(oe.status))throw new Error("weixinExpired");if(["need_verifycode","confirmed_but_need_verifycode"].includes(oe.status)){if(v.hidden=!1,he=await new Promise(K=>{let ge=()=>K(void 0);v.onsubmit=nn=>{nn.preventDefault(),M.removeEventListener("abort",ge),K(v.elements.code.value)},M.addEventListener("abort",ge,{once:!0})}),M.aborted)return;v.hidden=!0}oe.status==="scaned"&&w("weixinScanned"),M.aborted||await new Promise(K=>setTimeout(K,800))}}catch($){if(M.aborted)return;q.replaceChildren();let _=$?.message;w(Te[_]?_:"weixinQrFailed",!0)}finally{p===R&&(h.disabled=!1)}}h.onclick=()=>{x()},x()}function P(l){let{dialog:y,signal:d,feedback:w}=T("weixinActivate",`<p>${g(s("weixinActivateHint"))}</p>`,b("weixinActivate","data-activate","lm-btn-primary")),h=y.querySelector("[data-activate]");h.onclick=async()=>{h.disabled=!0,w("loading");try{(await u(`weixin/${l}/activate`,"POST",{},d)).ready?(y.close(),f("weixinReady"),await B()):w("weixinNoMessage")}catch(q){w(q.message,!0)}finally{h.disabled=!1}}}async function ne(l){let{dialog:y,signal:d,feedback:w}=T("qqBind",`<p>${g(s("qqHint"))}</p><strong data-code class="ntf-pair-code"></strong><p>${g(s("qqLimit"))}</p>`);try{let h=await u(`qq/${l}/challenge`,"POST",{},d);y.querySelector("[data-code]").textContent=h.code,w("pairing"),await u(`qq/${l}/bind`,"POST",{},d),y.close(),f("saved"),await B()}catch(h){w(h.message,!0)}}function re(l,y,d){let{dialog:w,signal:h,feedback:q}=T(l,`<p>${g(s(y))}</p>`,b("cancel","data-cancel")+b(l,"data-confirm","lm-btn-danger"));w.querySelector("[data-cancel]").onclick=()=>w.close();let v=w.querySelector("[data-confirm]");v.onclick=async()=>{v.disabled=!0;try{await d(h),w.close(),f("saved"),await B()}catch(p){q(p.message,!0)}finally{v.disabled=!1}}}function N(){if(e.signal.aborted)return;let l=n.querySelector(".loom-notify")??n.appendChild(document.createElement("section"));l.className="loom-notify lm-page";let y=i?`<p role="status" class="lm-banner ${a?"is-error":"is-info"}">${g(s(i))}</p>`:"";if(!o){l.innerHTML=`${y||`<p>${g(s("loading"))}</p>`}`;return}l.innerHTML=`${y}<section class="lm-card"><header class="lm-card-head"><h2>${g(s(t+"Title"))}</h2>${b("add","data-add","lm-btn-primary")}</header>
-      ${o.channels.map(d=>`<article class="lm-row" data-id="${d.id}">
-        <div class="lm-row-main"><strong>${g(d.name)}</strong>
-          <p class="lm-help">${g(c(d.type))}
-          \xB7 ${g(s(d.enabled?d.ready?"ready":"setup":"disabled"))}
-          ${t!=="webhook"?" \xB7 "+g(s(d.receive?d.connection==="ready"||d.type==="qq-onebot"?"listening":"waitingReceive":"receiveOff")):""}</p>
-          ${d.receiveError?`<p class="lm-help">${g(s(d.receiveError))}</p>`:""}
-          ${d.endpoint?`<p class="lm-help">${g(s("onebotHint"))}</p><code>${g(location.origin+d.endpoint)}</code>`:""}
-          ${d.lastInbound?.at?`<p class="lm-help">${g(s("inbound"))} \xB7 ${g(new Date(d.lastInbound.at).toLocaleString(e.locale))}</p>`:""}
-          ${d.lastOutbound?.at?`<p class="lm-help">${g(s("outbound"))} \xB7 ${g(new Date(d.lastOutbound.at).toLocaleString(e.locale))} \xB7 ${g(s(d.lastOutbound.ok?"accepted":d.lastOutbound.error||"failed"))}</p>`:""}
+      ${labelInput("weixinCode", '<input class="lm-input" name="code" inputmode="numeric" maxlength="8" required>')}
+      <button class="lm-btn lm-btn-primary">${escape(t("save"))}</button></form>`,
+      button("weixinRetry", "data-retry")
+    );
+    const retry = dialog.querySelector("[data-retry]");
+    const qr = dialog.querySelector("[data-qr]");
+    const form = dialog.querySelector("[data-code]");
+    let attempt;
+    async function loadQr() {
+      attempt?.abort();
+      const controller = new AbortController();
+      attempt = controller;
+      const pairingSignal = AbortSignal.any([signal, controller.signal]);
+      form.hidden = true;
+      retry.disabled = true;
+      qr.replaceChildren();
+      feedback("loading");
+      try {
+        const response = await call(`weixin/${id}/qr`, "POST", {}, pairingSignal);
+        if (typeof response.qr !== "string" || !response.qr.trim()) throw new Error("weixinQrFailed");
+        const canvas = document.createElement("canvas");
+        canvas.setAttribute("role", "img");
+        canvas.setAttribute("aria-label", t("weixinQr"));
+        const modules = import_qrcode.default.create(response.qr, { errorCorrectionLevel: "M" }).modules.size;
+        const scale = Math.max(1, Math.floor(264 / (modules + 8)));
+        await import_qrcode.default.toCanvas(canvas, response.qr, { scale, margin: 4, errorCorrectionLevel: "M" });
+        if (pairingSignal.aborted) return;
+        qr.replaceChildren(canvas);
+        feedback("");
+        retry.disabled = false;
+        let code;
+        while (!pairingSignal.aborted) {
+          let result;
+          try {
+            result = await call(`weixin/${id}/status`, "POST", code ? { code } : {}, pairingSignal);
+          } catch (error) {
+            if (pairingSignal.aborted) return;
+            if (!["network_error", "timeout", "Failed to fetch"].includes(error.message)) throw error;
+            feedback("weixinPollFailed", true);
+            await new Promise((resolve) => setTimeout(resolve, 1400));
+            continue;
+          }
+          feedback("");
+          code = void 0;
+          if (result.status === "confirmed") {
+            dialog.close();
+            await refresh();
+            if (!sdk.signal.aborted) activateWeixin(id);
+            return;
+          }
+          if (["expired", "verify_code_blocked", "binded_redirect"].includes(result.status)) {
+            throw new Error("weixinExpired");
+          }
+          if (["need_verifycode", "confirmed_but_need_verifycode"].includes(result.status)) {
+            form.hidden = false;
+            code = await new Promise((resolve) => {
+              const abort = () => resolve(void 0);
+              form.onsubmit = (event) => {
+                event.preventDefault();
+                pairingSignal.removeEventListener("abort", abort);
+                resolve(form.elements.code.value);
+              };
+              pairingSignal.addEventListener("abort", abort, { once: true });
+            });
+            if (pairingSignal.aborted) return;
+            form.hidden = true;
+          }
+          if (result.status === "scaned") feedback("weixinScanned");
+          if (!pairingSignal.aborted) await new Promise((resolve) => setTimeout(resolve, 800));
+        }
+      } catch (error) {
+        if (pairingSignal.aborted) return;
+        qr.replaceChildren();
+        const problem = error?.message;
+        feedback(copy[problem] ? problem : "weixinQrFailed", true);
+      } finally {
+        if (attempt === controller) retry.disabled = false;
+      }
+    }
+    retry.onclick = () => void loadQr();
+    void loadQr();
+  }
+  function activateWeixin(id) {
+    const { dialog, signal, feedback } = setDialog("weixinActivate", `<p>${escape(t("weixinActivateHint"))}</p>`, button("weixinActivate", "data-activate", "lm-btn-primary"));
+    const retry = dialog.querySelector("[data-activate]");
+    retry.onclick = async () => {
+      retry.disabled = true;
+      feedback("loading");
+      try {
+        const response = await call(`weixin/${id}/activate`, "POST", {}, signal);
+        if (response.ready) {
+          dialog.close();
+          notice("weixinReady");
+          await refresh();
+        } else feedback("weixinNoMessage");
+      } catch (error) {
+        feedback(error.message, true);
+      } finally {
+        retry.disabled = false;
+      }
+    };
+  }
+  async function bindQq(id) {
+    const { dialog, signal, feedback } = setDialog(
+      "qqBind",
+      `<p>${escape(t("qqHint"))}</p><strong data-code class="ntf-pair-code"></strong><p>${escape(t("qqLimit"))}</p>`
+    );
+    try {
+      const result = await call(`qq/${id}/challenge`, "POST", {}, signal);
+      dialog.querySelector("[data-code]").textContent = result.code;
+      feedback("pairing");
+      await call(`qq/${id}/bind`, "POST", {}, signal);
+      dialog.close();
+      notice("saved");
+      await refresh();
+    } catch (error) {
+      feedback(error.message, true);
+    }
+  }
+  function confirmChannel(action, prompt, submit) {
+    const { dialog, signal, feedback } = setDialog(
+      action,
+      `<p>${escape(t(prompt))}</p>`,
+      button("cancel", "data-cancel") + button(action, "data-confirm", "lm-btn-danger")
+    );
+    dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
+    const confirm = dialog.querySelector("[data-confirm]");
+    confirm.onclick = async () => {
+      confirm.disabled = true;
+      try {
+        await submit(signal);
+        dialog.close();
+        notice("saved");
+        await refresh();
+      } catch (error) {
+        feedback(error.message, true);
+      } finally {
+        confirm.disabled = false;
+      }
+    };
+  }
+  function render() {
+    if (sdk.signal.aborted) return;
+    const section = container.querySelector(".loom-notify") ?? container.appendChild(document.createElement("section"));
+    section.className = "loom-notify lm-page";
+    const state = message ? `<p role="status" class="lm-banner ${messageError ? "is-error" : "is-info"}">${escape(t(message))}</p>` : "";
+    if (!data) {
+      section.innerHTML = `${state || `<p>${escape(t("loading"))}</p>`}`;
+      return;
+    }
+    section.innerHTML = `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
+      ${data.channels.map((item) => `<article class="lm-row" data-id="${item.id}">
+        <div class="lm-row-main"><strong>${escape(item.name)}</strong>
+          <p class="lm-help">${escape(typeTitle(item.type))}
+          \xB7 ${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}
+          ${platform !== "webhook" ? " \xB7 " + escape(t(!item.receive ? "receiveOff" : item.connection === "ready" || item.type === "qq-onebot" ? "listening" : "waitingReceive")) : ""}</p>
+          ${item.receiveError ? `<p class="lm-help">${escape(t(item.receiveError))}</p>` : ""}
+          ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin + item.endpoint)}</code>` : ""}
+          ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} \xB7 ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
+          ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} \xB7 ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}
+          ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
+      const info = item.lastTyping?.[phase];
+      return info?.at ? `<p class="lm-help">${escape(t(caption))} \xB7 ${escape(new Date(info.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
+    }).join("")}
         </div>
         <div class="lm-actions">
-          ${t!=="webhook"?`<label class="lm-check"><input type="checkbox" data-receive ${d.receive?"checked":""}> ${g(s("receive"))}</label>`:""}
-          ${d.type==="weixin-ilink"?b(d.bound?"weixinRebind":"weixinBind","data-weixin"):""}
-          ${d.type==="weixin-ilink"&&d.bound?b("weixinActivate","data-activate")+b("unbind","data-unbind"):""}
-          ${d.type==="qq-bot"?b("qqBind","data-qq"):""}
-          ${b("test",`data-test ${!d.enabled||!d.ready?"disabled":""}`)}
-          ${b("edit","data-edit")}${b("remove","data-remove")}
+          ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+          ${item.type === "weixin-ilink" ? button(item.bound ? "weixinRebind" : "weixinBind", "data-weixin") : ""}
+          ${item.type === "weixin-ilink" && item.bound ? button("weixinActivate", "data-activate") + button("unbind", "data-unbind") : ""}
+          ${item.type === "qq-bot" ? button("qqBind", "data-qq") : ""}
+          ${button("test", `data-test ${!item.enabled || !item.ready ? "disabled" : ""}`)}
+          ${button("edit", "data-edit")}${button("remove", "data-remove")}
         </div>
-      </article>`).join("")||`<p class="lm-empty">${g(s("noChannels"))}</p>`}</section>`,l.querySelector("[data-add]").onclick=()=>D();for(let d of l.querySelectorAll("[data-id]")){let w=o.channels.find(q=>q.id===d.dataset.id),h=d.querySelector("[data-receive]");h&&(h.onchange=async()=>{h.disabled=!0;try{await u("channels/"+w.id+"/receive","PATCH",{receive:h.checked}),await B()}catch(q){h.checked=w.receive,I(q)}});for(let[q,v]of Object.entries({"[data-edit]":()=>D(w),"[data-weixin]":()=>V(w.id),"[data-activate]":()=>P(w.id),"[data-qq]":()=>ne(w.id),"[data-test]":async p=>{p.disabled=!0,p.textContent=s("loading");let x=await u(`channels/${w.id}/test`,"POST",{});f(x.ok?"accepted":x.error??"failed",!x.ok),await B()},"[data-unbind]":()=>re("unbind","unbindConfirm",async p=>{await u(`weixin/${w.id}/unbind`,"POST",{},p)}),"[data-remove]":()=>re("remove","removeConfirm",async p=>{await u("channels/"+w.id,"DELETE",void 0,p)})})){let p=d.querySelector(q);p&&(p.onclick=()=>Promise.resolve().then(()=>v(p)).catch(I))}}}let k=e.onLocaleChange(N),F=setInterval(()=>{!document.hidden&&!n.contains(document.activeElement)&&B().catch(I)},1e4);return N(),B().catch(I),()=>{clearInterval(F),k(),n.querySelector("dialog")?.close(),n.replaceChildren()}}function $r(n,e){let t=document.createElement("link");t.rel="stylesheet",t.href=new URL("./style.css",import.meta.url).href,document.head.append(t);let r=document.createElement("div");r.className="lm-tabs",r.setAttribute("role","group");let o=document.createElement("div"),i=document.createElement("section");i.className="lm-page";let a=document.createElement("header"),s=document.createElement("h1"),c=document.createElement("p");s.className="lm-title",c.className="lm-subtitle",a.append(s,c),i.append(a,r,o),n.replaceChildren(i);let u,f,b;function m(I){let T=e.locale==="en"?1:0;s.textContent=Te.mainTitle[T],c.textContent=Te.multiPurpose[T],I!==u&&(b?.abort(),f?.(),b=new AbortController,u=I,f=sr(o,{...e,get locale(){return e.locale},signal:AbortSignal.any([e.signal,b.signal])},u)),r.replaceChildren(...Object.entries({weixin:e.locale==="en"?"WeChat":"\u5FAE\u4FE1",qq:"QQ",webhook:"Webhook"}).map(([D,V])=>{let P=document.createElement("button");return P.className="lm-tab",P.type="button",P.textContent=V,P.setAttribute("aria-pressed",String(D===u)),P.classList.toggle("active",D===u),P.onclick=()=>m(D),P}))}let B=e.onLocaleChange(()=>m(u));return m("weixin"),()=>{B(),b.abort(),f?.(),t.remove(),n.replaceChildren()}}export{$r as mount};
+      </article>`).join("") || `<p class="lm-empty">${escape(t("noChannels"))}</p>`}</section>`;
+    section.querySelector("[data-add]").onclick = () => editChannel();
+    for (const row of section.querySelectorAll("[data-id]")) {
+      const item = data.channels.find((channel) => channel.id === row.dataset.id);
+      const receive = row.querySelector("[data-receive]");
+      if (receive) receive.onchange = async () => {
+        receive.disabled = true;
+        try {
+          await call("channels/" + item.id + "/receive", "PATCH", { receive: receive.checked });
+          await refresh();
+        } catch (failure) {
+          receive.checked = item.receive;
+          report(failure);
+        }
+      };
+      for (const [selector, handler] of Object.entries({
+        "[data-edit]": () => editChannel(item),
+        "[data-weixin]": () => bindWeixin(item.id),
+        "[data-activate]": () => activateWeixin(item.id),
+        "[data-qq]": () => bindQq(item.id),
+        "[data-test]": async (button2) => {
+          button2.disabled = true;
+          button2.textContent = t("loading");
+          const result = await call(`channels/${item.id}/test`, "POST", {});
+          notice(result.ok ? "accepted" : result.error ?? "failed", !result.ok);
+          await refresh();
+        },
+        "[data-unbind]": () => confirmChannel("unbind", "unbindConfirm", async (signal) => {
+          await call(`weixin/${item.id}/unbind`, "POST", {}, signal);
+        }),
+        "[data-remove]": () => confirmChannel("remove", "removeConfirm", async (signal) => {
+          await call("channels/" + item.id, "DELETE", void 0, signal);
+        })
+      })) {
+        const action = row.querySelector(selector);
+        if (action) action.onclick = () => Promise.resolve().then(() => handler(action)).catch(report);
+      }
+    }
+  }
+  const stop = sdk.onLocaleChange(render);
+  const timer = setInterval(() => {
+    if (!document.hidden && !container.contains(document.activeElement)) void refresh().catch(report);
+  }, 1e4);
+  render();
+  void refresh().catch(report);
+  return () => {
+    clearInterval(timer);
+    stop();
+    container.querySelector("dialog")?.close();
+    container.replaceChildren();
+  };
+}
+function mount(container, sdk) {
+  const style = document.createElement("link");
+  style.rel = "stylesheet";
+  style.href = new URL("./style.css", import.meta.url).href;
+  document.head.append(style);
+  const tabs = document.createElement("div");
+  tabs.className = "lm-tabs";
+  tabs.setAttribute("role", "group");
+  const panel = document.createElement("div");
+  const page = document.createElement("section");
+  page.className = "lm-page";
+  const header = document.createElement("header"), title = document.createElement("h1"), subtitle = document.createElement("p");
+  title.className = "lm-title";
+  subtitle.className = "lm-subtitle";
+  header.append(title, subtitle);
+  page.append(header, tabs, panel);
+  container.replaceChildren(page);
+  let platform, dispose, controller;
+  function show(next) {
+    const language = sdk.locale === "en" ? 1 : 0;
+    title.textContent = copy.mainTitle[language];
+    subtitle.textContent = copy.multiPurpose[language];
+    if (next !== platform) {
+      controller?.abort();
+      dispose?.();
+      controller = new AbortController();
+      platform = next;
+      dispose = mountProvider(panel, { ...sdk, get locale() {
+        return sdk.locale;
+      }, signal: AbortSignal.any([sdk.signal, controller.signal]) }, platform);
+    }
+    tabs.replaceChildren(...Object.entries({ weixin: sdk.locale === "en" ? "WeChat" : "\u5FAE\u4FE1", qq: "QQ", webhook: "Webhook" }).map(([kind, label]) => {
+      const button = document.createElement("button");
+      button.className = "lm-tab";
+      button.type = "button";
+      button.textContent = label;
+      button.setAttribute("aria-pressed", String(kind === platform));
+      button.classList.toggle("active", kind === platform);
+      button.onclick = () => show(kind);
+      return button;
+    }));
+  }
+  const stop = sdk.onLocaleChange(() => show(platform));
+  show("weixin");
+  return () => {
+    stop();
+    controller.abort();
+    dispose?.();
+    style.remove();
+    container.replaceChildren();
+  };
+}
+export {
+  mount
+};

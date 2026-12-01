@@ -1,5 +1,5 @@
 // src/channels/channel-host.mjs
-import { randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+import { randomBytes as randomBytes2, randomUUID as randomUUID2 } from "node:crypto";
 import { setTimeout as delay2 } from "node:timers/promises";
 
 // src/channels/transport.mjs
@@ -9,8 +9,7 @@ var DeliveryError = class extends Error {
 var qqApi = "https://api.sgroup.qq.com";
 var qqToken = "https://bots.qq.com/app/getAppAccessToken";
 var ilinkBase = "https://ilinkai.weixin.qq.com";
-var runIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-async function read(fetcher, url, { signal, timeout = 15e3, structuredProgress, ...options } = {}) {
+async function read(fetcher, url, { signal, timeout = 15e3, ...options } = {}) {
   const deadline = AbortSignal.timeout(timeout);
   let response;
   try {
@@ -22,7 +21,6 @@ async function read(fetcher, url, { signal, timeout = 15e3, structuredProgress, 
     if (!response.ok) throw new DeliveryError(`HTTP ${response.status}`);
     const reader = response.body?.getReader();
     if (!reader) {
-      if (structuredProgress) throw new DeliveryError("weixin_progress_empty_response");
       return null;
     }
     const decoder = new TextDecoder();
@@ -41,13 +39,11 @@ async function read(fetcher, url, { signal, timeout = 15e3, structuredProgress, 
     }
     text += decoder.decode();
     if (!text.trim()) {
-      if (structuredProgress) throw new DeliveryError("weixin_progress_empty_response");
       return null;
     }
     try {
       return JSON.parse(text, (key, value, source) => key === "message_id" && typeof value === "number" ? source?.source ?? String(value) : value);
     } catch {
-      if (structuredProgress) throw new DeliveryError("weixin_progress_invalid_response");
       return null;
     }
   } catch (error) {
@@ -111,12 +107,10 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       message_type: 2,
       message_state: 2,
       context_token: context,
-      ...runIdPattern.test(message.runId ?? "") && { run_id: message.runId },
       item_list: [item]
     } }, options);
     if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
-    if (!value || !value.message_id && item.type === 1) throw new DeliveryError("weixin_delivery_unconfirmed");
-    if (!value?.message_id) return;
+    if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
     return String(value.message_id);
   }
   async function qqAuth(config, signal) {
@@ -259,18 +253,6 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       if (value?.ret || value?.errcode) throw new DeliveryError("weixin_typing_rejected");
       return value?.ret === 0 ? "ret_0" : "http_ok";
     },
-    weixinProgress(config, message, signal) {
-      const start = message.phase === "start";
-      const part = { tool_name: message.name, tool_call_id: message.id };
-      return weixinItem(config, message, {
-        type: start ? 11 : 12,
-        create_time_ms: Date.now(),
-        is_completed: !start,
-        ...start ? { tool_call_start_item: part } : {
-          tool_call_result_item: { ...part, status: ["completed", "failed", "blocked"].includes(message.status) ? message.status : "unknown" }
-        }
-      }, { signal, timeout: 2500, structuredProgress: true });
-    },
     async deliver({ type, config: c }, message, signal) {
       const opts = { signal };
       const text = [message.title, message.markdown || message.text || message.body, message.url].filter(Boolean).join("\n");
@@ -388,16 +370,8 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
   };
 }
 
-// src/channels/weixin-progress.mjs
-import { randomUUID as randomUUID2 } from "node:crypto";
+// src/channels/weixin-typing.mjs
 import { setTimeout as delay } from "node:timers/promises";
-var stages = {
-  catalog_list: ["\u67E5\u627E\u53EF\u7528\u80FD\u529B", "Finding available actions"],
-  describe_action: ["\u6838\u5BF9\u64CD\u4F5C\u53C2\u6570", "Checking action parameters"],
-  invoke_action: ["\u6267\u884C Loom \u64CD\u4F5C", "Running a Loom action"],
-  get_run: ["\u67E5\u8BE2\u6267\u884C\u7ED3\u679C", "Checking the result"],
-  list_runs: ["\u68C0\u67E5\u8FD0\u884C\u8BB0\u5F55", "Checking execution history"]
-};
 function openWeixinTyping(getTicket, send, signal) {
   const controller = new AbortController();
   const active = AbortSignal.any([signal, controller.signal]);
@@ -419,61 +393,6 @@ function openWeixinTyping(getTicket, send, signal) {
     stopping = attempted ? running.then(() => send(ticket, 2)).catch(() => {
     }) : Promise.resolve();
     return stopping;
-  };
-}
-function openWeixinProgress(send, locale, signal) {
-  const runId = randomUUID2();
-  const pending = [], known = /* @__PURE__ */ new Map();
-  let current, stopped = false, failures = 0;
-  function drain() {
-    if (current || stopped || signal.aborted || failures >= 3 || !pending.length) return;
-    const update = pending.shift();
-    current = Promise.resolve().then(() => send({ ...update, runId })).then(() => {
-      failures = 0;
-    }, () => {
-      failures++;
-    }).finally(() => {
-      current = void 0;
-      drain();
-    });
-  }
-  function enqueue(update) {
-    if (pending.length === 6) pending.shift();
-    pending.push(update);
-    drain();
-  }
-  return {
-    runId,
-    update(event) {
-      if (stopped || signal.aborted || failures >= 3 || !/^[\w:.-]{1,100}$/.test(event?.id ?? "")) return;
-      const labels = stages[event.tool];
-      if (!Array.isArray(labels)) return;
-      const name = labels[locale === "en" ? 1 : 0];
-      if (event.phase === "start" && !known.has(event.id) && known.size < 24) {
-        const id = randomUUID2();
-        known.set(event.id, id);
-        enqueue({ id, name, phase: "start" });
-      } else if (event.phase === "end" && known.get(event.id)) {
-        const id = known.get(event.id);
-        known.set(event.id, null);
-        enqueue({ id, name, phase: "end", status: event.status });
-      }
-    },
-    async finish() {
-      if (stopped) return;
-      stopped = true;
-      const deadline = AbortSignal.timeout(2500);
-      await current;
-      for (const update of pending.splice(0)) {
-        if (deadline.aborted || signal.aborted || failures >= 3) break;
-        try {
-          await send({ ...update, runId }, deadline);
-          failures = 0;
-        } catch {
-          failures++;
-        }
-      }
-    }
   };
 }
 
@@ -541,7 +460,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   const read2 = (id) => ctx.kv.get(dataKey(id));
   const persist = (account) => ctx.kv.set(dataKey(account.id), account);
   const registrations = /* @__PURE__ */ new Map(), workers = /* @__PURE__ */ new Map(), qr = /* @__PURE__ */ new Map(), pairings = /* @__PURE__ */ new Map();
-  const nativeProgress = /* @__PURE__ */ new Map(), typing = /* @__PURE__ */ new Map(), typingTickets = /* @__PURE__ */ new Map();
+  const typing = /* @__PURE__ */ new Map(), typingTickets = /* @__PURE__ */ new Map(), typingSessions = /* @__PURE__ */ new Map();
   const polls = /* @__PURE__ */ new Set();
   const advertised = (id) => platform + ":" + id;
   let active = false;
@@ -566,7 +485,6 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       ready: ready({ type: account.type, config }),
       bound: account.type === "weixin-ilink" && !!config.token,
       connection: workers.get(account.id)?.status,
-      lastNativeProgress: nativeProgress.get(account.id),
       lastTyping: typing.get(account.id),
       receiveError: workers.get(account.id)?.error,
       endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : void 0
@@ -581,6 +499,11 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   const typingKey = (id, conversationId) => id + "\0" + conversationId;
   function clearTyping(id) {
     typing.delete(id);
+    for (const [key, stop] of typingSessions) {
+      if (!key.startsWith(id + "\0")) continue;
+      typingSessions.delete(key);
+      void stop();
+    }
     for (const key of typingTickets.keys()) {
       if (key.startsWith(id + "\0")) typingTickets.delete(key);
     }
@@ -621,7 +544,13 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       id: advertised(account.id),
       platform,
       name: account.name,
-      capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook" },
+      capabilities: {
+        send: true,
+        receive: platform !== "webhook",
+        interactive: platform !== "webhook",
+        ...account.type === "weixin-ilink" && { typing: true }
+      },
+      ...account.type === "weixin-ilink" && { setTyping: (update) => setTyping(account.id, update) },
       secrets: Object.entries(account.config).filter(([key]) => sensitive.has(key)).map(([, value]) => value),
       getStatus() {
         const current = get(account.id);
@@ -672,40 +601,43 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   async function weixinBatch(account, signal, dispatch) {
     const batch = await transport.receiveWeixin(account.config, signal);
     signal.throwIfAborted();
-    let current = get(account.id, "weixin-ilink");
-    if (current.config.token !== account.config.token) return;
-    const owner = current.config.userId;
-    const contexts = new Map((current.contexts ?? []).map((value) => [value.id, value]));
-    let context = current.config.context;
-    let hasContext = false;
-    for (const message of batch.messages) {
-      const id = message.from_user_id;
-      if (typeof message.context_token !== "string" || !message.context_token || message.context_token.length > 4096) continue;
-      hasContext = true;
-      contexts.delete(id);
-      contexts.set(id, { id, token: message.context_token });
-      if (id === owner) context = message.context_token;
+    if (!batch.messages.length) {
+      const current = get(account.id, "weixin-ilink");
+      if (current.config.token === account.config.token && current.config.cursor !== batch.cursor)
+        persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+      return;
     }
-    if (hasContext) {
-      persist({ ...current, config: { ...current.config, context }, contexts: [...contexts.values()].slice(-100) });
-    }
-    if (dispatch) {
-      for (const message of batch.messages) {
-        signal.throwIfAborted();
-        const text = (Array.isArray(message.item_list) ? message.item_list : []).map((item) => item.type === 1 ? item.text_item?.text : void 0).filter((value) => typeof value === "string").join("\n");
-        await receive(account.id, {
-          senderId: message.from_user_id,
-          conversationId: message.from_user_id,
-          text: text.slice(0, 16e3),
-          contextToken: typeof message.context_token === "string" ? message.context_token.slice(0, 4096) : void 0,
-          messageId: message.message_id == null ? void 0 : String(message.message_id),
-          timestamp: timestamp(message.create_time_ms)
-        });
+    for (const [index, message] of batch.messages.entries()) {
+      signal.throwIfAborted();
+      const current = get(account.id, "weixin-ilink");
+      if (current.config.token !== account.config.token) return;
+      const conversationId = message.from_user_id;
+      const contextToken = typeof message.context_token === "string" && message.context_token.length <= 4096 ? message.context_token || void 0 : void 0;
+      const config = { ...current.config };
+      const updated = { ...current, config };
+      const last = index === batch.messages.length - 1;
+      if (last) config.cursor = batch.cursor;
+      if (contextToken) {
+        updated.contexts = [
+          ...(current.contexts ?? []).filter((value) => value.id !== conversationId),
+          { id: conversationId, token: contextToken }
+        ].slice(-100);
+        if (conversationId === config.userId) config.context = contextToken;
       }
-    }
-    current = get(account.id);
-    if (current.config.token === account.config.token && current.config.cursor !== batch.cursor) {
-      persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+      const text = (Array.isArray(message.item_list) ? message.item_list : []).map((item) => item.type === 1 ? item.text_item?.text : void 0).filter((value) => typeof value === "string").join("\n").slice(0, 16e3);
+      const messageId = message.message_id == null ? void 0 : String(message.message_id);
+      const seen = current.seen ?? [];
+      const inbound = dispatch && current.enabled && current.receive && text.trim() && (!messageId || !seen.includes(messageId));
+      const time = timestamp(message.create_time_ms);
+      if (inbound) {
+        updated.seen = messageId ? [...seen, messageId].slice(-150) : seen;
+        updated.lastInbound = { at: time, received: true };
+      }
+      if (inbound || contextToken || config.cursor !== current.config.cursor) persist(updated);
+      if (inbound) {
+        const input = { senderId: conversationId, conversationId, text, contextToken, messageId, timestamp: time };
+        await ctx.channels.emitInbound({ ...input, channelId: advertised(account.id), platform, isDefaultConversation: isDefault(updated, input) });
+      }
     }
   }
   function updateWorker(account) {
@@ -786,6 +718,8 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     global.abort();
     qr.clear();
     typingTickets.clear();
+    for (const stop of typingSessions.values()) void stop();
+    typingSessions.clear();
   });
   for (const account of accounts()) synchronize(account);
   function edit(body, previous) {
@@ -796,7 +730,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     if (receive2 && body.enabled && body.type === "qq-bot" && accounts().some(
       (account) => account.id !== previous?.id && account.enabled && account.receive && account.type === "qq-bot" && account.config.appId === config.appId
     )) throw new DeliveryError("duplicate_qq_listener");
-    return write({ ...previous, id: previous?.id ?? randomUUID3(), type: body.type, name: body.name.trim(), enabled: body.enabled, receive: receive2, config });
+    return write({ ...previous, id: previous?.id ?? randomUUID2(), type: body.type, name: body.name.trim(), enabled: body.enabled, receive: receive2, config });
   }
   route("GET", "/settings", () => ({ channels: accounts().map(publicAccount) }));
   route("POST", "/channels", ({ body }) => {
@@ -816,7 +750,6 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     registrations.delete(account.id);
     workers.get(account.id)?.controller.abort();
     workers.delete(account.id);
-    nativeProgress.delete(account.id);
     clearTyping(account.id);
     ctx.kv.delete(dataKey(account.id));
     ctx.kv.delete("qq-challenge:" + account.id);
@@ -891,7 +824,6 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     route("POST", "/weixin/:id/unbind", ({ params }) => {
       const target = get(params.id, "weixin-ilink");
       qr.delete(target.id);
-      nativeProgress.delete(target.id);
       clearTyping(target.id);
       return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: void 0, lastOutbound: void 0 });
     });
@@ -977,73 +909,67 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       return { ok: data.ok, summary: data.ok ? "channel_sent" : data.error || "channel_send_failed", data };
     }
   });
-  return {
-    progress(inbound, { locale, signal } = {}) {
-      if (platform !== "weixin" || !transport.weixinProgress || !inbound?.channelId?.startsWith("weixin:") || typeof inbound.conversationId !== "string") return;
-      const id = inbound.channelId.slice(7);
-      const account = read2(id);
-      if (account?.type !== "weixin-ilink" || !account.enabled || !account.receive || !account.config.token) return;
-      const { conversationId } = inbound;
-      const stored = account.contexts?.find((item) => item.id === conversationId)?.token ?? (account.config.userId === conversationId ? account.config.context : void 0);
-      if (!stored || inbound.contextToken && inbound.contextToken !== stored) return;
-      const stop = scoped(signal);
-      const address = { conversationId, contextToken: stored };
-      function currentConfig() {
-        const current = read2(id);
-        if (!current?.enabled || !current.receive || current.config.token !== account.config.token)
-          throw new DeliveryError("channel_not_found");
-        return current.config;
+  async function setTyping(id, { conversationId, contextToken, active: showing }) {
+    const key = typingKey(id, conversationId);
+    const previous = typingSessions.get(key);
+    if (!showing) {
+      typingSessions.delete(key);
+      await previous?.();
+      return;
+    }
+    if (previous) return;
+    const account = read2(id);
+    if (account?.type !== "weixin-ilink" || !account.enabled || !account.receive || !account.config.token)
+      throw new DeliveryError("channel_not_found");
+    const stored = account.contexts?.find((item) => item.id === conversationId)?.token ?? (account.config.userId === conversationId ? account.config.context : void 0);
+    if (!stored || contextToken && contextToken !== stored)
+      throw new DeliveryError("channel_not_found");
+    const stop = global.signal;
+    const address = { conversationId, contextToken: stored };
+    function currentConfig() {
+      const current = read2(id);
+      if (!current?.enabled || !current.receive || current.config.token !== account.config.token)
+        throw new DeliveryError("channel_not_found");
+      return current.config;
+    }
+    const typingStarted = performance.now();
+    let ticketEntry, ticketSource, startRecorded = false;
+    const started = (result) => {
+      if (startRecorded) return;
+      startRecorded = true;
+      markTyping(id, "start", { ...result, ticketSource, elapsedMs: Math.round(performance.now() - typingStarted) });
+    };
+    const stopTyping = openWeixinTyping(async (active2) => {
+      try {
+        const cached = typingTicket({ id, config: currentConfig() }, address);
+        ticketEntry = cached.entry;
+        ticketSource = cached.source;
+        return await ticketEntry.value;
+      } catch (error) {
+        if (!active2.aborted) started({ ok: false, error: sanitizeError(error) });
+        throw error;
       }
-      const progress = openWeixinProgress(async (update, deadline) => {
-        try {
-          const messageId = await transport.weixinProgress(
-            currentConfig(),
-            { ...update, ...address },
-            deadline ? AbortSignal.any([stop, deadline]) : stop
-          );
-          nativeProgress.set(id, { at: timestamp(), ok: true, acknowledged: Boolean(messageId) });
-        } catch (error) {
-          nativeProgress.set(id, { at: timestamp(), ok: false, error: sanitizeError(error) });
-          throw error;
+    }, async (ticket, status, active2 = AbortSignal.any([global.signal, AbortSignal.timeout(900)])) => {
+      try {
+        const ack = await transport.weixinTyping(currentConfig(), conversationId, ticket, status, active2);
+        if (!active2.aborted) {
+          if (status === 1) started({ ok: true, ack });
+          else markTyping(id, "stop", { ok: true, ack });
         }
-      }, locale, stop);
-      const typingStarted = performance.now();
-      let ticketEntry, ticketSource, startRecorded = false;
-      const started = (result) => {
-        if (startRecorded) return;
-        startRecorded = true;
-        markTyping(id, "start", { ...result, ticketSource, elapsedMs: Math.round(performance.now() - typingStarted) });
-      };
-      const stopTyping = openWeixinTyping(async (active2) => {
-        try {
-          const cached = typingTicket({ id, config: currentConfig() }, address);
-          ticketEntry = cached.entry;
-          ticketSource = cached.source;
-          return await ticketEntry.value;
-        } catch (error) {
-          if (!active2.aborted) started({ ok: false, error: sanitizeError(error) });
-          throw error;
+      } catch (error) {
+        if (!active2.aborted) {
+          const code = sanitizeError(error);
+          if (status === 1) started({ ok: false, error: code });
+          else markTyping(id, "stop", { ok: false, error: code });
+          const key2 = typingKey(id, conversationId);
+          if (code === "weixin_typing_rejected" && typingTickets.get(key2) === ticketEntry) typingTickets.delete(key2);
         }
-      }, async (ticket, status, active2 = global.signal) => {
-        try {
-          const ack = await transport.weixinTyping(currentConfig(), conversationId, ticket, status, active2);
-          if (!active2.aborted) {
-            if (status === 1) started({ ok: true, ack });
-            else markTyping(id, "stop", { ok: true, ack });
-          }
-        } catch (error) {
-          if (!active2.aborted) {
-            const code = sanitizeError(error);
-            if (status === 1) started({ ok: false, error: code });
-            else markTyping(id, "stop", { ok: false, error: code });
-            const key = typingKey(id, conversationId);
-            if (code === "weixin_typing_rejected" && typingTickets.get(key) === ticketEntry) typingTickets.delete(key);
-          }
-          throw error;
-        }
-      }, stop);
-      return { ...progress, stopTyping };
-    },
+        throw error;
+      }
+    }, stop);
+    typingSessions.set(key, stopTyping);
+  }
+  return {
     list() {
       return accounts().map((account) => {
         const id = advertised(account.id);
@@ -1094,7 +1020,6 @@ function installChannels(ctx, transport) {
     platform,
     installChannelProvider(ctx, platform, transport, "/" + platform)
   ]));
-  ctx.provideService("weixin-progress", { start: (inbound, options) => platforms.get("weixin").progress(inbound, options) });
   const channel = { type: "string", pattern: "^(weixin|qq|webhook):[a-z0-9-]+$" };
   const schema = (properties, required = []) => ({
     type: "object",

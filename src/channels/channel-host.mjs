@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createTransport, DeliveryError, ilinkBase, trustedIlink } from "./transport.mjs";
-import { openWeixinProgress, openWeixinTyping } from "./weixin-progress.mjs";
+import { openWeixinTyping } from "./weixin-typing.mjs";
 
 export const providers = {
   weixin: ["weixin-ilink"],
@@ -67,7 +67,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
   const read = id => ctx.kv.get(dataKey(id));
   const persist = account => ctx.kv.set(dataKey(account.id), account);
   const registrations = new Map(), workers = new Map(), qr = new Map(), pairings = new Map();
-  const nativeProgress = new Map(), typing = new Map(), typingTickets = new Map();
+  const typing = new Map(), typingTickets = new Map(), typingSessions = new Map();
   const polls = new Set();
   const advertised = id => platform + ":" + id;
   let active = false;
@@ -92,7 +92,6 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       ready: ready({ type: account.type, config }),
       bound: account.type === "weixin-ilink" && !!config.token,
       connection: workers.get(account.id)?.status,
-      lastNativeProgress: nativeProgress.get(account.id),
       lastTyping: typing.get(account.id),
       receiveError: workers.get(account.id)?.error,
       endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : undefined,
@@ -107,6 +106,11 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
   const typingKey = (id, conversationId) => id + "\0" + conversationId;
   function clearTyping(id) {
     typing.delete(id);
+    for (const [key, stop] of typingSessions) {
+      if (!key.startsWith(id + "\0")) continue;
+      typingSessions.delete(key);
+      void stop();
+    }
     for (const key of typingTickets.keys()) {
       if (key.startsWith(id + "\0")) typingTickets.delete(key);
     }
@@ -148,7 +152,9 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       id: advertised(account.id),
       platform,
       name: account.name,
-      capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook" },
+      capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook",
+        ...(account.type === "weixin-ilink" && { typing: true }) },
+      ...(account.type === "weixin-ilink" && { setTyping: update => setTyping(account.id, update) }),
       secrets: Object.entries(account.config).filter(([key]) => sensitive.has(key)).map(([, value]) => value),
       getStatus() {
         const current = get(account.id);
@@ -202,41 +208,43 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
   async function weixinBatch(account, signal, dispatch) {
     const batch = await transport.receiveWeixin(account.config, signal);
     signal.throwIfAborted();
-    let current = get(account.id, "weixin-ilink");
-    if (current.config.token !== account.config.token) return;
-    const owner = current.config.userId;
-    const contexts = new Map((current.contexts ?? []).map(value => [value.id, value]));
-    let context = current.config.context;
-    let hasContext = false;
-    for (const message of batch.messages) {
-      const id = message.from_user_id;
-      if (typeof message.context_token !== "string" || !message.context_token || message.context_token.length > 4096) continue;
-      hasContext = true;
-      contexts.delete(id);
-      contexts.set(id, { id, token: message.context_token });
-      if (id === owner) context = message.context_token;
+    if (!batch.messages.length) {
+      const current = get(account.id, "weixin-ilink");
+      if (current.config.token === account.config.token && current.config.cursor !== batch.cursor)
+        persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+      return;
     }
-    if (hasContext) {
-      persist({ ...current, config: { ...current.config, context }, contexts: [...contexts.values()].slice(-100) });
-    }
-    if (dispatch) {
-      for (const message of batch.messages) {
-        signal.throwIfAborted();
-        const text = (Array.isArray(message.item_list) ? message.item_list : [])
-          .map(item => item.type === 1 ? item.text_item?.text : undefined).filter(value => typeof value === "string").join("\n");
-        await receive(account.id, {
-          senderId: message.from_user_id,
-          conversationId: message.from_user_id,
-          text: text.slice(0, 16000),
-          contextToken: typeof message.context_token === "string" ? message.context_token.slice(0, 4096) : undefined,
-          messageId: message.message_id == null ? undefined : String(message.message_id),
-          timestamp: timestamp(message.create_time_ms),
-        });
+    for (const [index, message] of batch.messages.entries()) {
+      signal.throwIfAborted();
+      const current = get(account.id, "weixin-ilink");
+      if (current.config.token !== account.config.token) return;
+      const conversationId = message.from_user_id;
+      const contextToken = typeof message.context_token === "string" && message.context_token.length <= 4096
+        ? message.context_token || undefined : undefined;
+      const config = { ...current.config };
+      const updated = { ...current, config };
+      const last = index === batch.messages.length - 1;
+      if (last) config.cursor = batch.cursor;
+      if (contextToken) {
+        updated.contexts = [...(current.contexts ?? []).filter(value => value.id !== conversationId),
+          { id: conversationId, token: contextToken }].slice(-100);
+        if (conversationId === config.userId) config.context = contextToken;
       }
-    }
-    current = get(account.id);
-    if (current.config.token === account.config.token && current.config.cursor !== batch.cursor) {
-      persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
+      const text = (Array.isArray(message.item_list) ? message.item_list : [])
+        .map(item => item.type === 1 ? item.text_item?.text : undefined).filter(value => typeof value === "string").join("\n").slice(0, 16000);
+      const messageId = message.message_id == null ? undefined : String(message.message_id);
+      const seen = current.seen ?? [];
+      const inbound = dispatch && current.enabled && current.receive && text.trim() && (!messageId || !seen.includes(messageId));
+      const time = timestamp(message.create_time_ms);
+      if (inbound) {
+        updated.seen = messageId ? [...seen, messageId].slice(-150) : seen;
+        updated.lastInbound = { at: time, received: true };
+      }
+      if (inbound || contextToken || config.cursor !== current.config.cursor) persist(updated);
+      if (inbound) {
+        const input = { senderId: conversationId, conversationId, text, contextToken, messageId, timestamp: time };
+        await ctx.channels.emitInbound({ ...input, channelId: advertised(account.id), platform, isDefaultConversation: isDefault(updated, input) });
+      }
     }
   }
 
@@ -314,6 +322,8 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     global.abort();
     qr.clear();
     typingTickets.clear();
+    for (const stop of typingSessions.values()) void stop();
+    typingSessions.clear();
   });
   for (const account of accounts()) synchronize(account);
 
@@ -350,7 +360,6 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     registrations.delete(account.id);
     workers.get(account.id)?.controller.abort();
     workers.delete(account.id);
-    nativeProgress.delete(account.id);
     clearTyping(account.id);
     ctx.kv.delete(dataKey(account.id));
     ctx.kv.delete("qq-challenge:" + account.id);
@@ -417,7 +426,6 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     route("POST", "/weixin/:id/unbind", ({ params }) => {
       const target = get(params.id, "weixin-ilink");
       qr.delete(target.id);
-      nativeProgress.delete(target.id);
       clearTyping(target.id);
       return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: undefined, lastOutbound: undefined });
     });
@@ -490,18 +498,23 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       return { ok: data.ok, summary: data.ok ? "channel_sent" : data.error || "channel_send_failed", data };
     },
   });
-  return {
-    progress(inbound, { locale, signal } = {}) {
-      if (platform !== "weixin" || !transport.weixinProgress ||
-          !inbound?.channelId?.startsWith("weixin:") || typeof inbound.conversationId !== "string") return;
-      const id = inbound.channelId.slice(7);
+  async function setTyping(id, { conversationId, contextToken, active: showing }) {
+      const key = typingKey(id, conversationId);
+      const previous = typingSessions.get(key);
+      if (!showing) {
+        typingSessions.delete(key);
+        await previous?.();
+        return;
+      }
+      if (previous) return;
       const account = read(id);
-      if (account?.type !== "weixin-ilink" || !account.enabled || !account.receive || !account.config.token) return;
-      const { conversationId } = inbound;
+      if (account?.type !== "weixin-ilink" || !account.enabled || !account.receive || !account.config.token)
+        throw new DeliveryError("channel_not_found");
       const stored = account.contexts?.find(item => item.id === conversationId)?.token ??
         (account.config.userId === conversationId ? account.config.context : undefined);
-      if (!stored || inbound.contextToken && inbound.contextToken !== stored) return;
-      const stop = scoped(signal);
+      if (!stored || contextToken && contextToken !== stored)
+        throw new DeliveryError("channel_not_found");
+      const stop = global.signal;
       const address = { conversationId, contextToken: stored };
       function currentConfig() {
         const current = read(id);
@@ -509,16 +522,6 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
           throw new DeliveryError("channel_not_found");
         return current.config;
       }
-      const progress = openWeixinProgress(async (update, deadline) => {
-        try {
-          const messageId = await transport.weixinProgress(currentConfig(), { ...update, ...address },
-            deadline ? AbortSignal.any([stop, deadline]) : stop);
-          nativeProgress.set(id, { at: timestamp(), ok: true, acknowledged: Boolean(messageId) });
-        } catch (error) {
-          nativeProgress.set(id, { at: timestamp(), ok: false, error: sanitizeError(error) });
-          throw error;
-        }
-      }, locale, stop);
       const typingStarted = performance.now();
       let ticketEntry, ticketSource, startRecorded = false;
       const started = result => {
@@ -536,7 +539,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
           if (!active.aborted) started({ ok: false, error: sanitizeError(error) });
           throw error;
         }
-      }, async (ticket, status, active = global.signal) => {
+      }, async (ticket, status, active = AbortSignal.any([global.signal, AbortSignal.timeout(900)])) => {
         try {
           const ack = await transport.weixinTyping(currentConfig(), conversationId, ticket, status, active);
           if (!active.aborted) {
@@ -554,8 +557,9 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
           throw error;
         }
       }, stop);
-      return { ...progress, stopTyping };
-    },
+      typingSessions.set(key, stopTyping);
+  }
+  return {
     list() {
       return accounts().map(account => {
         const id = advertised(account.id);

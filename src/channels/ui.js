@@ -18,6 +18,9 @@ const copy = {
   unbindConfirm: ["解除该微信渠道绑定？", "Unbind this WeChat channel?"],
   inbound: ["最近接收", "Last received"],
   outbound: ["最近发送", "Last sent"],
+  typingTicket: ["输入态凭证", "Typing ticket"],
+  typingStart: ["开始输入态", "Typing started"],
+  typingStop: ["停止输入态", "Typing stopped"],
   connecting: ["连接中", "Connecting"],
   multiPurpose: ["可供通知中心或其他插件独立使用。", "Available to the notification center and other plugins."],
   channels: ["渠道", "Channels"], add: ["添加渠道", "Add channel"], edit: ["编辑", "Edit"],
@@ -308,6 +311,10 @@ function mountProvider(container, sdk, platform) {
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin+item.endpoint)}</code>` : ""}
           ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} · ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} · ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} · ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}
+          ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
+            const info = item.lastTyping?.[phase];
+            return info?.at ? `<p class="lm-help">${escape(t(caption))} · ${escape(new Date(info.at).toLocaleString(sdk.locale))} · ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
+          }).join("")}
         </div>
         <div class="lm-actions">
           ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}

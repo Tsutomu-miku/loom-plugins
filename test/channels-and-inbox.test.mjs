@@ -131,6 +131,9 @@ test("iLink stores reply context, QQ Gateway emits inbound, and OneBot has a per
   const wechatId="weixin-fixture";
   weixin.ctx.kv.set("channel:"+wechatId,{id:wechatId,name:"wx",type:"weixin-ilink",enabled:true,receive:true,
     config:{token:"fixture-private",userId:"owner",baseUrl:"https://ilinkai.weixin.qq.com"}});
+  const persistence = [];
+  const save = weixin.ctx.kv.set;
+  weixin.ctx.kv.set = (key, data) => { persistence.push(structuredClone(data)); save(key, data); };
   installChannelProvider(weixin.ctx,"weixin",transport);
   installChannelProvider(qq.ctx,"qq",transport);
   const qqBot=(await qq.call("POST/channels",{name:"QQ",enabled:true,receive:true,type:"qq-bot",
@@ -147,6 +150,10 @@ test("iLink stores reply context, QQ Gateway emits inbound, and OneBot has a per
   const wechat=world.events.find(item=>item.channelId==="weixin:"+wechatId);
   assert.equal(wechat.contextToken,"wx-context");
   assert.equal(wechat.text,"WeChat event");
+  assert.equal(persistence.length, 1);
+  assert.deepEqual(persistence[0].seen, ["w1"]);
+  assert.equal(persistence[0].config.cursor, "new-cursor");
+  assert.equal(persistence[0].contexts[0].token, "wx-context");
   assert.ok(world.events.some(item=>item.channelId===qqBot.channelId && item.conversationId==="group:g1"));
   assert.ok(world.events.some(item=>item.channelId===onebot.channelId && item.conversationId==="user:123"));
   await weixin.ctx.channels.send("weixin:"+wechatId,{text:"Reply",conversationId:"owner"});
