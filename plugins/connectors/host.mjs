@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { definitions } from "./actions.mjs";
 import { ConnectorError, createClient, redactor } from "./client.mjs";
 import { cleanRecord, credentialsMissing, effectiveWriteMode } from "./records.mjs";
@@ -51,6 +51,21 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   const sanitize = (data, extra, upstream = false) => redactor([...pool.values(), ...(extra ? [extra] : [])].flatMap(entry =>
     [...Object.values(entry.record.secrets), ...entry.runtimeSecrets]), { upstream })(data);
   const storeKey = id => prefix + id;
+  function torrentCache(record) {
+    const origin = createHash("sha256").update(record.baseUrl).digest("hex");
+    const scope = "torrent:" + record.id + ":" + origin + ":";
+    return {
+      get: id => ctx.kv.get(scope + id),
+      set: (id, value) => ctx.kv.set(scope + id, value),
+      delete: id => ctx.kv.delete(scope + id),
+      entries: () => ctx.kv.list(scope).map(({ key, value }) => [key.slice(scope.length), value]),
+    };
+  }
+  function pruneTorrents() {
+    const at = clock();
+    for (const { key, value } of ctx.kv.list("torrent:"))
+      if (value.expires <= at) ctx.kv.delete(key);
+  }
 
   function hydrate(record) {
     const runtimeSecrets = new Set(), client = makeClient(record);
@@ -59,7 +74,8 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
       runtimeSecrets.add(secret);
     };
     try {
-      return { record, client, runtimeSecrets, driver: drivers[record.driver](record, client, remember),
+      const options = record.driver === "moviepilot" ? { results: torrentCache(record), clock } : undefined;
+      return { record, client, runtimeSecrets, driver: drivers[record.driver](record, client, remember, options),
         lastCheck: record.lastCheck, lastAlert: record.lastAlert, failures: 0 };
     } catch (error) { client.close(); throw error; }
   }
@@ -146,7 +162,11 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   }
   ctx.onActivate(() => {
     activated = true;
-    interval = setInterval(() => { for (const entry of pool.values()) void poll(entry); }, pollMs);
+    pruneTorrents();
+    interval = setInterval(() => {
+      for (const entry of pool.values()) void poll(entry);
+      try { pruneTorrents(); } catch { /* Retry cleanup on the next tick. */ }
+    }, pollMs);
     interval.unref();
   });
   ctx.onDispose(() => {
@@ -251,6 +271,7 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   route("PUT", "/connections/:id", ({ params, body }) => save(params.id, body, get(params.id)));
   route("DELETE", "/connections/:id", ({ params }) => {
     const entry = get(params.id);
+    for (const { key } of ctx.kv.list("torrent:" + params.id + ":")) ctx.kv.delete(key);
     ctx.kv.delete(storeKey(params.id));
     pool.delete(params.id);
     disconnect(entry);
