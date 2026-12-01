@@ -28,6 +28,10 @@ const words = {
   succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"], running: ["运行中", "Running"],
   queued: ["已排队", "Queued"], timed_out: ["超时", "Timed out"], rejected: ["已拒绝", "Rejected"],
   stopped: ["回复已停止。", "Reply stopped."], engine_timeout: ["基座响应超时。", "The engine timed out."],
+  engine_authentication_required: ["引擎需要登录或有效凭据。", "The engine needs authentication or valid credentials."],
+  engine_sandbox_unavailable: ["当前环境无法启动引擎沙箱。", "The engine sandbox is unavailable in this environment."],
+  engine_binary_missing: ["找不到引擎程序。", "The engine executable was not found."],
+  engine_mcp_unavailable: ["引擎未能连接所需工具。", "The engine could not connect to its tools."],
   codex_authentication_required: ["需要可用的 Codex 登录凭据。", "Codex authentication is required."],
   dsh_credential_required: ["DSH 未找到 DeepSeek 凭据。", "DSH could not find DeepSeek credentials."],
   dsh_mcp_unavailable: ["DSH 未能连接 Loom 能力，请重试。", "DSH could not connect to Loom tools. Try again."],
@@ -75,6 +79,11 @@ export function mount(container, sdk) {
   const error = failure => { if (!sdk.signal.aborted) { notice = failure.message; render(); } };
   const checked = value => value ? " checked" : "";
   const h = value => escape(t(value));
+  function engineFailure(code) {
+    if (/(?:authentication_required|credential_required)$/.test(code)) return h("engine_authentication_required");
+    const shared = code.replace(/^[a-z][a-z0-9-]*_(sandbox_unavailable|binary_missing|mcp_unavailable|failed)$/, "engine_$1");
+    return h(shared);
+  }
 
   const descriptor = id => engines.find(item => item.id === id);
   const engineName = id => descriptor(id)?.name ?? id ?? t("unavailable");
@@ -121,7 +130,7 @@ export function mount(container, sdk) {
       '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
       (record.role === "assistant" && record.engine ? '<span class="lm-badge loom-bot-message-engine">' +
         escape([engineName(record.engine), record.model].filter(Boolean).join(" · ")) + '</span>' : "") + '<div class="lm-prose loom-bot-text">' +
-      markdown(record.content) + '</div>' + (record.error_code ? '<div class="lm-banner is-error" role="status">' + h(record.error_code) + '</div>' : "") +
+      markdown(record.content) + '</div>' + (record.error_code ? '<div class="lm-banner is-error" role="status">' + engineFailure(record.error_code) + '</div>' : "") +
       tools + '</article>';
   }
   function chat() {

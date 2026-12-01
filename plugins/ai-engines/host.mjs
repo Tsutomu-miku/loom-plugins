@@ -25,6 +25,7 @@ export async function apply(ctx) {
     ctx.registerEngine({
       id: engine, name: engine === "codex" ? "Codex" : "DSH",
       supportsResume: true, supportsMcp: true,
+      capabilities: { workspaceWrite: true, fullAccess: true, streaming: true, images: engine === "codex", customMcp: true },
       secrets: [env.OPENAI_API_KEY, env.DEEPSEEK_API_KEY].filter(Boolean),
       getStatus() {
         return { status: !versions.get(engine) ? "unavailable" : credentialError ? "unconfigured" : lastError ? "error" : "ready",
@@ -37,12 +38,14 @@ export async function apply(ctx) {
         const outcome = await runEngine({
           root: ctx.dataDir, workdir: request.workdir, engine, prompt: request.prompt, model: request.model,
           reasoningEffort: request.reasoningEffort, nativeId: request.nativeSessionId, bridge: request.mcpBridge,
-          disabled, signal: request.signal, onProgress: request.onProgress,
+          disabled, signal: request.signal, callbacks: request,
+          sandbox: request.sandbox, mcpServers: request.mcpServers, attachments: request.attachments,
         });
         if (!outcome.error) credentialError = undefined;
         else if (/(?:credential_required|authentication_required)$/.test(outcome.error)) credentialError = outcome.error;
         return { ok: !outcome.error, text: outcome.text, tools: outcome.tools,
-          nativeSessionId: outcome.nativeId, errorCode: outcome.error };
+          nativeSessionId: outcome.nativeId, errorCode: outcome.error,
+          model: outcome.model ?? request.model ?? cached?.data.models.find(model => model.isDefault)?.id };
       },
     });
   }

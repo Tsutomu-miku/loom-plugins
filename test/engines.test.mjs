@@ -48,3 +48,47 @@ test("DSH inserts the Loom MCP into headless and reports a failed mount", async 
   assert.equal(result.error, "dsh_mcp_unavailable");
   assert.equal(result.text, "");
 });
+
+test("the workspace runner passes sandbox modes, scoped MCP and attachments, and emits run events", async t => {
+  const root = mkdtempSync(join(tmpdir(), "loom-engine-workspace-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workdir = join(root, "checkout"), image = join(root, "fixture.png");
+  const mcpServers = { board: { command: "node", args: ["board.mjs"], env: { BOARD_TOKEN: "fixture-credential" },
+    required: true, approveTools: ["board_set_outcome"] } };
+  const seen = [];
+  const callbacks = { onSession: id => seen.push(id), onPreview: text => seen.push(text),
+    onEvent: (kind, detail) => seen.push([kind, detail]), onUsage: (tokens, scope) => seen.push([tokens, scope]) };
+  for (const engine of ["codex", "dsh"]) {
+    const result = await runEngine({ engine, root, workdir, prompt: "Review this fixture", mcpServers,
+      sandbox: engine === "dsh" ? "workspace-write" : "danger-full-access", callbacks, signal: AbortSignal.timeout(6000),
+      attachments: [{ path: image, inline: engine === "codex", name: "fixture.png" }], disabled: ["tool-bash", "tool-agent-team"],
+      launch(binary, args, options) {
+        assert.equal(binary, engine);
+        assert.equal(workdir, options.cwd);
+        if (engine === "codex") {
+          assert.equal(args[args.indexOf("--sandbox") + 1], "danger-full-access");
+          assert.ok(args.includes('mcp_servers.board.tools.board_set_outcome.approval_mode="approve"'));
+          assert.ok(!args.join(" ").includes(mcpServers.board.env.BOARD_TOKEN));
+          assert.equal(args[args.indexOf("--image") + 1], image);
+        } else {
+          const patch = JSON.parse(readFileSync(args[args.indexOf("--patch") + 1], "utf8"));
+          assert.equal(args[args.indexOf("--permission-mode") + 1], "workspace-write");
+          assert.ok(!patch.some(row => row.id === "tool-bash"));
+          assert.ok(patch.some(row => row.id === "tool-agent-team" && row.disabled));
+          assert.equal(patch.find(row => row.insert).insert[0].config.serverName, "board");
+        }
+        const events = engine === "codex" ? [
+          { type: "thread.started", thread_id: "session-fixture" },
+          { type: "item.updated", item: { type: "agent_message", text: "Preview" } },
+          { type: "item.completed", item: { type: "agent_message", text: "Done" } },
+          { type: "turn.completed", usage: { input_tokens: 1, output_tokens: 2 } },
+        ] : [{ type: "final", text: "Done", model: "local/demo" }];
+        return spawn(process.execPath, ["-e", `for (const item of ${JSON.stringify(events)}) console.log(JSON.stringify(item));`], options);
+      },
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.text, "Done");
+    if (engine === "dsh") assert.equal(result.model, "local/demo");
+  }
+  assert.deepEqual(seen, ["session-fixture", "Preview", ["output", "Done"], [3, "run"], ["output", "Done"]]);
+});
