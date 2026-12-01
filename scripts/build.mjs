@@ -1,17 +1,39 @@
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
-const dir = "plugins/channels";
-const shared = { bundle: true, format: "esm" };
-await build({ ...shared, platform: "node", target: "node24",
-  entryPoints: ["src/channels/entry.mjs"], outfile: dir + "/host.mjs" });
-await build({ ...shared, platform: "browser", minify: true, legalComments: "inline",
-  entryPoints: ["src/channels/ui.js"], outfile: dir + "/ui/entry.js" });
-await copyFile("src/channels/style.css", dir + "/ui/style.css");
-await build({ ...shared, platform: "node", target: "node24", legalComments: "linked",
+const shared = { bundle: true, format: "esm", metafile: true, legalComments: "none" };
+const node = { platform: "node", target: "node24" };
+
+async function writeNotices(plugin, bundles) {
+  const packages = new Set();
+  for (const { metafile } of bundles) {
+    for (const path of Object.keys(metafile.inputs)) {
+      const match = path.match(/^node_modules\/((?:@[^/]+\/)?[^/]+)\//);
+      if (match) packages.add(match[1]);
+    }
+  }
+  const notices = [];
+  for (const name of [...packages].sort()) {
+    let license;
+    for (const file of ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "license"]) {
+      license = await readFile(`node_modules/${name}/${file}`, "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (license) break;
+    }
+    if (!license) throw new Error("Missing license for " + name);
+    notices.push(name + "\n\n" + license.trim());
+  }
+  await writeFile(`plugins/${plugin}/THIRD_PARTY_NOTICES.txt`, notices.join("\n\n") + "\n");
+}
+
+const channelsHost = await build({ ...shared, ...node,
+  entryPoints: ["src/channels/entry.mjs"], outfile: "plugins/channels/host.mjs" });
+const channelsUi = await build({ ...shared, platform: "browser",
+  entryPoints: ["src/channels/ui.js"], outfile: "plugins/channels/ui/entry.js" });
+await writeNotices("channels", [channelsHost, channelsUi]);
+await copyFile("src/channels/style.css", "plugins/channels/ui/style.css");
+
+const schedulerHost = await build({ ...shared, ...node,
   entryPoints: ["src/scheduler/host.mjs"], outfile: "plugins/scheduler/host.mjs" });
-const schedulerLicenses = await Promise.all([
-  ["cron-parser", "node_modules/cron-parser/LICENSE"],
-  ["Luxon", "node_modules/luxon/LICENSE.md"],
-].map(async ([name, file]) => name + "\n\n" + (await readFile(file, "utf8")).trim()));
-await writeFile("plugins/scheduler/THIRD_PARTY_NOTICES.txt", schedulerLicenses.join("\n\n") + "\n");
+await writeNotices("scheduler", [schedulerHost]);

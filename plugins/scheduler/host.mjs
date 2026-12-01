@@ -9653,7 +9653,7 @@ function createScheduler(ctx, { now = Date.now } = {}) {
     async edit(id, body) {
       const job = get(id);
       if (locked(job)) throw new ScheduleError("job_busy", 409);
-      const draft = await validate(body);
+      const draft = await validate(isObject(body) ? { input: job.input, ...body } : body);
       if (get(id) !== job) throw new ScheduleError("job_changed", 409);
       return save({ ...job, ...draft });
     },
@@ -9728,11 +9728,11 @@ function apply(ctx) {
   const str = { type: "string" };
   const bool = { type: "boolean" };
   const fields = { name: str, action: str, nodeId: str, cron: str, timezone: str, input: { type: "object" }, enabled: bool, allowWrite: bool };
-  const required = ["name", "action", "nodeId", "cron", "timezone", "input", "enabled"];
+  const required = ["name", "action", "nodeId", "cron", "timezone", "enabled"];
   const publicJob = ({ input: _input, ...job }) => job;
   for (const [id, name, properties, needs, handle] of [
     ["list", "\u5217\u51FA\u5B9A\u65F6\u4EFB\u52A1", {}, [], () => ({ jobs: scheduler.list().map(publicJob) })],
-    ["create", "\u521B\u5EFA\u5B9A\u65F6\u4EFB\u52A1", fields, required, scheduler.create],
+    ["create", "\u521B\u5EFA\u5B9A\u65F6\u4EFB\u52A1", fields, [...required, "input"], scheduler.create],
     ["update", "\u66F4\u65B0\u5B9A\u65F6\u4EFB\u52A1", { ...fields, id: str }, [...required, "id"], ({ id: id2, ...body }) => scheduler.edit(id2, body)],
     ["toggle", "\u542F\u7528\u6216\u6682\u505C\u5B9A\u65F6\u4EFB\u52A1", { id: str, enabled: bool }, ["id", "enabled"], ({ id: id2, enabled }) => scheduler.toggle(id2, enabled)],
     ["delete", "\u5220\u9664\u5B9A\u65F6\u4EFB\u52A1", { id: str }, ["id"], ({ id: id2 }) => scheduler.remove(id2)],

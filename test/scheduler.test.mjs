@@ -148,3 +148,24 @@ test("validates the target schema at save time and refreshes while buttons retai
   for (const key of ["dialogOpen", "hidden", "pending", "editingField"])
     assert.equal(canAutoRefresh({ [key]: true }), false);
 });
+
+test("the redacted scheduler list can drive an update without overwriting action input", async t => {
+  const { ctx, entries } = setup(t);
+  const actions = new Map();
+  apply({ ...ctx, registerRoute() {}, registerAction: action => actions.set(action.id, action),
+    onActivate(start) { start(); }, onDispose: stop => t.after(stop), events: { on() {} }, provideService() {} });
+  const call = (id, body) => actions.get(id).handler({ input: body });
+  const original = await call("create", { ...input, input: { folder: "private" } });
+  const { jobs: [listed] } = (await call("list", {})).data;
+  assert.equal(Object.hasOwn(listed, "input"), false);
+  assert.equal(actions.get("update").input_schema.required.includes("input"), false);
+  const { id, name, action, nodeId, timezone, enabled } = listed;
+  const update = { id, name, action, nodeId, timezone, enabled, cron: "0 * * * *" };
+  assert.equal(original.ok, true);
+  assert.equal((await call("update", update)).ok, true);
+  assert.deepEqual(entries.get("job:" + id).input, { folder: "private" });
+  assert.equal((await call("update", { ...update, input: { invalid: true } })).ok, false);
+  assert.deepEqual(entries.get("job:" + id).input, { folder: "private" });
+  assert.equal((await call("update", { ...update, input: { folder: "different" } })).ok, true);
+  assert.deepEqual(entries.get("job:" + id).input, { folder: "different" });
+});

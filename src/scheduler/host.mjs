@@ -185,7 +185,7 @@ export function createScheduler(ctx, { now = Date.now } = {}) {
     async edit(id, body) {
       const job = get(id);
       if (locked(job)) throw new ScheduleError("job_busy", 409);
-      const draft = await validate(body);
+      const draft = await validate(isObject(body) ? { input: job.input, ...body } : body);
       if (get(id) !== job) throw new ScheduleError("job_changed", 409);
       return save({ ...job, ...draft });
     },
@@ -252,11 +252,11 @@ export function apply(ctx) {
   const str = { type: "string" };
   const bool = { type: "boolean" };
   const fields = { name: str, action: str, nodeId: str, cron: str, timezone: str, input: { type: "object" }, enabled: bool, allowWrite: bool };
-  const required = ["name", "action", "nodeId", "cron", "timezone", "input", "enabled"];
+  const required = ["name", "action", "nodeId", "cron", "timezone", "enabled"];
   const publicJob = ({ input: _input, ...job }) => job;
   for (const [id, name, properties, needs, handle] of [
     ["list", "列出定时任务", {}, [], () => ({ jobs: scheduler.list().map(publicJob) })],
-    ["create", "创建定时任务", fields, required, scheduler.create],
+    ["create", "创建定时任务", fields, [...required, "input"], scheduler.create],
     ["update", "更新定时任务", { ...fields, id: str }, [...required, "id"], ({ id, ...body }) => scheduler.edit(id, body)],
     ["toggle", "启用或暂停定时任务", { id: str, enabled: bool }, ["id", "enabled"], ({ id, enabled }) => scheduler.toggle(id, enabled)],
     ["delete", "删除定时任务", { id: str }, ["id"], ({ id }) => scheduler.remove(id)],
