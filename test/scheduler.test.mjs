@@ -3,6 +3,7 @@ import test from "node:test";
 import { setImmediate as wait } from "node:timers/promises";
 import { createScheduler, apply } from "../src/scheduler/host.mjs";
 import { occurrences } from "../src/scheduler/cron.mjs";
+import { canAutoRefresh } from "../plugins/scheduler/ui/entry.js";
 
 const initial = Date.parse("2026-12-01T00:00:15Z");
 const runId = "run_01234567-0123-0123-0123-0123456789ab";
@@ -10,30 +11,36 @@ const input = { name: "Service check", action: "nas-dashboard.check_services", n
   cron: "* * * * *", timezone: "UTC", input: {}, enabled: true };
 function setup(t, options = {}) {
   const entries = options.entries ?? new Map();
-  const calls = [];
+  const calls = [], notices = [];
   let time = initial, risk = options.risk ?? "read", status = options.status ?? "queued";
   const ctx = {
     pluginId: "scheduler",
+    getService: () => ({ send: notice => notices.push(notice) }),
+    actions: {
+      describe: () => ({ status: "loaded", risk, execution_type: "host", tool_id: "nas-dashboard" }),
+      validate(_fqn, body) { if (body.invalid) throw Object.assign(new Error("schema"), { statusCode: 422 }); },
+      invoke(request) {
+        calls.push(request);
+        if (options.unconfirmed) throw new Error("timeout");
+        return { run_id: runId, status };
+      },
+    },
+    runs: {
+      get: () => ({ run_id: runId, status }),
+      reject() { status = "rejected"; return { run_id: runId, status }; },
+    },
     kv: {
       list: prefix => [...entries].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value: structuredClone(value) })),
       set: (key, value) => entries.set(key, structuredClone(value)),
       delete: key => entries.delete(key),
     },
   };
-  const scheduler = createScheduler(ctx, { now: () => time, async request(path, request) {
-    calls.push({ path, ...request });
-    if (path.startsWith("runs/")) return { run_id: runId, status };
-    if (path.endsWith("/invoke")) {
-      if (options.unconfirmed) throw new Error("timeout");
-      return { run_id: runId, status };
-    }
-    return { status: "loaded", risk, execution_type: "host", tool_id: "nas-dashboard" };
-  } });
+  const scheduler = createScheduler(ctx, { now: () => time });
   scheduler.start();
   t.after(scheduler.stop);
-  return { scheduler, entries, calls, ctx, clock: value => { time = value; },
+  return { scheduler, entries, notices, ctx, clock: value => { time = value; },
     risk: value => { risk = value; }, status: value => { status = value; },
-    submissions: () => calls.filter(({ path }) => path.endsWith("/invoke")) };
+    submissions: () => calls };
 }
 
 test("Cron evaluates times in the selected timezone and rejects invalid schedules", () => {
@@ -55,6 +62,7 @@ test("a due occurrence is claimed once, linked to its run and does not overlap",
   f.scheduler.tick();
   await wait();
   assert.equal(f.submissions().length, 1);
+  assert.equal(f.submissions()[0].trigger, "schedule");
   const observed = f.scheduler.list()[0];
   assert.equal(observed.attempts[0].runId, runId);
   assert.equal(observed.nextAt, job.nextAt + 60_000);
@@ -65,8 +73,7 @@ test("a due occurrence is claimed once, linked to its run and does not overlap",
   assert.equal(f.submissions().length, 1);
   assert.equal(f.scheduler.list()[0].skippedAt, observed.nextAt);
   f.status("succeeded");
-  f.clock(observed.nextAt + 15_000);
-  f.scheduler.tick();
+  f.scheduler.runUpdated(runId);
   await wait();
   assert.equal(f.scheduler.list()[0].attempts[0].status, "succeeded");
 });
@@ -82,9 +89,13 @@ test("pause resets the next cursor, manual runs preserve it, and explicit approv
   await wait();
   assert.equal(f.scheduler.list()[0].attempts[0].status, "pending_approval");
   assert.equal(f.submissions()[0].allowWrite, false);
-  assert.ok(!("confirmed" in f.submissions()[0].body));
+  assert.ok(!("confirmed" in f.submissions()[0]));
   assert.equal(f.scheduler.list()[0].nextAt, null);
   assert.equal(f.scheduler.toggle(job.id, true).nextAt, job.nextAt + 60_000);
+  assert.equal(f.scheduler.cancelApproval(job.id).attempts[0].status, "rejected");
+  await wait();
+  assert.deepEqual(f.notices.map(notice => notice.url), ["/runs/" + runId, "/runs/" + runId]);
+  assert.deepEqual(f.scheduler.remove(job.id), { removed: true });
 });
 
 test("write requires consent and a changed action is blocked before submission", async t => {
@@ -94,7 +105,7 @@ test("write requires consent and a changed action is blocked before submission",
   f.scheduler.run(job.id);
   await wait();
   assert.equal(f.submissions()[0].allowWrite, true);
-  assert.equal(f.submissions()[0].tool, "nas-dashboard");
+  assert.equal(f.submissions()[0].fqn, "nas-dashboard.check_services");
   f.risk("read");
   f.scheduler.run(job.id);
   await wait();
@@ -122,8 +133,39 @@ test("persisted cursors skip old missed runs and uncertain submissions are never
 });
 
 test("mutating and listing routes require a Loom administrator", () => {
-  const routes = [];
-  apply({ registerRoute: route => routes.push(route), onActivate() {}, onDispose() {} });
-  assert.equal(routes.length, 8);
+  const routes = [], actions = [];
+  apply({ registerRoute: route => routes.push(route), registerAction: action => actions.push(action),
+    onActivate() {}, onDispose() {}, events: { on() {} }, provideService() {} });
+  assert.equal(routes.length, 10);
   assert.ok(routes.every(route => route.auth === "admin"));
+  assert.ok(actions.filter(action => action.id !== "list").every(action => action.risk === "confirm"));
+});
+
+test("validates the target schema at save time and refreshes while buttons retain focus", async t => {
+  const f = setup(t);
+  await assert.rejects(f.scheduler.create({ ...input, input: { invalid: true } }), { status: 422 });
+  assert.equal(canAutoRefresh({ editingField: false }), true);
+  for (const key of ["dialogOpen", "hidden", "pending", "editingField"])
+    assert.equal(canAutoRefresh({ [key]: true }), false);
+});
+
+test("the redacted scheduler list can drive an update without overwriting action input", async t => {
+  const { ctx, entries } = setup(t);
+  const actions = new Map();
+  apply({ ...ctx, registerRoute() {}, registerAction: action => actions.set(action.id, action),
+    onActivate(start) { start(); }, onDispose: stop => t.after(stop), events: { on() {} }, provideService() {} });
+  const call = (id, body) => actions.get(id).handler({ input: body });
+  const original = await call("create", { ...input, input: { folder: "private" } });
+  const { jobs: [listed] } = (await call("list", {})).data;
+  assert.equal(Object.hasOwn(listed, "input"), false);
+  assert.equal(actions.get("update").input_schema.required.includes("input"), false);
+  const { id, name, action, nodeId, timezone, enabled } = listed;
+  const update = { id, name, action, nodeId, timezone, enabled, cron: "0 * * * *" };
+  assert.equal(original.ok, true);
+  assert.equal((await call("update", update)).ok, true);
+  assert.deepEqual(entries.get("job:" + id).input, { folder: "private" });
+  assert.equal((await call("update", { ...update, input: { invalid: true } })).ok, false);
+  assert.deepEqual(entries.get("job:" + id).input, { folder: "private" });
+  assert.equal((await call("update", { ...update, input: { folder: "different" } })).ok, true);
+  assert.deepEqual(entries.get("job:" + id).input, { folder: "different" });
 });

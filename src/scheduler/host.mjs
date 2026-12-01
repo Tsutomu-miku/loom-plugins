@@ -5,7 +5,6 @@ const prefix = "job:";
 const maxJobs = 100;
 const maxConcurrent = 4;
 const lateWindow = 120_000;
-const pollInterval = 15_000;
 const running = new Set(["submitting", "pending_approval", "queued", "running"]);
 const statuses = new Set(["pending_approval", "queued", "running", "succeeded", "failed", "timed_out", "rejected"]);
 const risks = new Set(["read", "write", "confirm"]);
@@ -15,34 +14,9 @@ const bounded = (value, max) => typeof value === "string" && value.length <= max
 const inputBytes = value => Buffer.byteLength(JSON.stringify(value));
 const key = id => prefix + id;
 
-class RequestError extends Error {
-  constructor(status) {
-    super("loom_request_failed");
-    this.status = status;
-  }
-}
-
-async function loomRequest(ctx, path, { tool, allowWrite = false, body, signal } = {}) {
-  const bridge = ctx.createMcpBridge({ allowWrite, ...(tool && { tools: [tool] }) });
-  try {
-    const response = await fetch(new URL("/api/v1/" + path, bridge.env.LOOM_API_URL), {
-      method: body === undefined ? "GET" : "POST",
-      headers: { authorization: "Bearer " + bridge.env.LOOM_TOKEN, ...(body !== undefined && { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-      redirect: "error",
-    });
-    if (!response.ok) throw new RequestError(response.status);
-    return await response.json();
-  } finally {
-    bridge.dispose();
-  }
-}
-
-export function createScheduler(ctx, { now = Date.now, request = (path, options) => loomRequest(ctx, path, options) } = {}) {
-  const jobs = new Map(), inFlight = new Map(), pollAt = new Map();
+export function createScheduler(ctx, { now = Date.now } = {}) {
+  const jobs = new Map(), inFlight = new Map();
   const lifecycle = new AbortController();
-  const api = (path, options = {}) => request(path, { ...options, signal: lifecycle.signal });
   let timer;
 
   function get(id) {
@@ -59,13 +33,38 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
   function locked(job) { return inFlight.has(job.id) || running.has(last(job)?.status); }
   function next(job, at) { return occurrences(job.cron, job.timezone, at)[0]; }
   function describe(job) {
-    return api("actions/" + encodeURIComponent(job.action) + "?node_id=" + encodeURIComponent(job.nodeId),
-      { tool: job.action.split(".", 1)[0], allowWrite: job.allowWrite });
+    return ctx.actions.describe(job.action, job.nodeId);
+  }
+  function notify(job, attempt) {
+    if (!["pending_approval", "failed", "timed_out", "rejected"].includes(attempt.status)) return;
+    void Promise.resolve().then(() => ctx.getService("notify")?.send({
+      title: "定时任务：" + job.name,
+      body: ({ pending_approval: "等待审批", failed: "执行失败", timed_out: "执行超时", rejected: "审批已拒绝" })[attempt.status],
+      level: attempt.status === "failed" || attempt.status === "timed_out" ? "error" : "warn",
+      category: attempt.status === "pending_approval" ? "approval" : "ops",
+      groupKey: "scheduler:" + job.id, dedupKey: attempt.id + ":" + attempt.status,
+      url: attempt.runId ? "/runs/" + attempt.runId : "/p/scheduler",
+    })).catch(() => {});
   }
   function replaceAttempt(id, attemptId, fields) {
     const job = jobs.get(id);
     if (job && last(job)?.id === attemptId) {
-      save({ ...job, attempts: [{ ...last(job), ...fields }, ...job.attempts.slice(1)] });
+      const previous = last(job);
+      const updated = { ...previous, ...fields };
+      save({ ...job, attempts: [updated, ...job.attempts.slice(1)] });
+      if (previous.status !== updated.status) notify(job, updated);
+    }
+  }
+  function reconcile(job) {
+    const attempt = last(job);
+    if (!validRun(attempt?.runId) || !running.has(attempt.status)) return;
+    try {
+      const run = ctx.runs.get(attempt.runId);
+      if (statuses.has(run.status) && run.status !== attempt.status)
+        replaceAttempt(job.id, attempt.id, { status: run.status });
+    } catch (error) {
+      if (error?.statusCode === 404)
+        replaceAttempt(job.id, attempt.id, { status: "unconfirmed", error: "run_unavailable" });
     }
   }
   function launch(id, work) {
@@ -83,58 +82,43 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
     launch(job.id, async () => {
       let submitted = false;
       try {
-        const action = await describe(claimed);
+        const action = describe(claimed);
         if (action.risk !== claimed.risk || action.status !== "loaded" || action.execution_type === "http") {
           replaceAttempt(job.id, entry.id, { status: "failed", error: "action_changed" });
           return;
         }
         submitted = true;
-        const run = await api("actions/" + encodeURIComponent(claimed.action) + "/invoke", {
-          tool: action.tool_id, allowWrite: claimed.allowWrite,
-          body: { node_id: claimed.nodeId, input: claimed.input, reason: "scheduler:" + job.id + ":" + entry.id },
+        const run = ctx.actions.invoke({
+          fqn: claimed.action, node_id: claimed.nodeId, input: claimed.input, allowWrite: claimed.allowWrite,
+          trigger: source === "schedule" ? "schedule" : "agent",
+          reason: "scheduler:" + job.id + ":" + entry.id,
         });
         if (!validRun(run.run_id) || !statuses.has(run.status)) throw new Error("unexpected_run_response");
         replaceAttempt(job.id, entry.id, { status: run.status, runId: run.run_id });
+        reconcile(jobs.get(job.id));
       } catch (error) {
         if (lifecycle.signal.aborted) return;
-        const definitive = !submitted || error instanceof RequestError && error.status < 500;
+        const definitive = !submitted || error?.statusCode < 500;
         replaceAttempt(job.id, entry.id, {
           status: definitive ? "failed" : "unconfirmed",
-          error: error instanceof RequestError && error.status === 422 ? "invalid_action_input" :
+          error: error?.statusCode === 422 ? "invalid_action_input" :
             definitive ? "action_unavailable" : "submission_unknown",
         });
       }
     });
     return claimed;
   }
-  function poll(job, at) {
-    const attempt = last(job);
-    if (!validRun(attempt?.runId) || (pollAt.get(job.id) ?? 0) > at) return;
-    pollAt.set(job.id, at + pollInterval);
-    launch(job.id, async () => {
-      try {
-        const run = await api("runs/" + attempt.runId);
-        if (statuses.has(run.status) && run.status !== attempt.status)
-          replaceAttempt(job.id, attempt.id, { status: run.status });
-      } catch (error) {
-        if (error instanceof RequestError && error.status === 404)
-          replaceAttempt(job.id, attempt.id, { status: "unconfirmed", error: "run_unavailable" });
-      }
-    });
-  }
   function tick() {
     const at = now();
     const ordered = [...jobs.values()].sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity));
     for (let job of ordered) {
       const due = job.enabled && job.nextAt <= at;
-      const current = last(job);
       if (due && (locked(job) || at - job.nextAt >= lateWindow)) {
         job = save({ ...job, skippedAt: job.nextAt, nextAt: next(job, at) });
       } else if (due && inFlight.size < maxConcurrent) {
         begin(job, "schedule", job.nextAt);
         continue;
       }
-      if (inFlight.size < maxConcurrent && !inFlight.has(job.id) && running.has(current?.status)) poll(job, at);
     }
   }
   async function validate(body) {
@@ -146,12 +130,16 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
         typeof body.enabled !== "boolean") throw new ScheduleError("invalid_job");
     const nextAt = occurrences(cron, timezone, now())[0];
     let contract;
-    try { contract = await describe({ action, nodeId }); }
+    try { contract = describe({ action, nodeId }); }
     catch { throw new ScheduleError("action_unavailable"); }
     if (contract.status !== "loaded" || contract.execution_type === "http")
       throw new ScheduleError("action_unavailable");
     if (!risks.has(contract.risk) || (contract.risk === "write" && body.allowWrite !== true))
       throw new ScheduleError("write_consent_required");
+    try { ctx.actions.validate(action, body.input, nodeId); }
+    catch (error) {
+      throw new ScheduleError(error?.statusCode === 422 ? "invalid_action_input" : "action_unavailable", 422);
+    }
     return {
       name, cron, timezone, action, nodeId, input: body.input, enabled: body.enabled, risk: contract.risk,
       allowWrite: contract.risk === "write", nextAt: body.enabled ? nextAt : null,
@@ -164,8 +152,8 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
           save({ ...value, attempts: [{ ...last(value), status: "unconfirmed", error: "submission_unknown" }, ...value.attempts.slice(1)] });
         } else jobs.set(value.id, value);
       }
+      for (const job of jobs.values()) reconcile(job);
       const wake = () => { try { tick(); } catch { /* Retry persistence on the next tick. */ } };
-      // The contribution can activate before the HTTP listener has bound its port.
       timer = setInterval(wake, 3000).unref();
     },
     async stop() {
@@ -174,15 +162,21 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
       await Promise.allSettled(inFlight.values());
     },
     tick,
+    runUpdated(runId) {
+      if (!validRun(runId) || lifecycle.signal.aborted) return;
+      for (const job of jobs.values())
+        if (last(job)?.runId === runId) reconcile(job);
+    },
     list: () => [...jobs.values()].sort((a, b) => a.name.localeCompare(b.name)),
     preview(body) { return { next: occurrences(body?.cron, body?.timezone, now(), 3) }; },
     async actions() {
-      const catalog = await api("catalog?enabled=true");
+      const catalog = ctx.actions.catalog({ enabled: true });
       return catalog.filter(tool => tool.id !== ctx.pluginId).flatMap(tool => tool.actions.map(action => ({
         fqn: action.fqn, name: tool.name + " · " + action.name, risk: action.risk,
         nodeId: tool.node_id, nodeName: tool.node_name,
       }))).filter(action => risks.has(action.risk));
     },
+    contract: ({ action, nodeId }) => describe({ action, nodeId }),
     async create(body) {
       const draft = await validate(body);
       if (jobs.size >= maxJobs) throw new ScheduleError("job_limit", 409);
@@ -191,7 +185,7 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
     async edit(id, body) {
       const job = get(id);
       if (locked(job)) throw new ScheduleError("job_busy", 409);
-      const draft = await validate(body);
+      const draft = await validate(isObject(body) ? { input: job.input, ...body } : body);
       if (get(id) !== job) throw new ScheduleError("job_changed", 409);
       return save({ ...job, ...draft });
     },
@@ -205,8 +199,17 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
       if (locked(get(id))) throw new ScheduleError("job_busy", 409);
       ctx.kv.delete(key(id));
       jobs.delete(id);
-      pollAt.delete(id);
       return { removed: true };
+    },
+    cancelApproval(id) {
+      const job = get(id);
+      const attempt = last(job);
+      if (attempt?.status !== "pending_approval" || !validRun(attempt.runId))
+        throw new ScheduleError("job_changed", 409);
+      try { ctx.runs.reject(attempt.runId); }
+      catch (error) { if (error?.statusCode !== 409) throw error; }
+      reconcile(job);
+      return get(id);
     },
     run(id) {
       const job = get(id);
@@ -218,6 +221,11 @@ export function createScheduler(ctx, { now = Date.now, request = (path, options)
 
 export function apply(ctx) {
   const scheduler = createScheduler(ctx);
+  ctx.provideService("scheduler", {
+    list: scheduler.list, create: scheduler.create, update: scheduler.edit,
+    toggle: scheduler.toggle, delete: scheduler.remove, runNow: scheduler.run,
+  });
+  ctx.events.on("core.run.updated", ({ payload }) => scheduler.runUpdated(payload.run_id));
   ctx.onActivate(scheduler.start);
   ctx.onDispose(scheduler.stop);
   const route = (method, path, handle, status = 200) => ctx.registerRoute({
@@ -232,10 +240,36 @@ export function apply(ctx) {
   });
   route("GET", "/jobs", () => ({ jobs: scheduler.list() }));
   route("GET", "/actions", async () => ({ actions: await scheduler.actions() }));
+  route("GET", "/action", ({ query }) => scheduler.contract(query));
   route("POST", "/preview", ({ body }) => scheduler.preview(body));
   route("POST", "/jobs", ({ body }) => scheduler.create(body), 201);
   route("PUT", "/jobs/:id", ({ params, body }) => scheduler.edit(params.id, body));
   route("PATCH", "/jobs/:id", ({ params, body }) => scheduler.toggle(params.id, body?.enabled));
   route("DELETE", "/jobs/:id", ({ params }) => scheduler.remove(params.id));
   route("POST", "/jobs/:id/run", ({ params }) => scheduler.run(params.id), 202);
+  route("POST", "/jobs/:id/cancel-approval", ({ params }) => scheduler.cancelApproval(params.id));
+
+  const str = { type: "string" };
+  const bool = { type: "boolean" };
+  const fields = { name: str, action: str, nodeId: str, cron: str, timezone: str, input: { type: "object" }, enabled: bool, allowWrite: bool };
+  const required = ["name", "action", "nodeId", "cron", "timezone", "enabled"];
+  const publicJob = ({ input: _input, ...job }) => job;
+  for (const [id, name, properties, needs, handle] of [
+    ["list", "列出定时任务", {}, [], () => ({ jobs: scheduler.list().map(publicJob) })],
+    ["create", "创建定时任务", fields, [...required, "input"], scheduler.create],
+    ["update", "更新定时任务", { ...fields, id: str }, [...required, "id"], ({ id, ...body }) => scheduler.edit(id, body)],
+    ["toggle", "启用或暂停定时任务", { id: str, enabled: bool }, ["id", "enabled"], ({ id, enabled }) => scheduler.toggle(id, enabled)],
+    ["delete", "删除定时任务", { id: str }, ["id"], ({ id }) => scheduler.remove(id)],
+    ["run_now", "立即运行定时任务", { id: str }, ["id"], ({ id }) => scheduler.run(id)],
+  ]) ctx.registerAction({
+    id, name, description: name, risk: id === "list" ? "read" : "confirm",
+    input_schema: { type: "object", additionalProperties: false, properties, required: needs },
+    async handler({ input }) {
+      try {
+        const result = await handle(input);
+        return { ok: true, summary: id, data: publicJob(result) };
+      }
+      catch (error) { return { ok: false, summary: error instanceof ScheduleError ? error.message : "scheduler_unavailable" }; }
+    },
+  });
 }
