@@ -31,11 +31,11 @@ export function mount(container, sdk) {
           (engine.version ? '<span class="lm-tag">' + escape(engine.version) + '</span>' : "") +
           '<span class="lm-badge ' + (status ? "is-ok" : "is-warn") + '">' + (status ? words("已就绪", "Ready") : engine.status === "unconfigured" ? words("缺少凭据", "Credentials required") : words("不可用", "Unavailable")) + '</span></div></header>' +
           (failure.has(engine.id) ? '<p class="lm-banner is-error">' + words("无法读取模型。", "Could not read models.") + '</p>' : "") +
-          (catalog.get(engine.id) ?? []).map(model => '<div class="lm-row"><div class="lm-row-main"><strong>' + escape(model.name) + '</strong><p class="lm-help">' +
+          '<div class="lm-list">' + (catalog.get(engine.id) ?? []).map(model => '<div class="lm-row"><div class="lm-row-main"><strong>' + escape(model.name) + '</strong><p class="lm-help">' +
             escape(model.id) + '</p></div><div class="lm-actions">' +
             (model.isDefault ? '<span class="lm-badge is-info">' + words("默认", "Default") + '</span>' : "") +
             (model.efforts ?? []).map(effort => '<span class="lm-badge">' + escape(effort.name) + '</span>').join("") + '</div></div>').join("") +
-          '</section>';
+          '</div></section>';
       }).join("") + '</div></section>';
     container.querySelector("[data-refresh]").onclick = () => refresh(true);
   }

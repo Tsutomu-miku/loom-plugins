@@ -189,7 +189,8 @@ function mountProvider(container, sdk, platform) {
         canvas.setAttribute("aria-label", t("weixinQr"));
         const modules = QRCode.create(response.qr, { errorCorrectionLevel: "M" }).modules.size;
         const scale = Math.max(1, Math.floor(264 / (modules + 8)));
-        await QRCode.toCanvas(canvas, response.qr, { scale, margin: 4, errorCorrectionLevel: "M" });
+        await QRCode.toCanvas(canvas, response.qr, { scale, margin: 4, errorCorrectionLevel: "M",
+          color: { dark: "#000000", light: "#ffffff" } });
         if (pairingSignal.aborted) return;
         qr.replaceChildren(canvas);
         feedback("");

@@ -1,6 +1,7 @@
 .ntf-fields {
   display: grid;
-  gap: 10px;
+  gap: 13px;
+  min-width: 0;
 }
 .ntf-qr:empty {
   display: none;

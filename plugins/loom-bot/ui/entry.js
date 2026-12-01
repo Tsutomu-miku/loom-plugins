@@ -2,7 +2,10 @@ import { markdown } from "./markdown.js";
 
 const words = {
   chat: ["对话", "Chat"], persona: ["人设与指令", "Persona and commands"], security: ["渠道与安全", "Channels and safety"],
-  title: ["Loom Bot", "Loom Bot"], about: ["延续网页、微信和 QQ 对话，按需要调用已装插件。", "Continue conversations across web, WeChat and QQ and use installed plugins."],
+  title: ["Loom Bot", "Loom Bot"],
+  conversationActions: ["会话操作", "Conversation actions"],
+  more: ["更多", "More"],
+  composerKeys: ["Enter 发送 · Shift+Enter 换行", "Enter to send · Shift+Enter for a new line"],
   switching: ["正在切换引擎…", "Changing engine…"],
   add: ["新建对话", "New conversation"], empty: ["选一个对话，或新建一个开始聊天。", "Select or create a conversation."],
   message: ["输入消息", "Message"], send: ["发送", "Send"], stop: ["停止", "Stop"], working: ["正在生成回复…", "Writing a reply…"],
@@ -142,18 +145,20 @@ export function mount(container, sdk) {
       sessions.map(session => '<button class="loom-bot-session" data-session="' + escape(session.id) + '" aria-pressed="' +
         String(session.id === active) + '"><strong>' + escape(session.title) + '</strong>' + sources(session) + '</button>').join("") +
       '</div></aside><section class="lm-card loom-bot-conversation">' +
-      (selected ? '<div class="lm-card-head"><h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
-        '</h2><div class="lm-actions"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
+      (selected ? '<div class="loom-bot-session-bar"><h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
+        '</h2><div class="loom-bot-session-controls"><div class="loom-bot-selectors"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
         (busy || !engines.length ? " disabled" : "") + '>' + engineOptions(selected.engine, true) +
         '</select><select class="lm-select" data-model aria-label="' + h("model") + '"' + (busy || !engines.length ? " disabled" : "") + '>' +
-        modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select>' +
+        modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select></div>' +
+        '<details class="loom-bot-session-menu"><summary class="lm-btn lm-btn-sm" aria-label="' + h("conversationActions") + '">' + h("more") + '</summary><div>' +
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
-        btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm") + '</div></div>' +
-        '<div class="loom-bot-messages">' + thread.messages.map(renderMessage).join("") +
-        (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div>' +
+        btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm lm-btn-danger") + '</div></details></div></div>' +
+        '<div class="loom-bot-messages"><div class="loom-bot-message-stack">' + thread.messages.map(renderMessage).join("") +
+        (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div></div>' +
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
-        '</textarea><div class="lm-actions">' + (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
+        '</textarea><div class="loom-bot-composer-foot"><small class="lm-help">' + h("composerKeys") + '</small>' +
+        (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
         '</div></form>' : '<p class="lm-empty">' + h("empty") + '</p>') + '</section></div>';
   }
   function settingsPanel() {
@@ -240,10 +245,10 @@ export function mount(container, sdk) {
 
   function render() {
     if (sdk.signal.aborted) return;
-    container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="lm-page-head"><div><h1 class="lm-title">Loom Bot</h1><p class="lm-subtitle">' + h("about") +
-      '</p></div></header><nav class="lm-tabs" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
+    container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
+      '<nav class="lm-tabs loom-bot-views" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
         '<button type="button" class="lm-tab" data-view="' + tab + '" aria-pressed="' + String(view === tab) + '">' + h(tab) + '</button>').join("") +
-      '</nav><div class="lm-banner ' + (notice === "saved" ? "is-ok" : "is-warn") + '" role="status"' + (notice ? "" : " hidden") +
+      '</nav></header><div class="lm-banner ' + (notice === "saved" ? "is-ok" : "is-warn") + '" role="status"' + (notice ? "" : " hidden") +
       '>' + h(notice) + (notice === "saved" && savedDefaults ? ' · ' + escape(engineName(defaults.engine || null)) +
         ' · ' + escape(inheritedModel(defaults.engine)) + ' · ' + h("updatedSessions") + escape(savedDefaults.updatedSessions) : "") +
       '</div>' + (!engines.length ? noEngine() : "") +
