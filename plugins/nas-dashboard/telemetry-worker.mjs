@@ -23,6 +23,11 @@ function sample(volumes) {
 }
 
 parentPort.on("message", ({ id, operation, args }) => {
+  if (operation === "close") {
+    try { history?.close(); }
+    finally { parentPort.close(); }
+    return;
+  }
   try {
     const value = operation === "sample" ? sample(...args) : store().read(...args);
     parentPort.postMessage({ id, value });

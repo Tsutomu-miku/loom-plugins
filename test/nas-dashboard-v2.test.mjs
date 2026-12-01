@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -159,6 +159,10 @@ test("a locked history database leaves the event loop available and persists aft
     db.close();
     await store.close();
   }
+  assert.equal(existsSync(file + "-wal"), false);
+  const reopened = openHistory(file);
+  try { assert.equal(reopened.read(1, Date.now()).count, 1); }
+  finally { reopened.close(); }
 });
 
 test("default RAID alerts only track data arrays and the disks action reports the current snapshot", async t => {

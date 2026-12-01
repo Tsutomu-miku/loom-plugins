@@ -260,7 +260,5 @@ circle.nas-series { fill: currentColor; }
   .nas-storage-strip > div:nth-child(odd) { border-left: 0; }
 }
 @container nas-dashboard (min-width: 1440px) {
-  .nas-history { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .nas-chart-card { grid-column: span 2; }
-  .nas-chart-card:nth-last-child(-n + 2) { grid-column: span 3; }
+  .nas-history { grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); }
 }

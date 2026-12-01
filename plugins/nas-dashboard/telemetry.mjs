@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 
 export function openTelemetry(historyPath) {
   const pending = new Map();
-  let worker, nextId = 0, closed = false;
+  let worker, nextId = 0, closed = false, shutdown;
 
   function start() {
     const current = new Worker(new URL("./telemetry-worker.mjs", import.meta.url), { workerData: historyPath, execArgv: [] });
@@ -39,9 +39,21 @@ export function openTelemetry(historyPath) {
   return {
     sample: volumes => call("sample", [volumes]),
     read: (hours, now) => call("read", [hours, now]),
-    async close() {
+    close() {
       closed = true;
-      await worker?.terminate();
+      const current = worker;
+      if (shutdown) return shutdown;
+      if (!current) return Promise.resolve();
+      shutdown = new Promise(resolve => {
+        current.ref();
+        const timeout = setTimeout(() => { void current.terminate().catch(resolve); }, 2000);
+        current.once("exit", () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+        current.postMessage({ operation: "close" });
+      });
+      return shutdown;
     },
   };
 }
