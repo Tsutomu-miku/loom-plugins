@@ -1,4 +1,5 @@
 .nas-page {
+  container: nas-dashboard / inline-size;
   --nas-history-line: var(--status-info-fg);
 }
 
@@ -257,4 +258,9 @@ circle.nas-series { fill: currentColor; }
 @media (max-width: 650px) {
   .nas-storage-strip, .nas-summary-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .nas-storage-strip > div:nth-child(odd) { border-left: 0; }
+}
+@container nas-dashboard (min-width: 1440px) {
+  .nas-history { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .nas-chart-card { grid-column: span 2; }
+  .nas-chart-card:nth-last-child(-n + 2) { grid-column: span 3; }
 }

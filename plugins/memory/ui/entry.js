@@ -50,13 +50,13 @@ export function mount(container, sdk) {
         '" placeholder="' + esc(t(key === "q" ? "query" : key)) + '" value="' + esc(search[key]) + '">').join("") +
       '<button class="lm-btn lm-btn-primary">' + esc(t("search")) + '</button></form><section class="lm-card lm-list" data-results>' +
       items(results, searched ? "none" : "type") + '</section>';
-    return '<div class="lm-grid-2">' + ["user", "memory"].map(target =>
+    return '<div class="lm-grid-2 lm-memory-core">' + ["user", "memory"].map(target =>
       '<form class="lm-card" data-document="' + target + '"><div class="lm-card-head"><h2>' +
       (target === "user" ? "USER.md" : "MEMORY.md") + ' · ' + esc(t(target)) + '</h2><small data-count>' +
       (core?.[target]?.length ?? 0) + '</small></div><textarea class="lm-textarea" aria-label="' + esc(t(target)) +
       '" name="content" rows="11"' + (core ? "" : " disabled") + '>' +
       esc(core?.[target]) + '</textarea><div class="lm-actions lm-memory-actions"><button class="lm-btn lm-btn-primary"' +
-      (core ? "" : " disabled") + '>' + esc(t("save")) + '</button></div></form>').join("") + "</div>" + quickNote();
+      (core ? "" : " disabled") + '>' + esc(t("save")) + '</button></div></form>').join("") + quickNote() + "</div>";
   }
   async function refresh() {
     if (tab === "daily") daily = (await call("daily")).items;
@@ -75,7 +75,7 @@ export function mount(container, sdk) {
   }
   function render() {
     if (sdk.signal.aborted) return;
-    container.innerHTML = '<section class="lm-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
+    container.innerHTML = '<section class="lm-page lm-memory-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
       '</h1><p class="lm-subtitle">' + esc(t("about")) + '</p></div></header><nav class="lm-tabs" aria-label="' + esc(t("title")) + '">' +
       ["core", "daily", "search"].map(key => '<button type="button" class="lm-tab" data-tab="' + key +
         '" aria-pressed="' + String(key === tab) + '">' + esc(t(key)) + '</button>').join("") +
