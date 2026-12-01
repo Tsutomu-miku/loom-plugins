@@ -1,9 +1,11 @@
 api_version: hub-plugin/v1
 id: scheduler
 name: 定时任务
-version: 0.1.0
+version: 0.2.0
 description: 按时区和 Cron 自动运行 Loom 动作，保留运行历史并使用原有审批。
 tags: [automation, scheduling]
+provides: [scheduler]
+skills: [skills/scheduler.md]
 host:
   entry: ./host.mjs
 ui:

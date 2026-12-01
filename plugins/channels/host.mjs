@@ -372,27 +372,41 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
 
 // src/channels/weixin-typing.mjs
 import { setTimeout as delay } from "node:timers/promises";
-function openWeixinTyping(getTicket, send, signal) {
+function openWeixinTyping(getTicket, send, signal, { maxDuration = 5 * 6e4, onClosed } = {}) {
   const controller = new AbortController();
-  const active = AbortSignal.any([signal, controller.signal]);
-  let ticket, attempted, stopping;
-  const running = (async () => {
-    active.throwIfAborted();
-    ticket = await getTicket(active);
-    active.throwIfAborted();
-    for (; ; ) {
-      attempted = true;
-      await send(ticket, 1, active);
-      await delay(5e3, void 0, { signal: active, ref: false });
+  const active = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(maxDuration)]);
+  const running = Promise.resolve().then(async () => {
+    let ticket, attempted = false;
+    let abortTicket;
+    try {
+      active.throwIfAborted();
+      const cancelled = new Promise((_, reject) => {
+        abortTicket = () => reject(active.reason);
+        active.addEventListener("abort", abortTicket, { once: true });
+      });
+      try {
+        ticket = await Promise.race([getTicket(active), cancelled]);
+      } finally {
+        active.removeEventListener("abort", abortTicket);
+      }
+      active.throwIfAborted();
+      for (; ; ) {
+        attempted = true;
+        await send(ticket, 1, active);
+        await delay(5e3, void 0, { signal: active, ref: false });
+      }
+    } catch {
+    } finally {
+      try {
+        if (attempted) await send(ticket, 2);
+      } catch {
+      }
+      onClosed?.();
     }
-  })().catch(() => {
   });
   return () => {
-    if (stopping) return stopping;
     controller.abort();
-    stopping = attempted ? running.then(() => send(ticket, 2)).catch(() => {
-    }) : Promise.resolve();
-    return stopping;
+    return running;
   };
 }
 
@@ -913,7 +927,6 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     const key = typingKey(id, conversationId);
     const previous = typingSessions.get(key);
     if (!showing) {
-      typingSessions.delete(key);
       await previous?.();
       return;
     }
@@ -966,7 +979,9 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
         }
         throw error;
       }
-    }, stop);
+    }, stop, { onClosed() {
+      if (typingSessions.get(key) === stopTyping) typingSessions.delete(key);
+    } });
     typingSessions.set(key, stopTyping);
   }
   return {

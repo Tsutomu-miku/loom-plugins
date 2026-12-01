@@ -12,6 +12,8 @@ const copy = {
   writeConsent: ["允许按计划执行此写入动作", "Allow this write action to run on this schedule"],
   approval: ["进入 Loom 审批队列", "Opens the Loom approval queue"], details: ["查看运行", "View run"],
   skipped: ["最近跳过", "Last skipped"], deletePrompt: ["删除这个计划任务？", "Delete this scheduled job?"],
+  cancelApproval: ["撤回待审批运行", "Withdraw pending run"], approvalQueue: ["打开审批队列", "Open approvals"],
+  template: ["应用参数示例", "Use example input"], required: ["必填", "Required"],
   submitting: ["正在提交", "Submitting"], pending_approval: ["待审批", "Pending approval"], queued: ["排队中", "Queued"],
   running: ["运行中", "Running"], succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"],
   timed_out: ["超时", "Timed out"], rejected: ["已拒绝", "Rejected"], unconfirmed: ["结果未确认", "Unconfirmed"],
@@ -32,6 +34,10 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[char]));
 const busy = new Set(["submitting", "pending_approval", "queued", "running"]);
+
+export function canAutoRefresh({ dialogOpen, hidden, pending, editingField }) {
+  return !dialogOpen && !hidden && !pending && !editingField;
+}
 
 export function mount(container, sdk) {
   const style = document.createElement("link");
@@ -63,6 +69,8 @@ export function mount(container, sdk) {
         <button class="lm-btn" data-command="toggle">${label(job.enabled ? "pause" : "resume")}</button>
         <button class="lm-btn" data-command="edit" ${locked ? "disabled" : ""}>${label("edit")}</button>
         <button class="lm-btn lm-btn-danger" data-command="remove" ${locked ? "disabled" : ""}>${label("remove")}</button>
+        ${job.attempts[0]?.status === "pending_approval" ?
+          `<a class="lm-btn" href="/approvals">${label("approvalQueue")}</a><button class="lm-btn" data-command="cancelApproval">${label("cancelApproval")}</button>` : ""}
       </div>
       <details><summary>${label("history")}${job.attempts.length ? " · " + label(job.attempts[0].status) : ""}</summary>
         ${job.attempts.map(attempt => `<div class="lm-row">
@@ -114,6 +122,7 @@ export function mount(container, sdk) {
         </div>
         <div class="lm-actions"><button class="lm-btn lm-btn-sm" type="button" data-preview>${label("preview")}</button><output aria-live="polite"></output></div>
         <label class="lm-field"><span class="lm-label">${label("input")}</span><textarea class="lm-textarea" name="input" rows="5" required>${escape(JSON.stringify(job?.input ?? {}, null, 2))}</textarea></label>
+        <ul class="lm-help" data-parameters hidden></ul><div><button class="lm-btn lm-btn-sm" type="button" data-template hidden>${label("template")}</button></div>
         <label class="lm-check"><input type="checkbox" name="enabled"${job?.enabled === false ? "" : " checked"}>${label("enabled")}</label>
         <p class="lm-banner is-error" role="alert" hidden></p>
       </div><div class="lm-dialog-foot"><button class="lm-btn" type="button" data-cancel>${label("cancel")}</button><button class="lm-btn lm-btn-primary" type="submit">${label("save")}</button></div>
@@ -126,6 +135,32 @@ export function mount(container, sdk) {
     const value = key => form.elements.namedItem(key).value;
     const current = () => choice.value === "" ? undefined : actions[Number(choice.value)];
     const setError = value => { alert.hidden = !value; alert.textContent = value ? t(value) : ""; };
+    const parameters = form.querySelector("[data-parameters]");
+    const template = form.querySelector("[data-template]");
+    let request = 0;
+    async function describe(option) {
+      const id = ++request;
+      template.hidden = parameters.hidden = true;
+      if (!option) return;
+      try {
+        const query = new URLSearchParams({ action: option.fqn, nodeId: option.nodeId });
+        const { input_schema: schema, examples } = await api("action?" + query);
+        if (id !== request || !activeDialog.open) return;
+        parameters.replaceChildren();
+        for (const [name, data] of Object.entries(schema?.properties ?? {})) {
+          const item = document.createElement("li");
+          item.textContent = [name, data.type, schema.required?.includes(name) ? t("required") : null, data.description].filter(Boolean).join(" · ");
+          parameters.append(item);
+        }
+        parameters.hidden = !parameters.childElementCount;
+        const example = examples?.find(item => item.input && !JSON.stringify(item.input).includes("[REDACTED]"))?.input;
+        const defaults = Object.fromEntries(Object.entries(schema?.properties ?? {}).filter(([, item]) => Object.hasOwn(item, "default")).map(([key, item]) => [key, item.default]));
+        if (example || Object.keys(defaults).length) {
+          template.hidden = false;
+          template.onclick = () => { form.elements.namedItem("input").value = JSON.stringify(example ?? defaults, null, 2); };
+        }
+      } catch { /* The raw JSON field stays editable when a contract cannot be loaded. */ }
+    }
     function sync() {
       form.querySelector("[data-approval]").hidden = current()?.risk !== "confirm";
       const consent = form.elements.namedItem("allowWrite");
@@ -135,7 +170,7 @@ export function mount(container, sdk) {
     }
     if (job) choice.value = String(index >= 0 ? index : actions.length - 1);
     sync();
-    choice.onchange = () => { form.elements.namedItem("allowWrite").checked = false; sync(); };
+    choice.onchange = () => { form.elements.namedItem("allowWrite").checked = false; sync(); void describe(current()); };
     form.querySelector("[data-cancel]").onclick = () => activeDialog.close();
     form.querySelector("[data-preview]").onclick = async () => {
       setError("");
@@ -166,6 +201,7 @@ export function mount(container, sdk) {
     };
     activeDialog.onclose = () => { activeDialog.remove(); dialog = undefined; };
     activeDialog.showModal();
+    void describe(current());
   }
   root.onclick = async event => {
     const button = event.target.closest("[data-command]");
@@ -182,6 +218,7 @@ export function mount(container, sdk) {
         if (action === "run") await api("jobs/" + job.id + "/run", "POST");
         if (action === "toggle") await api("jobs/" + job.id, "PATCH", { enabled: !job.enabled });
         if (action === "remove") await api("jobs/" + job.id, "DELETE");
+        if (action === "cancelApproval") await api("jobs/" + job.id + "/cancel-approval", "POST");
         await refresh();
       }
     } catch (err) { error = failure(err); render(); }
@@ -189,7 +226,11 @@ export function mount(container, sdk) {
   };
   const unlisten = sdk.onLocaleChange(render);
   const timer = setInterval(() => {
-    if (!dialog?.open && !document.hidden && !root.contains(document.activeElement) && !pending) void refresh().catch(() => {});
+    const active = document.activeElement;
+    if (canAutoRefresh({
+      dialogOpen: dialog?.open, hidden: document.hidden, pending,
+      editingField: root.contains(active) && active.matches("input, textarea, select, [contenteditable=true]"),
+    })) void refresh().catch(() => {});
   }, 5000);
   render();
   void refresh().catch(err => { error = failure(err); render(); });
