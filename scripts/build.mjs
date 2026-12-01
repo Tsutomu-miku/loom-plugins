@@ -8,7 +8,7 @@ await build({ ...shared, platform: "node", target: "node24",
 await build({ ...shared, platform: "browser", minify: true, legalComments: "inline",
   entryPoints: ["src/channels/ui.js"], outfile: dir + "/ui/entry.js" });
 await copyFile("src/channels/style.css", dir + "/ui/style.css");
-await build({ ...shared, platform: "node", target: "node24", minify: true, legalComments: "linked",
+await build({ ...shared, platform: "node", target: "node24", legalComments: "linked",
   entryPoints: ["src/scheduler/host.mjs"], outfile: "plugins/scheduler/host.mjs" });
 const schedulerLicenses = await Promise.all([
   ["cron-parser", "node_modules/cron-parser/LICENSE"],
