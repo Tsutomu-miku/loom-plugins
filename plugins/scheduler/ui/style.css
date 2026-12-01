@@ -1,0 +1,16 @@
+.scheduler-jobs {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+}
+.scheduler-job, .scheduler-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.scheduler-job .lm-card-head { margin: 0; }
+.scheduler-job .lm-card-head h2 { overflow-wrap: anywhere; }
+.scheduler-times { color: var(--text-secondary); font-size: var(--text-sm); }
+.scheduler-job summary { cursor: pointer; }
+.scheduler-dialog [hidden] { display: none; }
+.scheduler-dialog textarea { font-family: var(--font-mono); }
+.scheduler-dialog output { color: var(--text-secondary); }
