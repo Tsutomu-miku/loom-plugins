@@ -27,9 +27,7 @@ export function openWeixinTyping(getTicket, send, signal) {
   return () => {
     if (stopping) return stopping;
     controller.abort();
-    stopping = running.then(() => {
-      if (attempted) return send(ticket, 2);
-    }).catch(() => {});
+    stopping = attempted ? running.then(() => send(ticket, 2)).catch(() => {}) : Promise.resolve();
     return stopping;
   };
 }
