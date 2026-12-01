@@ -26,6 +26,11 @@
 }
 .loom-bot-session strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .loom-bot-session .lm-badge { flex: none; }
+.loom-bot-session-badges, .loom-bot-save { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.loom-bot-session-badges { justify-content: flex-end; max-width: 70%; }
+.loom-bot-session-badges .lm-badge { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.loom-bot-save { flex-direction: column; align-items: flex-start; }
+.loom-bot-message-engine { margin-inline-start: 6px; }
 .loom-bot-session:hover, .loom-bot-session[aria-pressed="true"] {
   background: var(--bg-selected);
   border-color: var(--border-subtle);

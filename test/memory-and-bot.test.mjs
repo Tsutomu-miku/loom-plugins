@@ -3,11 +3,13 @@ import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
 import { apply as applyMemory } from "../plugins/memory/host.mjs";
 import { engineEnvironment, createOutputReader } from "../plugins/ai-engines/runner.mjs";
 import { markdown } from "../plugins/loom-bot/ui/markdown.js";
+import { mount as mountBot } from "../plugins/loom-bot/ui/entry.js";
 import { scopedDshConfig } from "../plugins/ai-engines/dsh-models.mjs";
 import { installBot } from "../plugins/loom-bot/host.mjs";
 import { installChannelProvider } from "../src/channels/channel-host.mjs";
@@ -151,6 +153,131 @@ test("the Bot reads the native catalog without creating a loopback bridge", asyn
   installBot(f.ctx);
   assert.match((await f.action("send_message", { text: "/tools" })).data.reply.content, /read_fixture/);
   assert.deepEqual((await f.call("GET/settings")).body.capabilities, [{ id: "native", name: "Native", count: 1 }]);
+});
+
+test("Bot resolves global, channel and per-session engine settings and records the model used", async t => {
+  const f = await fixture(t);
+  const engines = [
+    { id: "dsh", name: "DSH", status: "ready", defaultModel: "dsh-basic" },
+    { id: "codex", name: "Codex", status: "ready", defaultModel: "codex-basic" },
+  ];
+  const requests = [], deliveries = [];
+  const running = Promise.withResolvers(), release = Promise.withResolvers();
+  f.ctx.engines = {
+    list: () => engines, get: id => engines.find(item => item.id === id),
+    listModels: async id => (id === "codex" ? ["gpt-fixture", "gpt-next"] : ["dsh-other"]).map(id => ({ id })),
+    async run(engine, request) {
+      requests.push({ engine, model: request.model, native: request.nativeSessionId });
+      if (request.prompt.includes("blocked response")) { running.resolve(); await release.promise; }
+      return { ok: true, text: "Acknowledged", nativeSessionId: engine + "-native" };
+    },
+  };
+  f.ctx.channels.send = async (_id, message) => { deliveries.push(message); return { ok: true }; };
+  installBot(f.ctx);
+  t.after(release.resolve);
+  const put = body => f.call("PUT/settings", body);
+  await put({ engine: "dsh", enabledChannels: ["weixin:one"], allowedSenders: ["sender"] });
+  const web = (await f.call("POST/sessions", { title: "Web" })).body;
+  const messages = id => f.call("GET/sessions/:id", {}, { id }).then(({ body }) => body.messages);
+  const list = () => f.call("GET/sessions").then(({ body }) => body.sessions);
+  const select = (id, body) => f.call("PATCH/sessions/:id/engine", body, { id });
+  const inbound = f.handlers.get("channel.message.received");
+  const post = (id, text) => inbound({ payload: { platform: "weixin", channelId: "weixin:one", senderId: "sender", conversationId: "conversation", messageId: id, text } });
+  const waitDelivered = async count => {
+    for (let attempt = 0; attempt < 80 && deliveries.length < count; attempt++) await pause(10);
+    assert.equal(deliveries.length, count);
+  };
+  assert.deepEqual({ engine: web.engine, model: web.model, effective: web.effectiveEngine }, { engine: null, model: null, effective: "dsh" });
+  post("first", "first request");
+  await waitDelivered(1);
+  const channel = (await list()).find(item => item.source === "channel");
+  assert.equal(channel.engine, null);
+  await select(web.id, { engine: "dsh", model: "dsh-other" });
+  await select(channel.id, { engine: "dsh" });
+  post("second", "blocked response");
+  await running.promise;
+  try {
+    assert.equal((await put({ engine: "codex", model: "gpt-fixture", applyToExisting: "channels" })).body.updatedSessions, 1);
+  } finally { release.resolve(); }
+  await waitDelivered(2);
+  assert.equal((await list()).find(item => item.id === web.id).effectiveEngine, "dsh");
+  post("third", "after reset");
+  await waitDelivered(3);
+  assert.deepEqual(requests.at(-1), { engine: "codex", model: "gpt-fixture", native: null });
+  assert.equal((await list()).find(item => item.id === channel.id).engine, null);
+  assert.deepEqual((await messages(channel.id)).filter(item => item.role === "assistant").map(item => [item.engine, item.model]),
+    [["dsh", "dsh-basic"], ["dsh", "dsh-basic"], ["codex", "gpt-fixture"]]);
+  assert.deepEqual((await select(web.id, { engine: "codex" })).body.session.model, null);
+  await f.action("send_message", { sessionId: web.id, text: "using inherited model" });
+  assert.deepEqual(requests.at(-1), { engine: "codex", model: "gpt-fixture", native: null });
+  await select(web.id, { engine: "codex", model: "gpt-next" });
+  const reset = await f.action("send_message", { sessionId: web.id, text: "/new" });
+  assert.match(reset.data.reply.content, /Codex \(gpt-fixture\)/);
+  assert.equal((await list()).find(item => item.id === web.id).engine, null);
+  await f.action("send_message", { sessionId: web.id, text: "continuity starts fresh" });
+  await put({ model: "gpt-next" });
+  await f.action("send_message", { sessionId: web.id, text: "new inherited model" });
+  assert.deepEqual(requests.at(-1), { engine: "codex", model: "gpt-next", native: null });
+  assert.equal((await put({ applyToExisting: "all" })).body.updatedSessions, 2);
+  assert.equal((await put({ applyToExisting: "incorrect" })).status, 422);
+});
+
+test("Bot upgrades legacy overrides and keeps historical message provenance", async t => {
+  const f = await fixture(t);
+  const id = "01234567-0123-0123-0123-0123456789ab";
+  const db = new DatabaseSync(join(f.ctx.dataDir, "bot.sqlite"));
+  db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, platform TEXT,
+    channel_id TEXT, conversation_id TEXT, sender_id TEXT, sender_name TEXT, engine TEXT NOT NULL,
+    native_id TEXT, context_after INTEGER NOT NULL DEFAULT 0, extracted_after INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, model TEXT, locale TEXT, UNIQUE(channel_id,conversation_id));
+    CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id),
+    role TEXT NOT NULL, content TEXT NOT NULL, engine TEXT, tools TEXT NOT NULL, created_at TEXT NOT NULL, error_code TEXT);`);
+  db.prepare("INSERT INTO sessions(id,title,source,engine,native_id,created_at,updated_at,model,locale) VALUES (?, 'Old', 'web', 'dsh', 'legacy-native', '', '', '', 'en')").run(id);
+  db.prepare("INSERT INTO messages(session_id,role,content,engine,tools,created_at) VALUES (?, 'assistant', 'Old reply', 'dsh', '[]', '')").run(id);
+  db.close();
+  const engines = [{ id: "codex", name: "Codex", status: "ready" }, { id: "dsh", name: "DSH", status: "ready" }];
+  f.ctx.engines = { list: () => engines, get: id => engines.find(item => item.id === id), async run(engine, request) {
+    assert.equal(engine, "dsh");
+    assert.equal(request.nativeSessionId, null);
+    return { ok: true, text: "New reply", nativeSessionId: "new-native", model: "reported-model" };
+  } };
+  installBot(f.ctx);
+  const read = () => f.call("GET/sessions/:id", {}, { id }).then(({ body }) => body);
+  const { session, messages } = await read();
+  assert.equal(session.engine, "dsh");
+  assert.equal(session.model, null);
+  assert.deepEqual(messages.map(item => [item.content, item.engine, item.model]), [["Old reply", "dsh", null]]);
+  const response = await f.action("send_message", { sessionId: id, text: "first after upgrade" });
+  assert.equal(response.data.reply.model, "reported-model");
+  const { messages: stored } = await read();
+  assert.equal(stored.find(item => item.content === "New reply").model, "reported-model");
+});
+
+test("Loom Bot renders inherited defaults and historical engine and model badges", async t => {
+  const previous = globalThis.document;
+  globalThis.document = { head: { append() {} }, createElement: () => ({ remove() {} }) };
+  t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
+  const target = {
+    html: "", set innerHTML(value) { this.html = value; },
+    querySelector: selector => selector === "dialog" ? {} : null,
+    querySelectorAll: () => [], replaceChildren() {},
+  };
+  const controller = new AbortController();
+  const session = { id: "one", source: "channel", platform: "weixin", title: "Chat", engine: null, model: null, effectiveEngine: "codex" };
+  const engines = [{ id: "codex", name: "Codex" }, { id: "dsh", name: "DSH" }];
+  const fixtures = {
+    engines: { engines }, sessions: { sessions: [session], defaults: { engine: "codex", model: "gpt-current" } },
+    "sessions/one": { session, messages: [{ role: "assistant", engine: "dsh", model: "prior-model", content: "Prior response" }] },
+    "engines/codex/models": { models: [{ id: "gpt-current", name: "GPT Current" }] },
+  };
+  const dispose = mountBot(target, { locale: "en", signal: controller.signal, onLocaleChange: () => () => {},
+    apiFetch: async path => fixtures[path] });
+  t.after(() => { controller.abort(); dispose(); });
+  await pause(0);
+  assert.match(target.html, /Follow default \(current: Codex\)/);
+  assert.match(target.html, /Follow default \(current: gpt-current\)/);
+  assert.match(target.html, /WeChat<\/span><span class="lm-badge" title="Codex">Codex/);
+  assert.match(target.html, /loom-bot-message-engine">DSH · prior-model/);
 });
 
 test("WeChat reuses a prefetched typing ticket, stops typing, then sends only the final chat message", { timeout: 5000 }, async t => {

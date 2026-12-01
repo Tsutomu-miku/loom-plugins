@@ -16,6 +16,12 @@ const words = {
   defaultContact: ["允许已绑定的默认私聊", "Allow the bound default direct conversation"],
   allow: ["允许的发送者或对话 ID（逗号或换行分隔）", "Allowed sender or conversation IDs (comma or line separated)"],
   engine: ["默认基座", "Default engine"], model: ["模型（选填）", "Model (optional)"],
+  sessionEngine: ["会话引擎", "Conversation engine"],
+  follow: ["跟随默认（当前：", "Follow default (current: "],
+  defaultsHelp: ["新建对话及设为「跟随默认」的会话会自动使用此处配置。", "New conversations and conversations set to follow the default use these settings."],
+  applyChannels: ["同时将已有微信/QQ 等渠道会话切回跟随默认", "Reset existing WeChat, QQ and other channel conversations to follow the default"],
+  updatedSessions: ["已同步会话：", "Conversations synced: "],
+  engineDefault: ["引擎默认", "Engine default"],
   write: ["允许受控写入", "Allow write actions"], rule: ["高危动作始终由 Loom 管理员审批。", "Confirm actions always require approval in Loom."],
   remember: ["自动提炼记忆", "Extract memories automatically"], installed: ["可用", "Available"],
   unavailable: ["未启用", "Unavailable"], dependencies: ["协作插件", "Companion plugins"],
@@ -58,6 +64,7 @@ export function mount(container, sdk) {
   style.href = new URL("./style.css", import.meta.url).href;
   document.head.append(style);
   let view = "chat", notice = "", sessions = [], active, thread, settingsData, version = 0;
+  let defaults = {}, applyToChannels = true, savedDefaults;
   const sending = new Set(), configuring = new Set();
   const drafts = new Map(), models = new Map();
   let engines = [];
@@ -69,8 +76,21 @@ export function mount(container, sdk) {
   const checked = value => value ? " checked" : "";
   const h = value => escape(t(value));
 
-  const engineOptions = value => options(engines, value);
-  const modelOptions = (id, value) => options([{ id: "", name: t("defaultModel") }, ...(models.get(id) ?? [])], value);
+  const descriptor = id => engines.find(item => item.id === id);
+  const engineName = id => descriptor(id)?.name ?? id ?? t("unavailable");
+  const follow = value => t("follow") + value + (sdk.locale === "en" ? ")" : "）");
+  const engineOptions = (value, inherit = false) => options([
+    ...(inherit ? [{ id: "", name: follow(engineName(defaults.engine || null)) }] : []),
+    ...(value && !descriptor(value) ? [{ id: value, name: engineName(value) + " · " + t("unavailable") }] : []),
+    ...engines,
+  ], value ?? "");
+  const modelOptions = (id, value, first = t("defaultModel")) => {
+    const items = models.get(id) ?? [];
+    return options([{ id: "", name: first }, ...items,
+      ...(value && !items.some(item => item.id === value) ? [{ id: value, name: value }] : []),
+    ], value ?? "");
+  };
+  const inheritedModel = id => (id && id === defaults.engine ? defaults.model : undefined) || descriptor(id)?.defaultModel || t("engineDefault");
   async function loadModels(engine, refresh = false) {
     if (!engine || !engines.some(item => item.id === engine)) return;
     if (!models.has(engine) || refresh) {
@@ -83,7 +103,9 @@ export function mount(container, sdk) {
 
   function sources(data) {
     const source = data.platform ?? data.source;
-    return '<span class="lm-badge">' + h(source) + '</span>';
+    const engine = data.effectiveEngine;
+    return '<span class="loom-bot-session-badges"><span class="lm-badge">' + h(source) + '</span>' +
+      (engine ? '<span class="lm-badge" title="' + escape(engineName(engine)) + '">' + escape(engineName(engine)) + '</span>' : '') + '</span>';
   }
   function renderMessage(record) {
     const calls = record.tools ?? [];
@@ -96,7 +118,9 @@ export function mount(container, sdk) {
     });
     const tools = toolTags.length ? '<details class="loom-bot-tools"><summary>' + h("tool") + ' · ' + toolTags.length + '</summary>' + toolTags.join("") + '</details>' : "";
     return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") +
-      '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong><div class="lm-prose loom-bot-text">' +
+      '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
+      (record.role === "assistant" && record.engine ? '<span class="lm-badge loom-bot-message-engine">' +
+        escape([engineName(record.engine), record.model].filter(Boolean).join(" · ")) + '</span>' : "") + '<div class="lm-prose loom-bot-text">' +
       markdown(record.content) + '</div>' + (record.error_code ? '<div class="lm-banner is-error" role="status">' + h(record.error_code) + '</div>' : "") +
       tools + '</article>';
   }
@@ -110,10 +134,10 @@ export function mount(container, sdk) {
         String(session.id === active) + '"><strong>' + escape(session.title) + '</strong>' + sources(session) + '</button>').join("") +
       '</div></aside><section class="lm-card loom-bot-conversation">' +
       (selected ? '<div class="lm-card-head"><h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
-        '</h2><div class="lm-actions"><select class="lm-select" data-engine aria-label="' + h("engine") + '"' +
-        (busy || !engines.length ? " disabled" : "") + '>' + engineOptions(selected.engine) +
+        '</h2><div class="lm-actions"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
+        (busy || !engines.length ? " disabled" : "") + '>' + engineOptions(selected.engine, true) +
         '</select><select class="lm-select" data-model aria-label="' + h("model") + '"' + (busy || !engines.length ? " disabled" : "") + '>' +
-        modelOptions(selected.engine, selected.model || "") + '</select>' +
+        modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select>' +
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
         btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm") + '</div></div>' +
         '<div class="loom-bot-messages">' + thread.messages.map(renderMessage).join("") +
@@ -130,7 +154,7 @@ export function mount(container, sdk) {
       '</h2></div><textarea class="lm-textarea loom-bot-wide" aria-label="' + h("soul") + '" name="soul" maxlength="6000" rows="7">' +
       escape(data.soul || settingsData.defaultSoul[sdk.locale]) + '</textarea><div class="lm-actions loom-bot-form-actions"><button class="lm-btn lm-btn-primary">' + h("save") +
       '</button>' + btn("reset", "data-reset") + '</div></form><section class="lm-card"><div class="lm-card-head"><h2>' + h("commands") +
-      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id>", "/model <id>", "/tools", "/help"]
+      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help"]
         .map(command => '<code class="lm-badge">' + escape(command) + '</code>').join("") + '</div></section>';
     const toggle = (name, label, state) => '<label class="lm-check"><input type="checkbox" name="' + name + '"' + checked(state) + '> ' + h(label) + '</label>';
     const channelPath = channel => /^[-a-z0-9]+$/.test(channel.pluginId) ? "/p/" + channel.pluginId : "/p/channels";
@@ -152,6 +176,7 @@ export function mount(container, sdk) {
         '<p class="lm-empty">' + h("none") + '</p>') + '<label class="lm-field"><span class="lm-label">' + h("allow") +
       '</span><textarea name="allow" rows="3" class="lm-textarea">' + escape(data.allowedSenders.join("\n")) + '</textarea></label></section>' +
       '<section class="lm-card"><div class="lm-card-head"><h2>' + h("engine") + '</h2></div><div class="loom-bot-settings">' +
+      '<p class="lm-help">' + h("defaultsHelp") + '</p>' +
       '<label class="lm-field"><span class="lm-label">' + h("engine") + '</span><select class="lm-select" name="engine">' +
       engineOptions(data.engine) + '</select></label>' +
       '<label class="lm-field"><span class="lm-label">' + h("model") + '</span><select class="lm-select" name="model">' +
@@ -161,7 +186,8 @@ export function mount(container, sdk) {
       h("dependencies") + '</h2></div><div class="lm-actions">' +
       (settingsData.catalogError ? '<p class="lm-banner is-warn">' + h(settingsData.catalogError) + '</p>' : "") +
       settingsData.capabilities.map(item => '<span class="lm-badge">' + escape(item.name) + ' · ' + escape(item.count) + ' ' + h("actions") + '</span>').join("") +
-      '</div></section><div><button class="lm-btn lm-btn-primary">' + h("save") + '</button></div></form>';
+      '</div></section><div class="loom-bot-save">' + toggle("applyChannels", "applyChannels", applyToChannels) +
+      '<button class="lm-btn lm-btn-primary">' + h("save") + '</button></div></form>';
   }
 
   async function loadChat(selected = active) {
@@ -171,18 +197,22 @@ export function mount(container, sdk) {
     const next = id ? await query(sessionPath(id)) : undefined;
     if (request !== version || sdk.signal.aborted) return;
     active = id; sessions = data.sessions; thread = next;
-    if (next?.session.engine) await loadModels(next.session.engine).catch(failure => { notice = failure.message; });
+    defaults = data.defaults ?? defaults;
+    if (next?.session.effectiveEngine) await loadModels(next.session.effectiveEngine).catch(failure => { notice = failure.message; });
     if (request === version) render();
   }
   async function loadSettings() {
     settingsData = await query("settings");
     engines = settingsData.engines;
+    defaults = settingsData.settings;
     await loadModels(settingsData.settings.engine).catch(failure => { notice = failure.message; });
     render();
   }
   async function saveSettings(value) {
     const result = await query("settings", "PUT", value);
     settingsData.settings = result.settings;
+    defaults = result.settings;
+    savedDefaults = Object.hasOwn(value, "applyToExisting") ? result : undefined;
     notice = "saved";
     render();
   }
@@ -205,7 +235,9 @@ export function mount(container, sdk) {
       '</p></div></header><nav class="lm-tabs" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
         '<button type="button" class="lm-tab" data-view="' + tab + '" aria-pressed="' + String(view === tab) + '">' + h(tab) + '</button>').join("") +
       '</nav><div class="lm-banner ' + (notice === "saved" ? "is-ok" : "is-warn") + '" role="status"' + (notice ? "" : " hidden") +
-      '>' + h(notice) + '</div>' + (!engines.length ? noEngine() : "") +
+      '>' + h(notice) + (notice === "saved" && savedDefaults ? ' · ' + escape(engineName(defaults.engine || null)) +
+        ' · ' + escape(inheritedModel(defaults.engine)) + ' · ' + h("updatedSessions") + escape(savedDefaults.updatedSessions) : "") +
+      '</div>' + (!engines.length ? noEngine() : "") +
       (view === "chat" ? chat() : '<div class="loom-bot-panel">' + settingsPanel() + '</div>') +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + h("remove") +
       '</h2></div><div class="lm-dialog-body">' + h("confirm") + '</div><div class="lm-dialog-foot">' +
@@ -258,9 +290,9 @@ export function mount(container, sdk) {
       } catch (failure) { error(failure); }
       finally { configuring.delete(id); render(); }
     };
-    if (engine) engine.onchange = () => change(engine.value, "");
-    if (model) model.onchange = () => change(engine.value, model.value);
-    bind("[data-refresh-chat]", async () => { await loadModels(engine.value, true); render(); });
+    if (engine) engine.onchange = () => change(engine.value || null, null);
+    if (model) model.onchange = () => change(engine.value || null, model.value || null);
+    bind("[data-refresh-chat]", async () => { await loadModels(thread?.session.effectiveEngine, true); render(); });
     const messages = container.querySelector(".loom-bot-messages");
     if (messages) messages.scrollTop = messages.scrollHeight;
     const persona = container.querySelector("[data-persona]");
@@ -271,6 +303,7 @@ export function mount(container, sdk) {
     }
     const security = container.querySelector("[data-security]");
     if (security) {
+      security.elements.applyChannels.onchange = () => { applyToChannels = security.elements.applyChannels.checked; };
       for (const input of security.querySelectorAll('input[name="channel"]')) input.onchange = () => {
         if (input.checked) [...security.querySelectorAll('input[name="defaultContact"]')].find(item => item.value === input.value).checked = true;
       };
@@ -288,6 +321,7 @@ export function mount(container, sdk) {
         enabledChannels: form.getAll("channel"), allowDefault: form.getAll("defaultContact"),
         allowedSenders: form.get("allow").split(/[\s,，]+/).filter(Boolean),
         autoRemember: form.has("remember"), mcpAllowWrite: form.has("write"),
+        applyToExisting: form.has("applyChannels") ? "channels" : "none",
       }).catch(error);
       };
     }
