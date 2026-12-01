@@ -257,6 +257,7 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
         status
       }, { signal, timeout: 2500 });
       if (value?.ret || value?.errcode) throw new DeliveryError("weixin_typing_rejected");
+      return value?.ret === 0 ? "ret_0" : "http_ok";
     },
     weixinProgress(config, message, signal) {
       const start = message.phase === "start";
@@ -415,10 +416,8 @@ function openWeixinTyping(getTicket, send, signal) {
   return () => {
     if (stopping) return stopping;
     controller.abort();
-    stopping = running.then(() => {
-      if (attempted) return send(ticket, 2);
-    }).catch(() => {
-    });
+    stopping = attempted ? running.then(() => send(ticket, 2)).catch(() => {
+    }) : Promise.resolve();
     return stopping;
   };
 }
@@ -496,6 +495,7 @@ var fields = {
   "generic-webhook": { url: true, token: false }
 };
 var sensitive = /* @__PURE__ */ new Set(["appSecret", "token", "signingSecret", "context", "url", "cursor"]);
+var typingTicketTtl = 60 * 60 * 1e3;
 var dataKey = (id) => "channel:" + id;
 var object = (input) => input && typeof input === "object" && !Array.isArray(input);
 var sanitizeError = (error) => error instanceof DeliveryError && /^(?:[a-z0-9_]+|HTTP \d{3})$/.test(error.message) ? error.message : "channel_operation_failed";
@@ -541,7 +541,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   const read2 = (id) => ctx.kv.get(dataKey(id));
   const persist = (account) => ctx.kv.set(dataKey(account.id), account);
   const registrations = /* @__PURE__ */ new Map(), workers = /* @__PURE__ */ new Map(), qr = /* @__PURE__ */ new Map(), pairings = /* @__PURE__ */ new Map();
-  const nativeProgress = /* @__PURE__ */ new Map(), typing = /* @__PURE__ */ new Map();
+  const nativeProgress = /* @__PURE__ */ new Map(), typing = /* @__PURE__ */ new Map(), typingTickets = /* @__PURE__ */ new Map();
   const polls = /* @__PURE__ */ new Set();
   const advertised = (id) => platform + ":" + id;
   let active = false;
@@ -574,6 +574,41 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   }
   function scoped(signal) {
     return signal ? AbortSignal.any([signal, global.signal]) : global.signal;
+  }
+  function markTyping(id, phase, result) {
+    if (!global.signal.aborted) typing.set(id, { ...typing.get(id), [phase]: { at: timestamp(), ...result } });
+  }
+  const typingKey = (id, conversationId) => id + "\0" + conversationId;
+  function clearTyping(id) {
+    typing.delete(id);
+    for (const key of typingTickets.keys()) {
+      if (key.startsWith(id + "\0")) typingTickets.delete(key);
+    }
+  }
+  function typingTicket(account, address) {
+    const key = typingKey(account.id, address.conversationId);
+    const { token, baseUrl } = account.config;
+    const cached = typingTickets.get(key);
+    if (cached?.token === token && cached.baseUrl === baseUrl && cached.expiresAt > Date.now()) {
+      return { entry: cached, source: cached.pending ? "pending" : "cache" };
+    }
+    if (!cached && typingTickets.size >= 100) typingTickets.delete(typingTickets.keys().next().value);
+    const started = performance.now();
+    const entry = { token, baseUrl, pending: true, expiresAt: Date.now() + typingTicketTtl };
+    entry.value = transport.weixinTypingTicket(account.config, address, global.signal).then((ticket) => {
+      entry.pending = false;
+      if (typingTickets.get(key) === entry)
+        markTyping(account.id, "ticket", { ok: true, elapsedMs: Math.round(performance.now() - started) });
+      return ticket;
+    }, (error) => {
+      if (typingTickets.get(key) === entry) {
+        typingTickets.delete(key);
+        markTyping(account.id, "ticket", { ok: false, error: sanitizeError(error), elapsedMs: Math.round(performance.now() - started) });
+      }
+      throw error;
+    });
+    typingTickets.set(key, entry);
+    return { entry, source: "request" };
   }
   function diagnostic(accountId, key, next) {
     const current = read2(accountId);
@@ -681,11 +716,18 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     workers.set(account.id, worker);
     const signal = scoped(worker.controller.signal);
     void (async () => {
-      let backoff = 1e3;
+      let backoff = 1e3, nextTypingWarmup = 0;
       while (!signal.aborted) {
         try {
           const latest = get(account.id);
           if (latest.type === "weixin-ilink") {
+            if (Date.now() >= nextTypingWarmup && ready(latest) && transport.weixinTypingTicket) {
+              nextTypingWarmup = Date.now() + 6e4;
+              const { userId, context } = latest.config;
+              const { entry } = typingTicket(latest, { conversationId: userId, contextToken: context });
+              void entry.value.catch(() => {
+              });
+            }
             await weixinBatch(latest, signal, true);
             worker.status = "ready";
             worker.error = void 0;
@@ -743,6 +785,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     active = false;
     global.abort();
     qr.clear();
+    typingTickets.clear();
   });
   for (const account of accounts()) synchronize(account);
   function edit(body, previous) {
@@ -774,7 +817,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     workers.get(account.id)?.controller.abort();
     workers.delete(account.id);
     nativeProgress.delete(account.id);
-    typing.delete(account.id);
+    clearTyping(account.id);
     ctx.kv.delete(dataKey(account.id));
     ctx.kv.delete("qq-challenge:" + account.id);
     return { removed: true };
@@ -849,7 +892,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       const target = get(params.id, "weixin-ilink");
       qr.delete(target.id);
       nativeProgress.delete(target.id);
-      typing.delete(target.id);
+      clearTyping(target.id);
       return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: void 0, lastOutbound: void 0 });
     });
   }
@@ -964,24 +1007,38 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
           throw error;
         }
       }, locale, stop);
-      const markTyping = (phase, result) => typing.set(id, {
-        ...typing.get(id),
-        [phase]: { at: timestamp(), ...result }
-      });
+      const typingStarted = performance.now();
+      let ticketEntry, ticketSource, startRecorded = false;
+      const started = (result) => {
+        if (startRecorded) return;
+        startRecorded = true;
+        markTyping(id, "start", { ...result, ticketSource, elapsedMs: Math.round(performance.now() - typingStarted) });
+      };
       const stopTyping = openWeixinTyping(async (active2) => {
         try {
-          return await transport.weixinTypingTicket(currentConfig(), address, active2);
+          const cached = typingTicket({ id, config: currentConfig() }, address);
+          ticketEntry = cached.entry;
+          ticketSource = cached.source;
+          return await ticketEntry.value;
         } catch (error) {
-          if (!active2.aborted) markTyping("start", { ok: false, error: sanitizeError(error) });
+          if (!active2.aborted) started({ ok: false, error: sanitizeError(error) });
           throw error;
         }
       }, async (ticket, status, active2 = global.signal) => {
-        const phase = status === 1 ? "start" : "stop";
         try {
-          await transport.weixinTyping(currentConfig(), conversationId, ticket, status, active2);
-          if (!active2.aborted) markTyping(phase, { ok: true });
+          const ack = await transport.weixinTyping(currentConfig(), conversationId, ticket, status, active2);
+          if (!active2.aborted) {
+            if (status === 1) started({ ok: true, ack });
+            else markTyping(id, "stop", { ok: true, ack });
+          }
         } catch (error) {
-          if (!active2.aborted) markTyping(phase, { ok: false, error: sanitizeError(error) });
+          if (!active2.aborted) {
+            const code = sanitizeError(error);
+            if (status === 1) started({ ok: false, error: code });
+            else markTyping(id, "stop", { ok: false, error: code });
+            const key = typingKey(id, conversationId);
+            if (code === "weixin_typing_rejected" && typingTickets.get(key) === ticketEntry) typingTickets.delete(key);
+          }
           throw error;
         }
       }, stop);

@@ -227,6 +227,7 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
         ilink_user_id: conversationId, typing_ticket: ticket, status,
       }, { signal, timeout: 2500 });
       if (value?.ret || value?.errcode) throw new DeliveryError("weixin_typing_rejected");
+      return value?.ret === 0 ? "ret_0" : "http_ok";
     },
     weixinProgress(config, message, signal) {
       const start = message.phase === "start";

@@ -142,7 +142,7 @@ test("the Bot starts authorized WeChat progress before the engine and groups the
   assert.deepEqual(steps, ["progress started", "engine", "start", "progress finished", "fixture-progress"]);
 });
 
-test("WeChat uses native typing and sends one chat message when tool progress returns HTTP 200 with no body", { timeout: 5000 }, async t => {
+test("WeChat reuses a prefetched typing ticket and sends one chat message when tool progress returns an empty response", { timeout: 5000 }, async t => {
   const f = await fixture(t);
   const packets = [];
   const typing = Promise.withResolvers(), engineWork = Promise.withResolvers(), closed = Promise.withResolvers();
@@ -152,6 +152,10 @@ test("WeChat uses native typing and sends one chat message when tool progress re
   const transport = createTransport({ async fetcher(url, request) {
     const path = new URL(url).pathname.split("/").pop();
     const body = JSON.parse(request.body);
+    if (path === "getupdates") {
+      await pause(60000, undefined, { signal: request.signal, ref: false });
+      return Response.json({});
+    }
     packets.push({ path, body });
     if (path === "getconfig") return Response.json({ ret: 0, typing_ticket: "fixture-ticket" });
     if (path === "sendtyping") {
@@ -163,7 +167,8 @@ test("WeChat uses native typing and sends one chat message when tool progress re
     return new Response();
   } });
   f.kv.list = prefix => [...f.kv].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }));
-  const provider = installChannelProvider({ ...f.ctx, onActivate() {}, registerChannel(channel) {
+  let activate;
+  const provider = installChannelProvider({ ...f.ctx, onActivate(callback) { activate = callback; }, registerChannel(channel) {
     f.ctx.channels.send = (_id, message) => channel.send(message);
     return () => {};
   } }, "weixin", transport, "/weixin");
@@ -177,6 +182,11 @@ test("WeChat uses native typing and sends one chat message when tool progress re
   } };
   installBot(f.ctx);
   await f.call("PUT/settings", { enabledChannels: ["weixin:test"], allowedSenders: ["owner"] });
+  activate();
+  const status = async () => (await f.call("GET/weixin/settings")).body.channels[0];
+  for (let i = 0; i < 50 && !(await status()).lastTyping?.ticket; i++) await pause(10);
+  assert.equal((await status()).lastTyping?.ticket?.ok, true);
+  assert.deepEqual(packets.map(({ path }) => path), ["getconfig"]);
   const inbound = f.handlers.get("channel.message.received");
   const event = { platform: "weixin", channelId: "weixin:test", conversationId: "owner", senderId: "owner",
     contextToken: "fixture-context", messageId: "inbound-message" };
@@ -193,7 +203,9 @@ test("WeChat uses native typing and sends one chat message when tool progress re
   assert.equal(packets[0].body.context_token, "fixture-context");
   assert.deepEqual(packets.filter(({ path }) => path === "sendtyping").map(({ body }) =>
     [body.ilink_user_id, body.typing_ticket, body.status]), [["owner", "fixture-ticket", 1], ["owner", "fixture-ticket", 2]]);
-  assert.equal((await f.call("GET/weixin/settings")).body.channels[0].lastNativeProgress.error, "weixin_progress_empty_response");
+  assert.equal(packets.filter(({ path }) => path === "getconfig").length, 1);
+  assert.equal((await status()).lastTyping.start.ticketSource, "cache");
+  assert.equal((await status()).lastNativeProgress.error, "weixin_progress_empty_response");
 });
 
 test("missing memory degrades, and runner output captures only safe MCP metadata", async t => {
