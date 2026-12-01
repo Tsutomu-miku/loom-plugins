@@ -189,8 +189,14 @@ test("MoviePilot uses a private search reference for details, preview and approv
     }
     assert.equal(req.headers.authorization, "Bearer fixture-private-jwt");
     if (url.pathname === "/api/v1/search/title") {
-      if (url.searchParams.get("keyword") === "empty")
-        return { body: { success: false, data: [], message: "No matching resources" } };
+      switch (url.searchParams.get("keyword")) {
+        case "empty-list": return { body: { success: false, data: [], message: "No matching resources" } };
+        case "empty-null": return { body: { success: false, data: null, message: "No matches" } };
+        case "empty-omitted": return { body: { success: false } };
+        case "failure": return { body: { success: false, data: null, error: "indexer unavailable" } };
+        case "http-failure": return { status: 503 };
+        case "forbidden": return { status: 403 };
+      }
       assert.equal(url.searchParams.get("keyword"), "fixture media");
       assert.equal(url.searchParams.get("sites"), "1,2");
       return { body: { success: true, data: [{ torrent_info: { title: "Example resource", site_name: "Example site",
@@ -232,7 +238,12 @@ test("MoviePilot uses a private search reference for details, preview and approv
   assert.equal((await restarted.call("moviepilot_add_download", input)).data.downloadId, "fixture-download");
   assert.equal(downloads, 1);
   assert.doesNotMatch(JSON.stringify([search, detail, preview]), /fixture-private|tracker\.invalid/);
-  assert.deepEqual((await f.call("moviepilot_search_torrents", { connectorId, keyword: "empty" })).data.items, []);
+  for (const keyword of ["empty-list", "empty-null", "empty-omitted"]) {
+    const empty = await f.call("moviepilot_search_torrents", { connectorId, keyword });
+    assert.deepEqual(empty.data, { page: 0, items: [], count: 0, truncated: false });
+  }
+  for (const keyword of ["failure", "http-failure", "forbidden"])
+    assert.equal((await f.call("moviepilot_search_torrents", { connectorId, keyword })).summary, "operation_rejected");
   const afterExpiry = harness(t, { storage: f.storage, clock: () => Date.now() + 31 * 60_000 });
   assert.equal((await afterExpiry.call("moviepilot_torrent_details", { connectorId, resourceId })).summary, "torrent_result_expired");
 });

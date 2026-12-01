@@ -62,11 +62,23 @@ export function moviepilot(record, client, remember, { results = new Map(), cloc
   }
   async function searchTorrents({ keyword, type, page = 0, sites, limit = 10 }, signal) {
     assertion(keyword?.trim(), "invalid_torrent_keyword");
-    const { body } = await request("/search/title", { query: { keyword: keyword.trim(), mtype: type, page,
-      sites: sites?.length ? sites.join(",") : undefined }, signal, timeoutMs: 60000, responseLimit: 4 * 1024 * 1024 });
+    let body;
+    try {
+      ({ body } = await request("/search/title", { query: { keyword: keyword.trim(), mtype: type, page,
+        sites: sites?.length ? sites.join(",") : undefined }, signal, timeoutMs: 60000, responseLimit: 4 * 1024 * 1024 }));
+    } catch (error) {
+      if (["authentication_failed", "upstream_http"].includes(error.message))
+        throw new ConnectorError("operation_rejected", error.status);
+      throw error;
+    }
     const data = unwrap(body);
     const collection = Array.isArray(data) ? data : data?.items ?? data?.list ?? data?.results;
-    if (Array.isArray(collection) && collection.length === 0 && !body?.error)
+    const upstreamError = body?.error || body?.errors?.length || body?.detail ||
+      (body?.code != null && ![0, 200, "0", "200"].includes(body.code));
+    assertion(!upstreamError, "operation_rejected");
+    // The title endpoint reports no matches as a 2xx success:false envelope with optional null data.
+    const emptyEnvelope = typeof body?.success === "boolean" && body.data == null;
+    if (emptyEnvelope && collection == null || Array.isArray(collection) && collection.length === 0)
       return { page, items: [], count: 0, truncated: false };
     assertion(body?.success !== false && Array.isArray(collection), "operation_rejected");
     const at = clock();
