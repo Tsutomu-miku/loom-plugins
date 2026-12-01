@@ -36,7 +36,7 @@ export const apiCatalog = [
   { id: "statistics", name: "媒体统计", en: "Media statistics", path: api + "/dashboard/statistic" },
 ];
 
-export function moviepilot(record, client, remember) {
+export function moviepilot(record, client, remember, { results = new Map(), clock = Date.now } = {}) {
   const { apiToken, password } = record.secrets;
   const direct = client.request;
   const transport = record.config.authentication === "token" ? (path, options = {}) =>
@@ -50,11 +50,11 @@ export function moviepilot(record, client, remember) {
     }, header: jwt => ({ authorization: "Bearer " + jwt }), refreshOn: [401], remember,
   });
   const request = (path, options) => transport(api + path, options);
-  const results = new Map();
+  const adding = new Map();
   const ttl = 30 * 60_000;
   function getTorrent(resourceId) {
     const item = results.get(resourceId);
-    if (!item || item.expires <= Date.now()) {
+    if (!item || item.expires <= clock()) {
       results.delete(resourceId);
       throw new ConnectorError("torrent_result_expired");
     }
@@ -64,10 +64,14 @@ export function moviepilot(record, client, remember) {
     assertion(keyword?.trim(), "invalid_torrent_keyword");
     const { body } = await request("/search/title", { query: { keyword: keyword.trim(), mtype: type, page,
       sites: sites?.length ? sites.join(",") : undefined }, signal, timeoutMs: 60000, responseLimit: 4 * 1024 * 1024 });
-    if (body?.success === false && body.message === "未搜索到任何资源") return { page, items: [], count: 0, truncated: false };
-    assertion(body?.success !== false && Array.isArray(unwrap(body)), "operation_rejected");
-    const expires = Date.now() + ttl;
-    const candidates = rows(body).filter(row => object(row?.torrent_info) && typeof row.torrent_info.title === "string");
+    const data = unwrap(body);
+    const collection = Array.isArray(data) ? data : data?.items ?? data?.list ?? data?.results;
+    if (Array.isArray(collection) && collection.length === 0 && !body?.error)
+      return { page, items: [], count: 0, truncated: false };
+    assertion(body?.success !== false && Array.isArray(collection), "operation_rejected");
+    const at = clock();
+    const expires = at + ttl;
+    const candidates = collection.filter(row => object(row?.torrent_info) && typeof row.torrent_info.title === "string");
     const items = candidates.slice(0, limit).map(row => {
       const t = row.torrent_info;
       const id = randomUUID();
@@ -80,8 +84,9 @@ export function moviepilot(record, client, remember) {
       results.set(id, { expires, detail, torrent: t });
       return summary;
     });
-    for (const [id, item] of results) if (item.expires <= Date.now()) results.delete(id);
-    while (results.size > 250) results.delete(results.keys().next().value);
+    const retained = [...results.entries()].sort((a, b) => b[1].expires - a[1].expires);
+    for (const [index, [id, item]] of retained.entries())
+      if (item.expires <= at || index >= 250) results.delete(id);
     return { page, items, truncated: candidates.length > limit, count: candidates.length, expiresInSeconds: ttl / 1000 };
   }
   async function addDownload({ resourceId, downloader, savePath, allowUnrecognized }, signal, { dryRun } = {}) {
@@ -89,18 +94,27 @@ export function moviepilot(record, client, remember) {
     assertion(item.detail.downloadable, "torrent_download_unavailable");
     if (dryRun) return { preview: true, torrent: item.detail, downloader, savePath, allowUnrecognized: allowUnrecognized === true };
     if (item.downloaded) return item.downloaded;
-    item.adding ??= (async () => {
+    if (adding.has(resourceId)) return adding.get(resourceId);
+    if (item.pending) throw new ConnectorError("torrent_download_unconfirmed");
+    results.set(resourceId, { ...item, pending: true });
+    const attempt = (async () => {
       const { body } = await request("/download/add", { method: "POST", signal, timeoutMs: 60000, json: {
         torrent_in: item.torrent, ...(downloader && { downloader }), ...(savePath && { save_path: savePath }),
         ...(allowUnrecognized === true && { allow_unrecognized: true }),
       } });
       const data = unwrap(body);
-      if (data?.requires_confirmation) throw new ConnectorError("torrent_media_confirmation_required");
       const downloadId = number(data?.download_id) ?? string(data?.download_id, 128);
+      if (data?.requires_confirmation || body?.success === false) {
+        results.set(resourceId, item);
+        throw new ConnectorError(data?.requires_confirmation ? "torrent_media_confirmation_required" : "operation_rejected");
+      }
       assertion(body?.success === true && (typeof downloadId === "number" || Boolean(downloadId)), "operation_rejected");
-      return item.downloaded = { added: true, downloadId, resourceId, title: item.detail.title };
-    })().finally(() => { item.adding = undefined; });
-    return item.adding;
+      const downloaded = { added: true, downloadId, resourceId, title: item.detail.title };
+      results.set(resourceId, { ...item, downloaded });
+      return downloaded;
+    })().finally(() => adding.delete(resourceId));
+    adding.set(resourceId, attempt);
+    return attempt;
   }
   const subscriptions = record.config.authentication === "token" ? ["/subscribe/list", "/subscribe/"] : ["/subscribe/", "/subscribe/list"];
   async function subscriptionPage(signal, count) {
