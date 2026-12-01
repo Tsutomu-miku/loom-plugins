@@ -7,7 +7,7 @@ const qqToken = "https://bots.qq.com/app/getAppAccessToken";
 export const ilinkBase = "https://ilinkai.weixin.qq.com";
 const runIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-async function read(fetcher, url, { signal, timeout = 15000, ...options } = {}) {
+async function read(fetcher, url, { signal, timeout = 15000, structuredProgress, ...options } = {}) {
   const deadline = AbortSignal.timeout(timeout);
   let response;
   try {
@@ -17,7 +17,10 @@ async function read(fetcher, url, { signal, timeout = 15000, ...options } = {}) 
     });
     if (!response.ok) throw new DeliveryError(`HTTP ${response.status}`);
     const reader = response.body?.getReader();
-    if (!reader) return null;
+    if (!reader) {
+      if (structuredProgress) throw new DeliveryError("weixin_progress_empty_response");
+      return null;
+    }
     const decoder = new TextDecoder();
     let text = "", size = 0;
     try {
@@ -32,9 +35,16 @@ async function read(fetcher, url, { signal, timeout = 15000, ...options } = {}) 
       await reader.cancel().catch(() => {});
     }
     text += decoder.decode();
-    if (!text.trim()) return null;
+    if (!text.trim()) {
+      if (structuredProgress) throw new DeliveryError("weixin_progress_empty_response");
+      return null;
+    }
     try { return JSON.parse(text, (key, value, source) =>
-      key === "message_id" && typeof value === "number" ? (source?.source ?? String(value)) : value); } catch { return null; }
+      key === "message_id" && typeof value === "number" ? (source?.source ?? String(value)) : value); }
+    catch {
+      if (structuredProgress) throw new DeliveryError("weixin_progress_invalid_response");
+      return null;
+    }
   } catch (error) {
     if (error instanceof DeliveryError) throw error;
     throw new DeliveryError(deadline.aborted ? "timeout" : "network_error");
@@ -203,6 +213,21 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
     },
     listenQq,
     bindQq: (config, challenge, signal) => listenQq(config, undefined, signal, undefined, { challenge }),
+    async weixinTypingTicket(config, { conversationId, contextToken }, signal) {
+      const value = await ilinkPost("getconfig", config, {
+        ilink_user_id: conversationId, context_token: contextToken,
+      }, { signal, timeout: 2500 });
+      if (value?.ret !== 0 || typeof value.typing_ticket !== "string" || !value.typing_ticket) {
+        throw new DeliveryError("weixin_typing_ticket_unavailable");
+      }
+      return value.typing_ticket;
+    },
+    async weixinTyping(config, conversationId, ticket, status, signal) {
+      const value = await ilinkPost("sendtyping", config, {
+        ilink_user_id: conversationId, typing_ticket: ticket, status,
+      }, { signal, timeout: 2500 });
+      if (value?.ret || value?.errcode) throw new DeliveryError("weixin_typing_rejected");
+    },
     weixinProgress(config, message, signal) {
       const start = message.phase === "start";
       const part = { tool_name: message.name, tool_call_id: message.id };
@@ -212,15 +237,14 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
           tool_call_result_item: { ...part, status: ["completed", "failed", "blocked"].includes(message.status)
             ? message.status : "unknown" },
         }),
-      }, { signal, timeout: 2500 });
+      }, { signal, timeout: 2500, structuredProgress: true });
     },
     async deliver({ type, config: c }, message, signal) {
       const opts = { signal };
       const text = [message.title, message.markdown || message.text || message.body, message.url].filter(Boolean).join("\n");
       switch (type) {
         case "weixin-ilink":
-          return weixinItem(c, message, { type: 1, text_item: { text } },
-            message.progressNotice === true ? { ...opts, timeout: 2500 } : opts);
+          return weixinItem(c, message, { type: 1, text_item: { text } }, opts);
         case "qq-bot": {
           const [type, openid] = destination(message.conversationId, c.targetType, c.openid);
           if (!openid) throw new DeliveryError("qq_pairing_required");

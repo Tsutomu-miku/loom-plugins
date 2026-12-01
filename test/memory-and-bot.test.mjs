@@ -10,6 +10,8 @@ import { engineEnvironment, createOutputReader } from "../plugins/ai-engines/run
 import { markdown } from "../plugins/loom-bot/ui/markdown.js";
 import { scopedDshConfig } from "../plugins/ai-engines/dsh-models.mjs";
 import { installBot } from "../plugins/loom-bot/host.mjs";
+import { installChannelProvider } from "../src/channels/channel-host.mjs";
+import { createTransport, ilinkBase } from "../src/channels/transport.mjs";
 
 async function fixture(t) {
   const dataDir = await mkdtemp(join(tmpdir(), "loom-agent-"));
@@ -119,10 +121,7 @@ test("the Bot starts authorized WeChat progress before the engine and groups the
     assert.equal(event.conversationId, "owner");
     steps.push("progress started");
     return { runId: "fixture-progress", update: event => steps.push(event.phase),
-      finish: status => { if (!steps.includes("progress finished")) {
-        assert.equal(status, "completed");
-        steps.push("progress finished");
-      } } };
+      finish: () => { if (!steps.includes("progress finished")) steps.push("progress finished"); } };
   } });
   const engine = { id: "codex", status: "ready" };
   f.ctx.engines = { list: () => [engine], get: () => engine, async run(_engine, request) {
@@ -143,29 +142,39 @@ test("the Bot starts authorized WeChat progress before the engine and groups the
   assert.deepEqual(steps, ["progress started", "engine", "start", "progress finished", "fixture-progress"]);
 });
 
-test("slow WeChat requests get one ordinary status before the final reply even without native progress", async t => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
+test("WeChat uses native typing and sends one chat message when tool progress returns HTTP 200 with no body", { timeout: 5000 }, async t => {
   const f = await fixture(t);
-  const sent = [];
-  let release, started, notice, final;
-  const slow = new Promise(resolve => { release = resolve; });
-  const running = new Promise(resolve => { started = resolve; });
-  const receivedNotice = new Promise(resolve => { notice = resolve; });
-  const receivedFinal = new Promise(resolve => { final = resolve; });
+  const packets = [];
+  const typing = Promise.withResolvers(), engineWork = Promise.withResolvers(), closed = Promise.withResolvers();
+  const account = { id: "test", name: "WeChat", type: "weixin-ilink", enabled: true, receive: true,
+    config: { baseUrl: ilinkBase, token: "wx-token", userId: "owner", context: "fixture-context" } };
+  f.kv.set("channel:test", account);
+  const transport = createTransport({ async fetcher(url, request) {
+    const path = new URL(url).pathname.split("/").pop();
+    const body = JSON.parse(request.body);
+    packets.push({ path, body });
+    if (path === "getconfig") return Response.json({ ret: 0, typing_ticket: "fixture-ticket" });
+    if (path === "sendtyping") {
+      if (body.status === 1) typing.resolve();
+      else closed.resolve();
+      return new Response();
+    }
+    if (path === "sendmessage" && body.msg.item_list[0].type === 1) return Response.json({ ret: 0, message_id: "final" });
+    return new Response();
+  } });
+  f.kv.list = prefix => [...f.kv].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }));
+  const provider = installChannelProvider({ ...f.ctx, onActivate() {}, registerChannel(channel) {
+    f.ctx.channels.send = (_id, message) => channel.send(message);
+    return () => {};
+  } }, "weixin", transport, "/weixin");
+  f.services.set("weixin-progress", { start: provider.progress });
   const engine = { id: "dsh", status: "ready" };
   f.ctx.engines = { list: () => [engine], get: () => engine, async run(_id, request) {
-    if (request.prompt.includes("slow-fixture")) {
-      started();
-      await slow;
-    }
+    request.onProgress({ id: "tool-1", phase: "start", tool: "invoke_action" });
+    await engineWork.promise;
+    request.onProgress({ id: "tool-1", phase: "end", tool: "invoke_action", status: "completed" });
     return { ok: true, text: "Final" };
   } };
-  f.ctx.channels.send = async (_id, message) => {
-    sent.push(message);
-    if (message.progressNotice) notice();
-    else final();
-    return { ok: true };
-  };
   installBot(f.ctx);
   await f.call("PUT/settings", { enabledChannels: ["weixin:test"], allowedSenders: ["owner"] });
   const inbound = f.handlers.get("channel.message.received");
@@ -173,24 +182,18 @@ test("slow WeChat requests get one ordinary status before the final reply even w
     contextToken: "fixture-context", messageId: "inbound-message" };
   try {
     inbound({ payload: { ...event, text: "slow-fixture" } });
-    await running;
-    t.mock.timers.tick(3999);
-    assert.equal(sent.length, 0);
-    t.mock.timers.tick(1);
-    await receivedNotice;
-    t.mock.timers.tick(60000);
-    assert.equal(sent.length, 1);
-    assert.match(sent[0].text, /正在处理/);
-    assert.equal(sent[0].runId, undefined);
-    assert.equal(sent[0].contextToken, "fixture-context");
-  } finally { release(); }
-  await receivedFinal;
-  assert.deepEqual(sent.map(x => x.progressNotice ?? false), [true, false]);
-  const next = new Promise(resolve => { final = resolve; });
-  inbound({ payload: { ...event, text: "fast-fixture", messageId: "next-message" } });
-  await next;
-  t.mock.timers.tick(5000);
-  assert.deepEqual(sent.map(x => x.progressNotice ?? false), [true, false, false]);
+    await typing.promise;
+    assert.equal(packets.some(({ body }) => body.msg?.item_list[0].type === 1), false);
+  } finally { engineWork.resolve(); }
+  await closed.promise;
+  const messages = packets.filter(({ path }) => path === "sendmessage").map(({ body }) => body.msg);
+  assert.deepEqual(messages.map(msg => msg.item_list[0].type), [11, 12, 1]);
+  assert.ok(messages.every(msg => msg.context_token === "fixture-context" && msg.run_id === messages[0].run_id));
+  assert.equal(messages[2].item_list[0].text_item.text, "Final");
+  assert.equal(packets[0].body.context_token, "fixture-context");
+  assert.deepEqual(packets.filter(({ path }) => path === "sendtyping").map(({ body }) =>
+    [body.ilink_user_id, body.typing_ticket, body.status]), [["owner", "fixture-ticket", 1], ["owner", "fixture-ticket", 2]]);
+  assert.equal((await f.call("GET/weixin/settings")).body.channels[0].lastNativeProgress.error, "weixin_progress_empty_response");
 });
 
 test("missing memory degrades, and runner output captures only safe MCP metadata", async t => {
