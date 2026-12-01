@@ -16,6 +16,7 @@
     "build": "node scripts/build.mjs"
   },
   "devDependencies": {
+    "cron-parser": "5.10.7",
     "esbuild": "0.28.2",
     "qrcode": "1.5.4"
   }

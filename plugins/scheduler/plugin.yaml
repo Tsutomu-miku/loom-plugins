@@ -1,0 +1,16 @@
+api_version: hub-plugin/v1
+id: scheduler
+name: 定时任务
+version: 0.1.0
+description: 按时区和 Cron 自动运行 Loom 动作，保留运行历史并使用原有审批。
+tags: [automation, scheduling]
+host:
+  entry: ./host.mjs
+ui:
+  mode: module
+  dir: ./ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: scheduler.nav, label: 定时任务, group: 工作台, icon: Clock, route: /p/scheduler, order: 30 }
+    - { slot: page, id: scheduler.page, label: 定时任务, route: /p/scheduler, export: mount }
+    - { slot: command, id: scheduler.open, label: 打开定时任务, route: /p/scheduler }

@@ -31,6 +31,7 @@ https://github.com/Tsutomu-miku/loom-plugins
 | **外部服务连接器** | `plugins/connectors` | 统一连接 qBittorrent、Jellyfin、Mihomo、MoviePilot 与通用声明式 HTTP；提供全量受控只读查询与三档受控写通道，自动同步到看板与 MCP |
 | **通信渠道** | `plugins/channels` | 微信 iLink、QQ Bot / OneBot 与 Webhook 统一双向收发注册表（`ctx.channels` + `channel.message.received`） |
 | **通知中心** | `plugins/notification-center` | 网页收件箱、顶栏铃铛、分类聚合、去重与外部渠道投递规则 |
+| **定时任务** | `plugins/scheduler` | 按 Cron 和时区运行现有 Loom 动作，支持暂停、立即运行、运行记录及原有审批 |
 | **AI 执行引擎** | `plugins/ai-engines` | 统一接入主机上的 AI CLI 引擎（如 Codex / DSH），支持动态拉取模型目录、推理档位与隔离运行 |
 | **长期记忆** | `plugins/memory` | Markdown 核心记忆（`USER.md` / `MEMORY.md`）、每日情景日志与中文全文检索 |
 | **Loom Bot** | `plugins/loom-bot` | 串联 AI 引擎、长期记忆与双向渠道的连续对话机器人，通过受控 MCP 安全调用全平台能力 |

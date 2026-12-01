@@ -1,0 +1,5 @@
+{
+  "定时任务": "Scheduled jobs",
+  "打开定时任务": "Open scheduled jobs",
+  "按时区和 Cron 自动运行 Loom 动作，保留运行历史并使用原有审批。": "Schedule Loom actions by timezone and cron with execution history and existing approvals."
+}
