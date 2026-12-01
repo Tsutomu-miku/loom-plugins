@@ -9,7 +9,7 @@ const defaultSoul = locale => localized(locale,
   "Be a concise personal assistant. Match the user’s language and distinguish confirmed facts from assumptions.");
 const defaultTitle = locale => localized(locale, "新对话", "New conversation");
 const locales = value => value === "en" ? "en" : "zh-CN";
-const help = "/remember · /memory · /new · /engine <id> · /model <id> · /tools · /help";
+const help = "/remember · /memory · /new · /engine <id|default> · /model <id|default> · /tools · /help";
 const safeCode = (value, fallback) => typeof value === "string" && /^[a-z][a-z0-9_]{1,70}$/.test(value) ? value : fallback;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const idList = value => Array.isArray(value) ? [...new Set(value.filter(id => typeof id === "string" && /^[\w:@.+-]{1,160}$/.test(id)))].slice(0, 100) : [];
@@ -27,39 +27,64 @@ function openChat(directory) {
   db.exec("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, source TEXT NOT NULL, platform TEXT, channel_id TEXT, conversation_id TEXT, sender_id TEXT, sender_name TEXT, engine TEXT NOT NULL, native_id TEXT, context_after INTEGER NOT NULL DEFAULT 0, extracted_after INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE(channel_id,conversation_id))");
   db.exec("CREATE TABLE IF NOT EXISTS messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, role TEXT NOT NULL, content TEXT NOT NULL, engine TEXT, tools TEXT NOT NULL, created_at TEXT NOT NULL)");
   db.exec("CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, seq)");
-  for (const [table, column] of [["sessions", "model"], ["sessions", "locale"], ["messages", "error_code"]]) {
-    if (!db.prepare("PRAGMA table_info(" + table + ")").all().some(item => item.name === column))
-      db.exec("ALTER TABLE " + table + " ADD COLUMN " + column + " TEXT");
+  // Keep the old NOT NULL engine column readable for older plugin versions.
+  db.exec("BEGIN");
+  try {
+    for (const [table, column, type = "TEXT"] of [
+    ["sessions", "model"], ["sessions", "locale"], ["sessions", "last_engine"], ["sessions", "last_model"],
+    ["sessions", "engine_revision", "INTEGER NOT NULL DEFAULT 0"], ["sessions", "engine_override"],
+    ["messages", "error_code"], ["messages", "model"],
+    ]) {
+      if (db.prepare("PRAGMA table_info(" + table + ")").all().some(item => item.name === column)) continue;
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+      if (column === "engine_override") db.exec("UPDATE sessions SET engine_override=NULLIF(engine,''), model=NULLIF(model,'')");
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    db.close();
+    throw error;
   }
   const get = db.prepare("SELECT * FROM sessions WHERE id=?");
   const inbound = db.prepare("SELECT * FROM sessions WHERE channel_id=? AND conversation_id=?");
   const add = db.prepare("INSERT INTO sessions(id,title,source,platform,channel_id,conversation_id,sender_id,sender_name,engine,created_at,updated_at,locale,model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
-  const recent = db.prepare("SELECT seq,role,content,engine,tools,created_at,error_code FROM messages WHERE session_id=? AND seq>? ORDER BY seq DESC LIMIT ?");
-  const save = db.prepare("INSERT INTO messages(session_id,role,content,engine,tools,created_at,error_code) VALUES (?,?,?,?,?,?,?)");
-  const update = db.prepare("UPDATE sessions SET title=?, engine=?, native_id=?, context_after=?, extracted_after=?, updated_at=?, model=? WHERE id=?");
+  const recent = db.prepare("SELECT seq,role,content,engine,model,tools,created_at,error_code FROM messages WHERE session_id=? AND seq>? ORDER BY seq DESC LIMIT ?");
+  const save = db.prepare("INSERT INTO messages(session_id,role,content,engine,model,tools,created_at,error_code) VALUES (?,?,?,?,?,?,?,?)");
+  const update = db.prepare("UPDATE sessions SET title=?, engine=?, engine_override=?, native_id=?, context_after=?, extracted_after=?, updated_at=?, model=?, last_engine=?, last_model=? WHERE id=? AND engine_revision=?");
+  const resetOverrides = "UPDATE sessions SET engine='', engine_override=NULL, model=NULL, native_id=NULL, last_engine=NULL, last_model=NULL, engine_revision=engine_revision+1";
+  const readSession = row => {
+    if (!row) return undefined;
+    const { engine_override, ...session } = row;
+    return { ...session, engine: engine_override };
+  };
   return {
     close: () => db.close(),
-    get: id => get.get(id),
-    find: (channel, conversation) => inbound.get(channel, conversation),
-    create({ title, engine, model, locale, message }) {
+    get: id => readSession(get.get(id)),
+    find: (channel, conversation) => readSession(inbound.get(channel, conversation)),
+    create({ title, locale, message }) {
       const id = randomUUID(), at = iso();
       add.run(id, title || defaultTitle(locale), message ? "channel" : "web", message?.platform ?? null,
         message?.channelId ?? null, message?.conversationId ?? null, message?.senderId ?? null,
-        message?.senderName ?? null, engine, at, at, locale, model ?? null);
-      return get.get(id);
+        message?.senderName ?? null, "", at, at, locale, null);
+      return readSession(get.get(id));
     },
-    list: () => db.prepare("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 100").all(),
+    list: () => db.prepare("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 100").all().map(readSession),
     messages: (id, after = 0, limit = 100) => recent.all(id, after, limit).reverse().map(message => ({
       ...message, tools: JSON.parse(message.tools),
     })),
-    save(id, role, content, engine = null, tools = [], errorCode = null) {
+    save(id, role, content, { engine = null, model = null, tools = [], errorCode = null } = {}) {
       const at = iso();
-      const { lastInsertRowid: seq } = save.run(id, role, scrub(content), engine, JSON.stringify(tools), at, errorCode);
+      const { lastInsertRowid: seq } = save.run(id, role, scrub(content), engine, model, JSON.stringify(tools), at, errorCode);
       db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(at, id);
-      return { seq, role, content: scrub(content), engine, tools, created_at: at, error_code: errorCode };
+      return { seq, role, content: scrub(content), engine, model, tools, created_at: at, error_code: errorCode };
     },
     update(session) {
-      update.run(session.title, session.engine, session.native_id, session.context_after, session.extracted_after, iso(), session.model ?? null, session.id);
+      return update.run(session.title, session.engine ?? "", session.engine, session.native_id, session.context_after, session.extracted_after,
+        iso(), session.model || null, session.last_engine, session.last_model, session.id, session.engine_revision).changes > 0;
+    },
+    resetOverrides(scope) {
+      const condition = scope === "channels" ? " WHERE source='channel'" : "";
+      return db.prepare(resetOverrides + condition).run().changes;
     },
     remove: id => db.prepare("DELETE FROM sessions WHERE id=?").run(id).changes === 1,
   };
@@ -78,12 +103,26 @@ export function installBot(ctx) {
     const available = ctx.engines.list();
     const engine = selectedEngine(saved.engine)?.id ?? available.find(item => item.status === "ready")?.id ?? available[0]?.id ?? "";
     const legacyModel = saved[engine + "Model"];
+    const savedModel = !saved.engine || saved.engine === engine ? saved.model : undefined;
     return {
-      engine, model: saved.model ?? (typeof legacyModel === "string" ? legacyModel : ""), locale: locales(saved.locale),
+      engine, model: savedModel ?? (typeof legacyModel === "string" ? legacyModel : ""), locale: locales(saved.locale),
       autoRemember: saved.autoRemember ?? true, mcpAllowWrite: saved.mcpAllowWrite ?? ctx.config?.mcpAllowWrite ?? true,
       soul: saved.soul === defaultSoul("en") ? "" : saved.soul ?? "", enabledChannels: saved.enabledChannels ?? [], allowedSenders: saved.allowedSenders ?? [],
       allowDefault: saved.allowDefault ?? [],
     };
+  }
+  function effective(session, config) {
+    const override = session.engine && selectedEngine(session.engine);
+    const registered = override && !["unavailable", "unconfigured"].includes(override.status)
+      ? override : selectedEngine(config.engine);
+    const inherit = registered?.id === config.engine ? config.model || null : null;
+    const explicit = !session.engine || registered?.id === session.engine ? session.model || null : null;
+    return { registered, requestedModel: explicit ?? inherit };
+  }
+  function engineLabel({ registered, requestedModel }, locale) {
+    if (!registered) return localized(locale, "引擎不可用", "Engine unavailable");
+    const model = requestedModel ?? registered.defaultModel;
+    return (registered.name ?? registered.id) + (model ? " (" + model + ")" : "");
   }
   async function validateModel(engine, value) {
     if (value === "") return "";
@@ -92,6 +131,8 @@ export function installBot(ctx) {
     return value;
   }
   async function saveSettings(input) {
+    const applyToExisting = input?.applyToExisting ?? "none";
+    if (!["none", "channels", "all"].includes(applyToExisting)) throw new BotError("invalid_session_scope");
     const previous = settings(), next = { ...previous };
     if (input?.engine !== undefined && input.engine !== next.engine) {
       if (!selectedEngine(input.engine)) throw new BotError("engine_unavailable");
@@ -108,10 +149,30 @@ export function installBot(ctx) {
       if (Array.isArray(input?.[key])) next[key] = idList(input[key]);
     }
     ctx.kv.set("settings", next);
-    return next;
+    const updatedSessions = applyToExisting === "none" ? 0 : chat().resetOverrides(applyToExisting);
+    return { settings: next, updatedSessions };
   }
   const memory = () => ctx.getService("memory");
-  const publicSession = ({ native_id: _native, context_after: _after, extracted_after: _extracted, sender_id: _sender, conversation_id: _conversation, ...session }) => session;
+  function publicSession({ native_id: _native, context_after: _after, extracted_after: _extracted,
+    sender_id: _sender, conversation_id: _conversation, last_engine: _lastEngine, last_model: _lastModel,
+    engine_revision: _revision, ...session }, config = settings()) {
+    const { registered, requestedModel } = effective(session, config);
+    return { ...session, engine: session.engine || null, model: session.model || null,
+      effectiveEngine: registered?.id ?? null, effectiveModel: requestedModel ?? registered?.defaultModel ?? null };
+  }
+  function listedSessions() {
+    const config = settings();
+    return { sessions: chat().list().map(session => publicSession(session, config)), defaults: { engine: config.engine, model: config.model } };
+  }
+  function changeOverride(session, engine, model) {
+    if ((session.engine || null) === engine && (session.model || null) === model) return;
+    session.engine = engine;
+    session.model = model;
+    session.native_id = null;
+    session.last_engine = null;
+    session.last_model = null;
+    if (!chat().update(session)) throw new BotError("session_changed", 409);
+  }
   function sessionFor(id) {
     const session = typeof id === "string" && uuid.test(id) ? chat().get(id) : undefined;
     if (!session) throw new BotError("session_not_found", 404);
@@ -142,15 +203,18 @@ export function installBot(ctx) {
   function bound(items, limit) { return items.filter(Boolean).join("\n\n").slice(0, limit); }
   async function summarize(session) {
     const service = memory();
-    if (!service || !settings().autoRemember) return;
+    const config = settings();
+    if (!service || !config.autoRemember) return;
     const messages = chat().messages(session.id, Math.max(session.context_after, session.extracted_after), 100);
     if (!messages.length) return;
     const statements = messages.filter(item => item.role === "user" && !item.content.startsWith("/"))
       .map(item => item.content.slice(0, 700)).slice(-8);
     const latest = messages.at(-1).seq;
-    if (statements.length && selectedEngine(session.engine)) {
-      const outcome = await ctx.engines.run(session.engine, {
+    const { registered, requestedModel } = effective(session, config);
+    if (statements.length && registered) {
+      const outcome = await ctx.engines.run(registered.id, {
         workdir: join(ctx.dataDir, "sandbox"), sandbox: "read-only",
+        model: requestedModel || undefined,
         signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(25000)]),
         prompt: [
           "Extract only explicit lasting preferences or decisions from these user statements, in the original language.",
@@ -202,21 +266,25 @@ export function installBot(ctx) {
         const docs = await service.readCore();
         return bound([cleanDocs(docs.user), cleanDocs(docs.memory)], 2000);
       }
-      case "/engine":
-        if (!selectedEngine(value)) return "/engine " + ctx.engines.list().map(item => item.id).join(" | ");
-        if (session.engine !== value) { session.engine = value; session.model = ""; session.native_id = null; chat().update(session); }
-        return localized(session.locale, "已切换引擎 · ", "Switched engine · ") + value;
-      case "/model": {
-        const model = await validateModel(session.engine, value === "default" ? "" : value);
-        if (session.model !== model) { session.model = model; session.native_id = null; chat().update(session); }
-        return model || localized(session.locale, "使用引擎默认模型", "Using the engine default");
+      case "/engine": {
+        if (value !== "default" && !selectedEngine(value)) return "/engine default | " + ctx.engines.list().map(item => item.id).join(" | ");
+        changeOverride(session, value === "default" ? null : value, null);
+        return localized(session.locale, "已切换引擎 · ", "Switched engine · ") + engineLabel(effective(session, config), session.locale);
       }
-      case "/new":
-        await summarize(session);
-        session.native_id = null;
-        session.context_after = user.seq;
-        chat().update(session);
-        return "已开始新对话。 / Started fresh.";
+      case "/model": {
+        const { registered } = effective(session, config);
+        if (!registered) throw new BotError("engine_unavailable");
+        const model = value === "default" ? null : await validateModel(registered.id, value);
+        changeOverride(session, session.engine || null, model);
+        return engineLabel(effective(session, config), session.locale);
+      }
+      case "/new": {
+        await summarize(session).catch(() => {});
+        const current = sessionFor(session.id);
+        Object.assign(current, { engine: null, model: null, native_id: null, last_engine: null, last_model: null, context_after: user.seq });
+        chat().update(current);
+        return localized(current.locale, "已开始新对话 · ", "Started fresh · ") + engineLabel(effective(current, settings()), current.locale);
+      }
       case "/tools": {
         const tools = await catalog(config);
         return tools.map(tool => tool.id + ": " + tool.actions.map(item => item.id + " (" + item.risk + ")").join(", "))
@@ -294,27 +362,30 @@ export function installBot(ctx) {
         }
         const user = chat().save(id, "user", text);
         const reply = text.startsWith("/") ? await command(session, user, config) : null;
-        if (reply !== null) return await deliver(chat().save(id, "assistant", reply, session.engine));
-        const registered = selectedEngine(session.engine) ?? selectedEngine(config.engine);
+        if (reply !== null) return await deliver(chat().save(id, "assistant", reply));
+        const { registered, requestedModel } = effective(session, config);
+        let usedModel = null;
         let outcome = { ok: false, text: "", errorCode: "engine_unavailable" };
         if (registered) {
           if (inbound && ctx.channels.get(inbound.channelId)?.capabilities.typing) {
             announceTyping = true;
             await typing(true);
           }
-          if (session.engine !== registered.id) {
-            session.engine = registered.id;
+          let model = requestedModel;
+          if (model) {
+            try { model = await validateModel(registered.id, model); }
+            catch { model = null; }
+          }
+          usedModel = model ?? registered.defaultModel ?? null;
+          if (session.last_engine !== registered.id || session.last_model !== usedModel) {
             session.native_id = null;
-            session.model = "";
+            session.last_engine = registered.id;
+            session.last_model = usedModel;
             chat().update(session);
           }
           const bridge = registered.supportsMcp ? ctx.createMcpBridge({ allowWrite: config.mcpAllowWrite }) : undefined;
           try {
-            let model = session.model ?? config.model;
-            if (model && session.model === null) {
-              try { model = await validateModel(session.engine, model); } catch { model = ""; }
-            }
-            outcome = await ctx.engines.run(session.engine, {
+            outcome = await ctx.engines.run(registered.id, {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
               prompt: await promptFor(session, user, config), model: model || undefined, mcpBridge: bridge,
               sandbox: "read-only", signal,
@@ -331,9 +402,11 @@ export function installBot(ctx) {
           note(inbound.channelId, "engineError", errorCode);
           result = failureText(session.locale, errorCode);
         }
-        const assistant = chat().save(id, "assistant", result, session.engine, tools, errorCode);
+        const assistant = chat().save(id, "assistant", result, {
+          engine: registered?.id ?? null, model: trimmed(outcome.model, 160) || usedModel, tools, errorCode,
+        });
         if (!errorCode && chat().messages(id, Math.max(session.context_after, session.extracted_after), 16).length === 16)
-          await summarize(session).catch(() => { if (inbound) note(inbound.channelId, "memoryError", "memory_unavailable"); });
+          await summarize(sessionFor(id)).catch(() => { if (inbound) note(inbound.channelId, "memoryError", "memory_unavailable"); });
         return await deliver(assistant);
       } finally {
         await stopTyping();
@@ -343,7 +416,7 @@ export function installBot(ctx) {
   }
 
   function create(title, config, message) {
-    return chat().create({ title, engine: config.engine, model: config.model || null, locale: config.locale, message });
+    return chat().create({ title, locale: config.locale, message });
   }
 
   function failureText(locale, code) {
@@ -400,7 +473,7 @@ export function installBot(ctx) {
   });
 
   const actions = [
-    ["list_sessions", "列出近期对话", "read", {}, [], () => ({ sessions: chat().list().map(publicSession) })],
+    ["list_sessions", "列出近期对话", "read", {}, [], listedSessions],
     ["send_message", "发送对话消息", "write", {
       sessionId: { type: "string", pattern: uuid.source }, text: { type: "string", minLength: 1, maxLength: 16000 },
     }, ["text"], async (input, invocation, signal) => {
@@ -419,16 +492,15 @@ export function installBot(ctx) {
   });
 
   const routes = [
-    ["GET", "/sessions", () => ({ sessions: chat().list().map(publicSession) })],
+    ["GET", "/sessions", listedSessions],
     ["POST", "/sessions", ({ body }) => publicSession(create(trimmed(body?.title, 64), { ...settings(), locale: locales(body?.locale ?? settings().locale) }))],
     ["PATCH", "/sessions/:id/engine", ({ params, body }) => serial(params.id, async () => {
       const session = sessionFor(params.id);
-      if (!selectedEngine(body?.engine)) throw new BotError("engine_unavailable");
-      const model = await validateModel(body.engine, body.model ?? "");
-      if (session.engine !== body.engine || session.model !== model) {
-        session.engine = body.engine; session.model = model; session.native_id = null; chat().update(session);
-      }
-      return { session: publicSession(session) };
+      const config = settings(), engine = body?.engine;
+      if (engine !== null && !selectedEngine(engine)) throw new BotError("engine_unavailable");
+      const model = body.model == null || body.model === "" ? null : await validateModel(engine ?? config.engine, body.model);
+      changeOverride(session, engine, model);
+      return { session: publicSession(session, config) };
     })],
     ["GET", "/engines", () => ({ engines: ctx.engines.list() })],
     ["GET", "/engines/:id/models", async ({ params, query, signal }) => {
@@ -465,7 +537,7 @@ export function installBot(ctx) {
       return { settings: config, defaultSoul: { en: defaultSoul("en"), "zh-CN": defaultSoul("zh-CN") },
         engines: ctx.engines.list(), channels, capabilities, catalogError };
     }],
-    ["PUT", "/settings", async ({ body }) => ({ settings: await saveSettings(body) })],
+    ["PUT", "/settings", ({ body }) => saveSettings(body)],
   ];
   for (const [method, path, handler] of routes) ctx.registerRoute({ method, path, async handler(request) {
     try { return { body: await handler(request) }; }
