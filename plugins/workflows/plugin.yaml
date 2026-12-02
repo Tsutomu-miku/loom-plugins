@@ -1,0 +1,17 @@
+api_version: hub-plugin/v1
+id: workflows
+name: 工作流
+version: 0.1.0
+description: 用确定性的流程编排 Loom 动作、条件和通知。
+tags: [automation, workflows]
+skills: [skills/workflows.md]
+host:
+  entry: ./host.mjs
+ui:
+  mode: module
+  dir: ./ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: workflows.nav, label: 工作流, group: 工作台, icon: ListTodo, route: /p/workflows, order: 25 }
+    - { slot: page, id: workflows.page, label: 工作流, route: /p/workflows, export: mount }
+    - { slot: command, id: workflows.open, label: 打开工作流, route: /p/workflows }
