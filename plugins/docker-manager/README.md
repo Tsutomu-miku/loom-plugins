@@ -1,10 +1,12 @@
-# Docker 更新管理
+# Docker 管理
 
-工作台发现 Compose 和独立容器。管理员可在列表检查镜像、设置保护、单条或批量更新、查看脱敏日志、手动切回旧版。Web、CLI 和 MCP 共用 `check_updates`、`apply_update`、`rollback_previous`。两项写操作由人类管理员确认，Agent 请求进入审批队列。
+在 Loom 的 `/p/docker` 管理 Compose 和独立容器，查看镜像、卷、网络、资源采样及脱敏日志。管理员可启停或重启容器及项目，删除已停止的容器，清理未使用的卷和镜像，并继续使用代理更新和 `-prev` 回滚。Web、CLI 和 MCP 共用 Loom 动作。管理员在页面确认后执行变更，Agent 请求进入审批队列。
+
+容器删除保留挂载卷。被引用的镜像和卷、回滚镜像以及 Loom 核心容器受到 Agent 保护。Compose 视图只读取白名单内的源文件，遮盖敏感值及复杂字段。镜像概览的容量为单个镜像大小相加，共享层可能重复计算。
 
 ## 部署 Host Agent
 
-`deploy/nas-docker-agent.mjs` 是唯一需要 Docker socket 的进程。把原 Compose 文件所在目录按原绝对路径只读挂载，安装 Docker Compose 和 Crane，给工作台配置 `agent_url` 与秘密 `agent_token`。令牌通过 `NASHUB_AGENT_TOKEN_FILE` 读取，配置文件通过 `NASHUB_AGENT_CONFIG` 指定。默认监听 `127.0.0.1:3082`，容器内可用 `NASHUB_AGENT_HOST` 设置私有网络地址。
+`deploy/nas-docker-agent.mjs` 是唯一需要 Docker socket 的进程。把原 Compose 文件所在目录按原绝对路径只读挂载，安装 Docker Compose 和 Crane，给工作台配置 `agent_url` 与秘密 `agent_token`。令牌通过 `NASHUB_AGENT_TOKEN_FILE` 读取，配置文件通过 `NASHUB_AGENT_CONFIG` 指定。默认监听 `127.0.0.1:3082`，容器内可用 `NASHUB_AGENT_HOST` 设置私有网络地址。先升级 Agent 并通过 `GET /v1/capabilities` 确认 `agentVersion` 至少为 `2.2.0`，再更新 Loom 插件。
 
 ```json
 {

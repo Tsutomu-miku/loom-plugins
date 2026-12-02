@@ -1,5 +1,9 @@
+import { diagnostics } from "./diagnostics.js";
+import { icon } from "./icons.js";
+import { mb, metrics, needsAttention, percent, resourcePanel, short, stopped } from "./resources.js";
+
 const strings = {
-  title: ["Docker 更新管理", "Docker Updates"],
+  title: ["Docker 管理", "Docker"],
   compose: ["Compose", "Compose"],
   standalone: ["独立容器", "Standalone"],
   check: ["检查更新", "Check for updates"],
@@ -125,9 +129,79 @@ const strings = {
     "无法连接 NAS Docker Agent",
     "Cannot reach the NAS Docker Agent",
   ],
+  containers: ["容器", "Containers"],
+  images: ["镜像", "Images"],
+  volumes: ["存储卷", "Volumes"],
+  networks: ["网络", "Networks"],
+  overview: ["资源概览", "Resource overview"],
+  total: ["总容器", "Total"],
+  localImages: ["本地镜像", "Local images"],
+  memory: ["内存", "RAM"],
+  maintenance: ["更新与保护", "Updates and protection"],
+  proxyReady: ["代理已连通", "Proxy reachable"],
+  unavailableShort: ["状态未知", "Status unknown"],
+  loadingShort: ["读取中…", "Loading…"],
+  inUse: ["使用中", "In use"],
+  unused: ["未使用", "Unused"],
+  dangling: ["悬空", "Dangling"],
+  resourceEmpty: ["没有可显示的资源", "No resources to display"],
+  resourceUnavailable: ["暂时无法读取这类资源", "Could not load these resources"],
+  agentUpgrade: ["Docker Agent 升级后可使用此功能", "Update the Docker agent to use this feature"],
+  start: ["启动", "Start"],
+  stop: ["停止", "Stop"],
+  restart: ["重启", "Restart"],
+  delete: ["删除", "Delete"],
+  prune: ["清理悬空镜像", "Prune dangling images"],
+  composeFile: ["查看 Compose", "View Compose"],
+  composeRedacted: ["源文件的敏感字段、命令、注释和复杂值已遮盖。", "Sensitive fields, commands, comments and complex values are masked in the source."],
+  details: ["容器详情", "Container details"],
+  basic: ["基本信息", "Overview"],
+  createdAt: ["创建时间", "Created"],
+  startedAt: ["启动时间", "Started"],
+  containerId: ["容器 ID", "Container ID"],
+  restartPolicy: ["重启策略", "Restart policy"],
+  command: ["命令", "Command"],
+  entrypoint: ["入口", "Entrypoint"],
+  ports: ["端口映射", "Published ports"],
+  mounts: ["挂载", "Mounts"],
+  healthcheck: ["健康检查配置", "Health check"],
+  interval: ["间隔", "Interval"],
+  timeoutShort: ["超时", "Timeout"],
+  retries: ["重试次数", "Retries"],
+  environment: ["环境变量（已脱敏）", "Environment (redacted)"],
+  labels: ["标签", "Labels"],
+  noData: ["无", "None"],
+  follow: ["跟随刷新", "Follow"],
+  filterLog: ["筛选日志", "Filter logs"],
+  timestamps: ["时间戳", "Timestamps"],
+  lines: ["日志行数", "Log lines"],
+  copy: ["复制日志", "Copy logs"],
+  copied: ["日志已复制", "Logs copied"],
+  done: ["操作已完成", "Operation complete"],
+  stack_partial: ["部分容器操作失败", "Some containers could not be changed"],
+  stacking: ["此操作作用于 Compose 项目中现有的容器。", "This operation affects the existing containers in the Compose project."],
+  containerChange: ["确认后立即执行容器操作。", "The container operation runs after confirmation."],
+  removeContainerNote: ["删除已停止的容器，保留挂载的卷。", "Delete the stopped container and keep its volumes."],
+  removeImageNote: ["确认删除这个未被引用的镜像。", "Delete this unreferenced image."],
+  removeVolumeNote: ["卷内数据将永久删除。请确认已备份需要保留的数据。", "The volume and its data will be permanently deleted. Make sure any data you need is backed up."],
+  pruneNote: ["清理无标签且未被引用的悬空镜像。", "Remove dangling images with no tags or container references."],
+  container_must_be_stopped: ["请先停止容器", "Stop the container first"],
+  container_changed: ["容器已变更，请刷新", "The container changed. Refresh and try again."],
+  image_in_use: ["镜像正在使用", "The image is in use"],
+  rollback_image_protected: ["已保留作回滚的镜像不可删除", "The rollback image is protected"],
+  volume_in_use: ["存储卷仍被引用", "The volume is still referenced"],
+  compose_path_forbidden: ["Compose 路径不在只读白名单内", "The Compose path is outside the read-only allowlist"],
+  statusFilter: ["容器状态", "Container status"],
+  sourceFilter: ["容器来源", "Container source"],
+  allStatuses: ["全部状态", "All statuses"],
+  allSources: ["全部来源", "All sources"],
 };
 const delay = () => new Promise((resolve) => setTimeout(resolve, 650));
-const short = (id) => id?.replace(/^sha256:/, "").slice(0, 10) || "—";
+const tabs = { containers: "box", images: "layers", volumes: "disk", networks: "network" };
+
+export function mountLegacy(_root, ctx) {
+  queueMicrotask(() => ctx.navigate("/p/docker", { replace: true }));
+}
 
 export function mountPage(root, ctx) {
   const css = document.createElement("link");
@@ -148,6 +222,10 @@ export function mountPage(root, ctx) {
   let source = "all";
   let search = "";
   let dialogView;
+  let releaseDialog;
+  let tab = "containers";
+  const assets = new Map(), assetErrors = new Set(), fetching = new Set();
+  let stats = new Map(), fetchingStats = false, refreshOrder = 0;
   let loaded = false;
   let loadError;
   let disposed = false;
@@ -161,12 +239,19 @@ export function mountPage(root, ctx) {
   const button = (
     label,
     handler,
-    { disabled = false, primary = false, title } = {},
+    { disabled = false, primary = false, title, glyph, iconOnly = false } = {},
   ) => {
     const item = node("button", t(label), primary ? "lm-btn lm-btn-primary" : "lm-btn lm-btn-sm");
     item.type = "button";
     item.disabled = disabled;
     if (title) item.title = title;
+    if (glyph) item.prepend(icon(glyph));
+    if (iconOnly) {
+      item.replaceChildren(icon(glyph));
+      item.classList.add("dm-icon-button");
+      item.setAttribute("aria-label", t(label));
+      item.title = title ?? t(label);
+    }
     item.addEventListener("click", handler);
     return item;
   };
@@ -177,6 +262,9 @@ export function mountPage(root, ctx) {
   root.append(shell);
   shell.append(page, dialog);
   dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    releaseDialog?.();
+    releaseDialog = undefined;
     dialogView = undefined;
   });
   function show(title, body, controls = []) {
@@ -198,24 +286,96 @@ export function mountPage(root, ctx) {
     }
     if (!dialog.open) dialog.showModal();
   }
-  function open(view) {
+  function open(view, release) {
+    releaseDialog?.();
+    releaseDialog = release;
     dialogView = view;
     view();
   }
+  const troubleshoot = diagnostics({ ctx, t, node, button, show, open, dialog, formatError });
+  const management = () => Boolean(prefs?.capabilities?.management);
+
+  async function loadResource(name, force = false) {
+    if (!management() || fetching.has(name) || (!force && assets.has(name))) return;
+    fetching.add(name);
+    try {
+      assets.set(name, await ctx.apiFetch("/" + name));
+      assetErrors.delete(name);
+    } catch {
+      assetErrors.add(name);
+    } finally {
+      fetching.delete(name);
+      if (!disposed) render();
+    }
+  }
+  function statText(row) {
+    return "CPU " + percent(row?.cpuPercent) + " · " + t("memory") + " " + mb(row?.memUsageBytes);
+  }
+  async function loadStats() {
+    if (!management() || fetchingStats || tab !== "containers" || !rows.length) return;
+    fetchingStats = true;
+    try {
+      stats = new Map((await ctx.apiFetch("/stats")).map(row => [row.containerId, row]));
+    } catch {
+      stats.clear();
+    } finally {
+      fetchingStats = false;
+      if (!disposed) for (const el of page.querySelectorAll("[data-dm-stat]")) el.textContent = statText(stats.get(el.dataset.dmStat));
+    }
+  }
 
   async function refresh() {
+    const order = ++refreshOrder;
     try {
-      [rows, prefs] = await Promise.all([
+      const [inventory, settings] = await Promise.all([
         ctx.apiFetch("/inventory"),
         ctx.apiFetch("/settings"),
       ]);
+      if (order !== refreshOrder || disposed) return;
+      rows = inventory;
+      prefs = settings;
       loadError = undefined;
     } catch (error) {
-      loadError = error.message;
+      if (order === refreshOrder) loadError = error.message;
     } finally {
-      loaded = true;
-      render();
+      if (order === refreshOrder && !disposed) {
+        loaded = true;
+        render();
+        void loadResource("images", true);
+        if (tab !== "containers" && tab !== "images") void loadResource(tab, true);
+        void loadStats();
+      }
     }
+  }
+  function confirmManagement(action, input, subject, explanation) {
+    if (busy) return;
+    open(() => show(t("confirm") + " · " + subject, [node("p", explanation)], [
+      button("cancel", () => dialog.close()),
+      button("confirm", async () => {
+        if (busy) return;
+        dialog.close();
+        busy = action;
+        render();
+        try {
+          let run = await ctx.invokeAction("docker-manager." + action, input, false, true);
+          while (!disposed && ["queued", "running"].includes(run.status)) {
+            await delay();
+            run = await ctx.getRun(run.run_id);
+          }
+          if (disposed) return;
+          const result = run.result;
+          const failed = result?.data?.items?.filter(item => !item.ok).map(item => item.containerName).join(", ");
+          const label = run.status === "pending_approval" ? t("approval") :
+            result?.ok ? t("done") : formatError(result?.summary);
+          ctx.toast(label + (failed ? " · " + failed : ""));
+        } catch (error) {
+          if (!disposed) ctx.toast(formatError(error.message));
+        } finally {
+          busy = undefined;
+          if (!disposed) await refresh();
+        }
+      }, { primary: true }),
+    ]));
   }
   function checked(row) {
     const check = lookup.get(row.targetKey);
@@ -456,47 +616,6 @@ export function mountPage(root, ctx) {
       );
     });
   }
-  function showLogs(row) {
-    let payload;
-    let failure;
-    const renderLogs = () => {
-      const body = [];
-      if (payload) {
-        const fields = [
-          t(payload.state),
-          payload.healthStatus && t(payload.healthStatus),
-          t("exit") + " " + (payload.exitCode ?? "—"),
-          t("restarts") + " " + payload.restartCount,
-          payload.oomKilled && t("oom"),
-        ].filter(Boolean);
-        body.push(
-          node("p", fields.join(" · ")),
-          node("pre", payload.lines.join("\n") || t("noLogs"), "dm-log"),
-        );
-        if (payload.healthLog.length)
-          body.push(
-            node("h3", t("healthlog")),
-            node("pre", payload.healthLog.join("\n"), "dm-log"),
-          );
-      } else
-        body.push(node("p", failure ? formatError(failure) : t("loading")));
-      show(t("logs") + " · " + row.containerName, body, [
-        button("reload", fetchLogs),
-      ]);
-    };
-    const fetchLogs = async () => {
-      try {
-        payload = await ctx.apiFetch(
-          "/logs?" + new URLSearchParams({ target: row.targetKey }),
-        );
-      } catch (error) {
-        failure = error.message;
-      }
-      if (dialogView === renderLogs && dialog.open) renderLogs();
-    };
-    open(renderLogs);
-    void fetchLogs();
-  }
   function stateOf(row) {
     return (
       jobs.get(row.targetKey)?.phase ??
@@ -515,23 +634,25 @@ export function mountPage(root, ctx) {
           .includes(search.trim().toLowerCase())) &&
       (statusFilter === "all" ||
         (statusFilter === "guarded" && protectedTarget(row)) ||
+        (statusFilter === "running" && row.state === "running") ||
+        (statusFilter === "exited" && stopped(row)) ||
         (statusFilter === "attention" &&
           (["error", "failed", "check_logs", "starting"].includes(state) ||
-            row.healthStatus === "unhealthy")) ||
+            needsAttention(row))) ||
         state === statusFilter)
     );
   }
   function badge(id) {
-    const tone = ["updated", "restored", "running", "healthy"].includes(id) ? "is-ok"
-      : ["starting", "update_available", "locked"].includes(id) ? "is-warn"
+    const tone = ["updated", "restored", "running", "healthy", "inUse"].includes(id) ? "is-ok"
+      : ["starting", "update_available", "locked", "dangling"].includes(id) ? "is-warn"
       : ["check_logs", "error", "failed", "unhealthy"].includes(id) ? "is-danger" : "";
     return node("span", t(id), "lm-badge " + tone);
   }
-  function filter(labels, value, onChange) {
+  function filter(name, labels, value, onChange) {
     const select = node("select", undefined, "lm-select dm-filter");
-    select.setAttribute("aria-label", t(labels[0]));
+    select.setAttribute("aria-label", t(name));
     for (const label of labels) {
-      const option = node("option", t(label));
+      const option = node("option", t(label === "all" ? (name === "statusFilter" ? "allStatuses" : "allSources") : label));
       option.value = label;
       select.append(option);
     }
@@ -543,12 +664,12 @@ export function mountPage(root, ctx) {
     return select;
   }
 
-  function tableRow(row) {
+  function containerRow(row) {
     const result = jobs.get(row.targetKey);
     const state = stateOf(row);
-    const tr = node("tr");
+    const tr = node("article", undefined, "dm-container-row");
     tr.dataset.target = row.targetKey;
-    const pick = node("td");
+    const pick = node("div", undefined, "dm-pick");
     const box = node("input");
     box.type = "checkbox";
     box.setAttribute("aria-label", t("select") + " " + row.containerName);
@@ -562,37 +683,45 @@ export function mountPage(root, ctx) {
     const pickLabel = node("label", undefined, "lm-check");
     pickLabel.append(box);
     pick.append(pickLabel);
-    const container = node("td");
-    container.append(
-      node("strong", row.containerName),
-      node("div", undefined, "dm-secondary"),
-    );
-    const sub = container.lastChild;
-    sub.append(badge(row.sourceType), badge(row.state));
-    if (row.healthStatus && row.healthStatus !== "starting")
-      sub.append(badge(row.healthStatus));
-    const image = node("td");
+    const container = node("div", undefined, "dm-container-name");
+    const name = node("div", undefined, "dm-line");
+    const stateTone = needsAttention(row) ? "danger" : row.state === "running" ? "ok" : "muted";
+    const status = node("span", undefined, "dm-dot is-" + stateTone);
+    status.setAttribute("role", "img");
+    status.setAttribute("aria-label", t(row.state));
+    status.title = t(row.state);
+    const label = node("strong", row.containerName);
+    label.title = row.containerName;
+    name.append(status, label);
+    const sub = node("div", undefined, "dm-line");
+    if (row.healthStatus) sub.append(badge(row.healthStatus));
+    else sub.append(badge(row.state));
+    const ports = [...new Set(row.ports ?? [])];
+    if (ports.length) {
+      const value = node("span", ports.slice(0, 3).map(port => ":" + port).join(" ") +
+        (ports.length > 3 ? " +" + (ports.length - 3) : ""), "dm-tag dm-port");
+      value.title = ports.join(", ");
+      sub.append(value);
+    }
+    container.append(name, sub);
+    const image = node("div", undefined, "dm-container-image");
     const tag = node("code", row.image);
     tag.title = row.image;
     const version = checked(row)?.targetImageId;
     image.append(
       tag,
-      node(
-        "small",
-        short(row.imageId) +
-          (version && version !== row.imageId ? " → " + short(version) : ""),
-        "dm-muted",
-      ),
+      node("small", short(row.imageId) +
+        (version && version !== row.imageId ? " → " + short(version) : ""), "dm-muted"),
     );
     if (row.canRollback)
       image.append(
         node(
           "small",
           t("previous") + " " + short(row.previousVersion),
-          "lm-banner is-error",
+          "dm-muted dm-previous",
         ),
       );
-    const progress = node("td");
+    const progress = node("div", undefined, "dm-container-progress");
     progress.append(badge(state));
     const error =
       result?.error ?? checked(row)?.errorCode ?? row.lastUpdate?.error;
@@ -611,9 +740,15 @@ export function mountPage(root, ctx) {
           disabled: Boolean(busy),
         }),
       );
-    const permission = node("td");
+    const usage = node("small", row.state === "running" ? statText(stats.get(row.containerId)) : "—", "dm-container-usage");
+    if (row.state === "running") usage.dataset.dmStat = row.containerId;
+    const permission = node("div", undefined, "dm-container-permission");
     if (row.selfLocked) {
-      permission.append(badge("locked"));
+      const lock = node("span", undefined, "dm-static-lock");
+      lock.setAttribute("aria-label", t("locked"));
+      lock.setAttribute("role", "img");
+      lock.append(icon("lock"));
+      permission.append(lock);
       permission.title = t("selfLock");
     } else {
       const toggle = button(
@@ -634,23 +769,43 @@ export function mountPage(root, ctx) {
       );
       permission.append(toggle);
     }
-    const operations = node("td");
-    const buttons = node("div", undefined, "lm-actions");
-    buttons.append(
-      button("update", () => confirmChange("apply_update", [row]), {
-        disabled: !actionable(row) || Boolean(busy),
-      }),
-      button("logs", () => showLogs(row)),
-    );
+    const buttons = node("div", undefined, "dm-container-actions");
+    const operation = stopped(row) ? "start" : "stop";
+    const identified = { targetKey: row.targetKey, containerId: row.containerId };
+    const locked = row.selfLocked || row.restoreOnly || Boolean(busy);
+    if (management()) {
+      const lifecycle = (action, glyph, disabled) => button(action, () =>
+        confirmManagement("container_lifecycle", { ...identified, operation: action },
+          t(action) + " · " + row.containerName, t("containerChange")), { glyph, iconOnly: true, disabled });
+      buttons.append(
+        lifecycle(operation, operation === "start" ? "play" : "stop", locked || (operation !== "start" && protectedTarget(row))),
+        lifecycle("restart", "refresh", locked || protectedTarget(row)),
+      );
+    }
+    buttons.append(button("logs", () => troubleshoot.logs(row), { glyph: "logs", iconOnly: true }));
+    if (management()) buttons.append(button("details", () => troubleshoot.details(row), { glyph: "info", iconOnly: true }));
+    buttons.append(button("update", () => confirmChange("apply_update", [row]), {
+      disabled: !actionable(row) || Boolean(busy), glyph: "download", iconOnly: true,
+    }));
     if (row.canRollback)
       buttons.append(
         button("rollback", () => confirmChange("rollback_previous", [row]), {
-          disabled: protectedTarget(row) || Boolean(busy),
+          disabled: protectedTarget(row) || Boolean(busy), glyph: "rollback", iconOnly: true,
         }),
       );
-    operations.append(buttons);
-    tr.append(pick, container, image, progress, permission, operations);
+    if (management() && stopped(row) && !row.selfLocked && !row.restoreOnly) buttons.append(button("delete", () =>
+      confirmManagement("remove_container", identified, row.containerName, t("removeContainerNote")),
+      { glyph: "delete", iconOnly: true, disabled: protectedTarget(row) || Boolean(busy) }));
+    tr.append(pick, container, image, progress, usage, permission, buttons);
     return tr;
+  }
+
+  function switchTab(next, focus = false) {
+    tab = next;
+    render();
+    if (focus) page.querySelector("#dm-tab-" + next)?.focus();
+    if (next === "containers") void loadStats();
+    else void loadResource(next);
   }
 
   function render() {
@@ -659,7 +814,28 @@ export function mountPage(root, ctx) {
       document.activeElement?.classList.contains("dm-search");
     const cursor = activeSearch ? document.activeElement.selectionStart : null;
     const head = node("header", undefined, "lm-page-head");
-    const controls = node("div", undefined, "lm-actions");
+    const toolbar = node("div", undefined, "dm-nav-row");
+    const navigation = node("div", undefined, "lm-segmented dm-tabs");
+    navigation.setAttribute("role", "tablist");
+    navigation.setAttribute("aria-label", t("title"));
+    const keys = Object.keys(tabs);
+    for (const [key, glyph] of Object.entries(tabs)) {
+      const option = button(key, () => switchTab(key, true), { glyph });
+      option.id = "dm-tab-" + key;
+      option.tabIndex = key === tab ? 0 : -1;
+      option.setAttribute("role", "tab");
+      option.setAttribute("aria-selected", String(key === tab));
+      option.setAttribute("aria-pressed", String(key === tab));
+      option.setAttribute("aria-controls", "dm-panel");
+      option.addEventListener("keydown", event => {
+        const index = keys.indexOf(key);
+        const next = { ArrowLeft: keys[(index + keys.length - 1) % keys.length],
+          ArrowRight: keys[(index + 1) % keys.length], Home: keys[0], End: keys.at(-1) }[event.key];
+        if (next) { event.preventDefault(); switchTab(next, true); }
+      });
+      navigation.append(option);
+    }
+    const controls = node("div", undefined, "lm-actions dm-tools");
     const bulk = availableRows();
     const batch = button("batch", () => confirmChange("apply_update", bulk), {
       disabled: !bulk.length || Boolean(busy),
@@ -667,14 +843,29 @@ export function mountPage(root, ctx) {
     batch.textContent += " (" + bulk.length + ")";
     controls.append(
       button("check", () => void operate("check_updates", []), {
-        primary: true,
+        primary: true, glyph: "refresh",
         disabled: !rows.length || Boolean(busy),
       }),
       batch,
-      button("settings", openSettings, { disabled: !prefs || Boolean(busy) }),
-      button("reload", () => void refresh(), { disabled: Boolean(busy) }),
+      button("settings", openSettings, { disabled: !prefs || Boolean(busy), glyph: "settings" }),
+      button("reload", () => void refresh(), { disabled: Boolean(busy), glyph: "refresh" }),
     );
-    head.append(node("h1", t("title"), "lm-title"), controls);
+    head.append(node("h1", t("title"), "lm-title"));
+    toolbar.append(navigation, controls);
+    const panel = node("section", undefined, "dm-panel");
+    panel.id = "dm-panel";
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", "dm-tab-" + tab);
+    const focusTab = page.contains(document.activeElement) && document.activeElement.getAttribute("role") === "tab";
+    page.replaceChildren(head, metrics({ t, node, rows, images: assets.get("images"), prefs,
+      actionable: row => checked(row)?.status === "update_available", protectedTarget }), toolbar, panel);
+    if (focusTab) page.querySelector("#dm-tab-" + tab)?.focus({ preventScroll: true });
+    if (tab !== "containers") {
+      panel.append(resourcePanel(tab, assets.get(tab), assetErrors.has(tab), {
+        t, node, button, badge, confirm: confirmManagement, reload: () => void loadResource(tab, true), busy: Boolean(busy), management: management(),
+      }));
+      return;
+    }
     const filters = node("div", undefined, "dm-filters");
     const input = node("input", undefined, "lm-input dm-search");
     input.type = "search";
@@ -688,28 +879,28 @@ export function mountPage(root, ctx) {
     filters.append(
       input,
       filter(
-        ["all", "update_available", "attention", "guarded"],
+        "statusFilter", ["all", "running", "exited", "attention", "update_available", "guarded"],
         statusFilter,
         (item) => {
           statusFilter = item;
         },
       ),
-      filter(["all", "compose", "standalone"], source, (item) => {
+      filter("sourceFilter", ["all", "compose", "standalone"], source, (item) => {
         source = item;
       }),
     );
-    page.replaceChildren(head, filters);
+    panel.append(filters);
     if (busy === "check_updates")
-      page.append(node("p", t("loading"), "lm-banner is-info"));
+      panel.append(node("p", t("loading"), "lm-banner is-info"));
     if (loadError)
-      page.append(
+      panel.append(
         node(
           "p",
           t("unavailable") + " · " + formatError(loadError),
           "dm-muted",
         ),
       );
-    if (!loaded && !loadError) page.append(node("p", t("loading"), "lm-banner is-info"));
+    if (!loaded && !loadError) panel.append(node("p", t("loading"), "lm-banner is-info"));
     if (activeSearch) {
       input.focus();
       try {
@@ -726,7 +917,7 @@ export function mountPage(root, ctx) {
           a.containerName.localeCompare(b.containerName),
       );
     if (loaded && !loadError && !visible.length)
-      page.append(node("p", t("empty"), "lm-empty"));
+      panel.append(node("p", t("empty"), "lm-empty"));
     const groups = new Map();
     for (const row of visible) {
       const group = row.sourceType === "compose" ? row.stack : null;
@@ -735,41 +926,31 @@ export function mountPage(root, ctx) {
     }
     for (const [group, members] of groups) {
       const section = node("section", undefined, "dm-group");
-      const heading = node(
-        "h2",
-        group ? t("compose") + " · " + group : t("standalone"),
-        "lm-card-head",
-      );
-      const table = node("table", undefined, "lm-table dm-grid");
-      const widths = node("colgroup");
-      for (const token of [
-        "pick",
-        "name",
-        "image",
-        "state",
-        "protect",
-        "actions",
-      ])
-        widths.append(node("col", undefined, "dm-col-" + token));
-      const header = node("thead");
-      const line = node("tr");
-      for (const label of [
-        "",
-        "name",
-        "image",
-        "status",
-        "protection",
-        "actions",
-      ])
-        line.append(node("th", label ? t(label) : ""));
-      header.append(line);
-      const body = node("tbody");
-      body.append(...members.map(tableRow));
-      table.append(widths, header, body);
-      const scroller = node("div", undefined, "lm-table-wrap");
-      scroller.append(table);
-      section.append(heading, scroller);
-      page.append(section);
+      const groupHead = node("header", undefined, "dm-group-head");
+      const heading = node("h2");
+      const all = group ? rows.filter(row => row.stack === group) : rows.filter(row => row.sourceType === "standalone");
+      const count = all.filter(row => row.state === "running").length;
+      heading.append(icon(group ? "layers" : "box"), node("span", group ?? t("standalone")),
+        node("small", count + "/" + all.length + " " + t("running"), "dm-group-count"));
+      groupHead.append(heading);
+      if (group && management()) {
+        const commands = node("div", undefined, "dm-stack-actions");
+        const guarded = all.some(protectedTarget);
+        commands.append(button("composeFile", () => troubleshoot.compose(group), { glyph: "file" }));
+        for (const [operation, glyph] of [["start", "play"], ["stop", "stop"], ["restart", "refresh"]]) {
+          commands.append(button(operation, () => confirmManagement("stack_lifecycle", { stack: group, operation },
+            t(operation) + " · " + group, t("stacking")), {
+            glyph, iconOnly: operation !== "restart",
+            disabled: Boolean(busy) || (operation === "start" ? all.every(row => !stopped(row) || row.selfLocked) : guarded),
+            title: guarded && operation !== "start" ? t("service_protected") : undefined,
+          }));
+        }
+        groupHead.append(commands);
+      }
+      const list = node("div", undefined, "dm-container-list");
+      list.append(...members.map(containerRow));
+      section.append(groupHead, list);
+      panel.append(section);
     }
   }
 
@@ -780,8 +961,11 @@ export function mountPage(root, ctx) {
   });
   render();
   void refresh();
+  const timer = setInterval(loadStats, 5000);
   return () => {
     disposed = true;
+    releaseDialog?.();
+    clearInterval(timer);
     unsubscribe?.();
     css.remove();
     root.replaceChildren();
