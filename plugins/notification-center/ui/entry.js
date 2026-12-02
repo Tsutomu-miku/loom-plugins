@@ -29,12 +29,13 @@ const copy = {
   quietHelp:["静默时段内只发送错误通知到外部渠道。收件箱继续记录所有通知。","During quiet hours, only errors reach external channels. The inbox continues to record every notification."],
   save:["保存规则","Save rules"], saved:["规则已保存","Rules saved"], settingsFailure:["无法保存规则，请检查输入。","Could not save rules. Check your inputs."],
   media:["影音","Media"], weixinApproval:["微信快捷审批","Weixin approvals"],
-  weixinPair:["生成绑定短码","Generate pairing code"], weixinUnpair:["解除审批绑定","Revoke approval pairing"],
-  weixinRefresh:["刷新绑定状态","Refresh pairing status"], weixinPaired:["已绑定","Paired"], weixinUnpaired:["未绑定","Unpaired"],
-  weixinInstruction:["从该微信渠道的已登录私聊发送绑定命令，5 分钟内有效。","Send the pairing command from this channel's signed-in private chat within five minutes."],
-  weixinBatchHelp:["单个批次可直接回复「同意」或「拒绝」。多个批次请附上微信消息中的 4 位批次码；可再加序号处理指定项。",
-    "Reply “approve” or “reject” for a single batch. With several batches, add the four-digit code from the message and any item numbers."],
-  weixinMissing:["请先在通信渠道登录微信、绑定私聊并开启接收。","Sign in to Weixin in Channels, pair the private chat and enable receiving."],
+  weixinEnable:["开启微信审批","Enable Weixin approvals"], weixinDisable:["关闭微信审批","Disable Weixin approvals"],
+  weixinEnabled:["已开启","Enabled"], weixinDisabled:["已关闭","Disabled"],
+  weixinChannel:["个人微信渠道","Personal Weixin channel"],
+  weixinChanged:["请重新选择就绪的个人微信渠道并开启。","Select a ready personal Weixin channel and enable approvals again."],
+  weixinBatchHelp:["已开启，可在微信发送 /approvals 随时查看，并用 /approve 或 /reject 审批。",
+    "Enabled. Send /approvals in Weixin to see the queue, then use /approve or /reject."],
+  weixinMissing:["请先在通信渠道扫码登录微信并开启接收。","Sign in to Weixin by QR code in Channels and enable receiving."],
   weixinUnsupported:["当前 Loom 内核尚未启用微信审批。","This Loom version does not support Weixin approvals."],
 };
 const signalName = "loom:notification-center-changed";
@@ -175,8 +176,9 @@ export function mountPage(container,sdk) {
   const root=document.createElement("section");
   root.className="lm-page nc-page";
   container.append(root);
-  let tab="inbox", state="unread", category="", level="", inbox, preferences, draft, error="", loading=false, requestVersion=0;
-  let approvalStatus, pairing, approvalBusy=false;
+  let tab=globalThis.location?.search && new URLSearchParams(location.search).get("tab")==="rules"?"rules":"inbox";
+  let state="unread", category="", level="", inbox, preferences, draft, error="", loading=false, requestVersion=0;
+  let approvalStatus, approvalBusy=false;
   let disposeHooks;
   const expanded=new Set();
   const channels=()=>preferences?.channels.filter(channel=>channel.capabilities.send)??[];
@@ -249,14 +251,13 @@ export function mountPage(container,sdk) {
       <input class="lm-input" type="number" data-pref="cooldown" min="0" max="3600" value="${draft.cooldown}" required></label></div>
       <p class="lm-help">${escape(t("quietHelp"))}</p></section>
       <div class="lm-actions"><button class="lm-btn lm-btn-primary" type="submit">${escape(t("save"))}</button></div></form>` + (approvalStatus ? `<section class="lm-card">
-      <header class="lm-card-head"><h2>${escape(t("weixinApproval"))}</h2>${badge(t(approvalStatus.paired?"weixinPaired":"weixinUnpaired"),approvalStatus.paired?"is-ok":"")}</header>
-      ${approvalStatus.batchSupported ? `<p class="lm-help">${escape(t("weixinBatchHelp"))}</p>` : ""}
-      ${approvalStatus.channels.length ? `<div class="lm-actions"><select data-weixin-channel class="lm-select" aria-label="${escape(t("choose"))}">
-        ${approvalStatus.channels.map(channel=>`<option value="${escape(channel.id)}">${escape(channel.name)}</option>`).join("")}</select>
-        ${button(t("weixinPair"),`data-weixin-pair ${approvalBusy?"disabled":""}`)}${button(t("weixinRefresh"),"data-weixin-refresh")}</div>`
+      <header class="lm-card-head" id="weixin-approvals"><h2>${escape(t("weixinApproval"))}</h2>${badge(t(approvalStatus.channelReady?"weixinEnabled":"weixinDisabled"),approvalStatus.channelReady?"is-ok":"")}</header>
+      ${approvalStatus.channelReady ? `<p class="lm-help">${escape(t("weixinBatchHelp"))}</p>` : approvalStatus.enabled ? `<p class="lm-help">${escape(t("weixinChanged"))}</p>` : ""}
+      ${approvalStatus.channels.length ? `<div class="lm-actions"><select data-weixin-channel class="lm-select" aria-label="${escape(t("weixinChannel"))}" ${approvalStatus.channelReady||approvalBusy?"disabled":""}>
+        ${approvalStatus.channels.map(channel=>`<option value="${escape(channel.id)}" ${channel.id===approvalStatus.channelId?"selected":""}>${escape(channel.name)}</option>`).join("")}</select>
+        ${!approvalStatus.channelReady ? button(t("weixinEnable"),`data-weixin-enable ${approvalBusy?"disabled":""}`,"lm-btn-primary") : ""}</div>`
         : `<p class="lm-help">${escape(t(approvalStatus.supported?"weixinMissing":"weixinUnsupported"))}</p>`}
-      ${pairing && Date.now()<pairing.expiresAt ? `<p role="status">${escape(t("weixinInstruction"))}<br><code>${escape(pairing.command)}</code></p>`:""}
-      ${approvalStatus.paired ? button(t("weixinUnpair"),`data-weixin-unpair ${approvalBusy?"disabled":""}`) : ""}</section>` : "");
+      ${approvalStatus.enabled ? button(t("weixinDisable"),`data-weixin-disable ${approvalBusy?"disabled":""}`) : ""}</section>` : "");
   }
   function render(){
     if(sdk.signal.aborted)return;
@@ -288,7 +289,6 @@ export function mountPage(container,sdk) {
         if(current!==requestVersion||sdk.signal.aborted)return;
         const unchanged=preferences&&JSON.stringify(preferences.channels)===JSON.stringify(next.channels)&&JSON.stringify(approvalStatus)===JSON.stringify(approval);
         approvalStatus=approval;
-        if(approval?.paired && !approval.pairingExpiresAt) pairing=undefined;
         preferences=next;
         draft??={ ...structuredClone(next.settings), quietZone: next.settings.quietZone ?? (next.settings.quietStart && next.settings.quietEnd ? "UTC" : localZone) };
         if(unchanged&&!force&&!error)return;
@@ -318,13 +318,11 @@ export function mountPage(container,sdk) {
     else if(action.state){state=action.state;render();void refresh({force:true});}
     else if("manage" in action)sdk.navigate("/plugins");
     else if("retry" in action)void refresh({force:true});
-    else if("weixinRefresh" in action)void refresh({force:true});
-    else if(("weixinPair" in action||"weixinUnpair" in action)&&!approvalBusy) {
-      const pairingRequest="weixinPair" in action, channelId=root.querySelector("[data-weixin-channel]")?.value;
+    else if(("weixinEnable" in action||"weixinDisable" in action)&&!approvalBusy) {
+      const enabled="weixinEnable" in action, channelId=root.querySelector("[data-weixin-channel]")?.value;
       approvalBusy=true;render();
-      void (pairingRequest ? request(sdk,"weixin-approvals/pair","POST",{channelId}) :
-        request(sdk,"weixin-approvals","DELETE"))
-        .then(result=>{pairing=pairingRequest?result:undefined;return refresh({force:true});})
+      void request(sdk,"weixin-approvals","PUT",{enabled,channelId})
+        .then(result=>{approvalStatus=result;return refresh({force:true});})
         .catch(()=>{error="failure";}).finally(()=>{approvalBusy=false;render();});
     }
     else if("test" in action)void mutate(node,"test","POST",{});

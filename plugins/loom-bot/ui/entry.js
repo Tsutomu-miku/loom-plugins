@@ -17,6 +17,8 @@ const words = {
   user: ["你", "You"], web: ["网页", "Web"], weixin: ["微信", "WeChat"], qq: ["QQ", "QQ"],
   tool: ["Loom 调用", "Loom calls"], approval: ["待人工审批", "Pending human approval"], approvals: ["打开审批队列", "Open approvals"],
   copy: ["复制", "Copy"], copied: ["已复制", "Copied"], copyFailed: ["复制失败", "Could not copy"],
+  weixinApproval: ["微信快捷审批", "Weixin approvals"], weixinEnabled: ["已开启", "Enabled"], weixinDisabled: ["已关闭", "Disabled"],
+  weixinSettings: ["管理微信审批", "Manage Weixin approvals"],
   save: ["保存设置", "Save settings"], saved: ["已保存", "Saved"], soul: ["人设", "Persona"],
   reset: ["恢复默认人设", "Restore default persona"], commands: ["快捷指令", "Commands"],
   channels: ["双向渠道接管", "Inbound channels"], none: ["暂无可接管的渠道。", "No inbound channels are available."],
@@ -70,21 +72,20 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 const options = (items, value) => items.map(item =>
   '<option value="' + escape(item.id) + '"' + (value === item.id ? " selected" : "") + '>' + escape(item.name) + '</option>').join("");
 
-async function copyCode(code) {
-  try { await navigator.clipboard.writeText(code.textContent); return true; }
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
   catch {
-    const selection = window.getSelection();
-    if (!selection) return false;
-    const previous = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange());
-    const range = document.createRange();
-    range.selectNodeContents(code);
-    selection.removeAllRanges();
-    selection.addRange(range);
+    const previous = document.activeElement, buffer = document.createElement("textarea");
+    buffer.value = text;
+    buffer.readOnly = true;
+    buffer.className = "loom-bot-copy-buffer";
+    document.body.append(buffer);
+    buffer.select();
     try { return document.execCommand("copy"); }
     catch { return false; }
     finally {
-      selection.removeAllRanges();
-      for (const item of previous) selection.addRange(item);
+      buffer.remove();
+      previous?.focus();
     }
   }
 }
@@ -174,10 +175,24 @@ export function mount(container, sdk) {
       const label = escape(tool.action ?? tool.tool);
       return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ? t(tool.status) : tool.tool) + '</span></div>';
     });
+    const copyCommands = new Map();
+    for (const tool of pending) {
+      const item = thread.approvalCodes?.[tool.runId];
+      if (!item) continue;
+      const group = copyCommands.get(item.code) ?? { numbers: [], pendingCount: item.pendingCount };
+      group.numbers.push(item.number);
+      copyCommands.set(item.code, group);
+    }
+    const copyButtons = [...copyCommands].map(([code, { numbers, pendingCount }]) => {
+      // On a shared batch, copy an item-scoped command for this card.
+      const command = "/approve " + code + (numbers.length < pendingCount ? " " + numbers.sort((a, b) => a - b).join(" ") : "");
+      return btn(t("copy") + " " + command, 'data-copy-approval="' + escape(command) + '" aria-live="polite"', "lm-btn-sm");
+    });
     const approvalCard = pending.length ? '<section class="loom-bot-approval"><header><strong>' + h("approval") + ' · ' +
       pending.length + '</strong><a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a></header><ul>' +
       pending.map(tool => '<li><span>' + escape(tool.actionLabel ?? tool.action ?? tool.tool) + '</span><code>…' +
-        escape(tool.runId.slice(-8)) + '</code></li>').join("") + '</ul></section>' : "";
+        escape(tool.runId.slice(-8)) + '</code></li>').join("") + '</ul>' +
+      (copyButtons.length ? '<div class="lm-actions">' + copyButtons.join("") + '</div>' : "") + '</section>' : "";
     const tools = toolTags.length ? '<details class="loom-bot-tools"><summary>' + h("tool") + ' · ' + toolTags.length + '</summary>' + toolTags.join("") + '</details>' : "";
     return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") +
       '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
@@ -224,14 +239,20 @@ export function mount(container, sdk) {
       '</h2></div><textarea class="lm-textarea loom-bot-wide" aria-label="' + h("soul") + '" name="soul" maxlength="6000" rows="7">' +
       escape(data.soul || settingsData.defaultSoul[sdk.locale]) + '</textarea><div class="lm-actions loom-bot-form-actions"><button class="lm-btn lm-btn-primary">' + h("save") +
       '</button>' + btn("reset", "data-reset") + '</div></form><section class="lm-card"><div class="lm-card-head"><h2>' + h("commands") +
-      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help"]
+      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help",
+        "/approvals", "/approve", "/reject"]
         .map(command => '<code class="lm-badge">' + escape(command) + '</code>').join("") + '</div></section>';
     const toggle = (name, label, state) => '<label class="lm-check"><input type="checkbox" name="' + name + '"' + checked(state) + '> ' + h(label) + '</label>';
     const channelPath = channel => /^[-a-z0-9]+$/.test(channel.pluginId) ? "/p/" + channel.pluginId : "/p/channels";
     const channelInfo = channel => {
       const details = channel.diagnostics ?? {};
       const items = ["received", "denied", "reply", "engineError", "sendError", "memoryError"].filter(key => details[key]);
+      const approval = settingsData.weixinApprovals;
+      const enabled = approval?.channelReady && approval.channelId === channel.id;
       return '<p class="lm-help">' + h(channel.receiveEnabled ? "receiveActive" : "receiveOff") + '</p>' +
+        (channel.platform === "weixin" ? '<p class="lm-help">' + h("weixinApproval") + ' · ' +
+          h(enabled ? "weixinEnabled" : "weixinDisabled") + ' <a href="/p/notification-center?tab=rules#weixin-approvals">' +
+          h("weixinSettings") + '</a></p>' : "") +
         (!channel.receiveEnabled ? '<div class="lm-banner is-warn"><a href="' + channelPath(channel) + '">' + h("openChannels") + '</a></div>' : "") +
         (items.length ? '<dl class="loom-bot-diagnostics">' + items.map(key => '<div><dt>' + h(key) +
           (key === "denied" ? ' · ' + escape(details.rejected) : "") + '</dt><dd>' +
@@ -343,10 +364,11 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => loadChat(button.dataset.session).catch(error);
-    for (const button of container.querySelectorAll("[data-copy-code]")) button.onclick = async () => {
-      const success = await copyCode(button.parentElement.querySelector("code"));
+    for (const button of container.querySelectorAll("[data-copy-code], [data-copy-approval]")) button.onclick = async () => {
+      const command = button.dataset.copyApproval;
+      const success = await copyText(command ?? button.parentElement.querySelector("code").textContent);
       button.textContent = t(success ? "copied" : "copyFailed");
-      setTimeout(() => { button.textContent = t("copy"); }, 1800);
+      setTimeout(() => { button.textContent = t("copy") + (command ? " " + command : ""); }, 1800);
     };
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
     bind("[data-retry-chat]", () => loadChat());

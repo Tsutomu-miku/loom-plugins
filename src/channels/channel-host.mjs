@@ -154,7 +154,13 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       name: account.name,
       capabilities: { send: true, receive: platform !== "webhook", interactive: platform !== "webhook",
         ...(account.type === "weixin-ilink" && { typing: true }) },
-      ...(account.type === "weixin-ilink" && { setTyping: update => setTyping(account.id, update) }),
+      ...(account.type === "weixin-ilink" && {
+        setTyping: update => setTyping(account.id, update),
+        getDefaultPrivateRecipient() {
+          const current = get(account.id, "weixin-ilink");
+          return current.receive && ready(current) ? current.config.userId : undefined;
+        },
+      }),
       secrets: Object.entries(account.config).filter(([key]) => sensitive.has(key)).map(([, value]) => value),
       getStatus() {
         const current = get(account.id);
