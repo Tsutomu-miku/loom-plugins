@@ -8,7 +8,9 @@ const words = {
   more: ["更多", "More"],
   composerKeys: ["Enter 发送 · Shift+Enter 换行", "Enter to send · Shift+Enter for a new line"],
   switching: ["正在切换引擎…", "Changing engine…"],
-  add: ["新建对话", "New conversation"], empty: ["选一个对话，或新建一个开始聊天。", "Select or create a conversation."],
+  add: ["新建对话", "New conversation"], empty: ["暂无对话，选择「新建对话」开始。", "No conversations yet. Start a new conversation."],
+  loadingChat: ["正在加载对话…", "Loading conversations…"], chatLoadFailed: ["无法加载对话。", "Could not load conversations."],
+  retry: ["重试", "Retry"],
   message: ["输入消息", "Message"], send: ["发送", "Send"], stop: ["停止", "Stop"], working: ["正在生成回复…", "Writing a reply…"],
   archive: ["归档记忆并开新会话", "Archive memories and start fresh"], remove: ["删除对话", "Delete conversation"],
   confirm: ["删除此对话及消息记录？", "Delete this conversation and its messages?"], cancel: ["取消", "Cancel"],
@@ -92,10 +94,12 @@ export function mount(container, sdk) {
   style.rel = "stylesheet";
   style.href = new URL("./style.css", import.meta.url).href;
   document.head.append(style);
-  let view = "chat", notice = "", sessions = [], active, thread, settingsData, version = 0;
+  let view = "chat", notice = "", sessions = [], active, thread, settingsData;
+  let chatState = "loading", chatRequest, enginesLoaded = false;
   let defaults = {}, applyToChannels = true, savedDefaults;
   const sending = new Set(), configuring = new Set();
   const drafts = new Map(), models = new Map();
+  const modelRequests = new Map(), modelErrors = new Set();
   let engines = [];
   const t = key => words[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
   const query = (path, method = "GET", body) => sdk.apiFetch(path, { method, body });
@@ -126,11 +130,30 @@ export function mount(container, sdk) {
   };
   const inheritedModel = id => (id && id === defaults.engine ? defaults.model : undefined) || descriptor(id)?.defaultModel || t("engineDefault");
   async function loadModels(engine, refresh = false) {
-    if (!engine || !engines.some(item => item.id === engine)) return;
-    if (!models.has(engine) || refresh) {
-      const data = await query("engines/" + encodeURIComponent(engine) + "/models" + (refresh ? "?refresh=true" : ""));
-      models.set(engine, data.models);
-    }
+    if (!engine || !descriptor(engine) || models.has(engine) && !refresh) return;
+    if (modelRequests.has(engine)) return modelRequests.get(engine);
+    const pending = query("engines/" + encodeURIComponent(engine) + "/models" + (refresh ? "?refresh=true" : ""))
+      .then(data => { models.set(engine, data.models); modelErrors.delete(engine); })
+      .finally(() => { modelRequests.delete(engine); });
+    modelRequests.set(engine, pending);
+    return pending;
+  }
+  function syncChatModels(engine, refresh = false) {
+    if (!descriptor(engine) || !refresh && (models.has(engine) || modelRequests.has(engine) || modelErrors.has(engine))) return;
+    const select = container.querySelector("[data-model]");
+    select?.setAttribute("aria-busy", "true");
+    return loadModels(engine, refresh).catch(failure => {
+      modelErrors.add(engine);
+      if (refresh && active === thread?.session.id && thread?.session.effectiveEngine === engine) error(failure);
+    }).then(() => {
+      const selected = thread?.session;
+      if (sdk.signal.aborted || view !== "chat" || selected?.id !== active || selected?.effectiveEngine !== engine) return;
+      const model = container.querySelector("[data-model]");
+      if (!model) return;
+      model.removeAttribute("aria-busy");
+      model.title = modelErrors.has(engine) ? t("engine_models_unavailable") : "";
+      model.innerHTML = modelOptions(engine, selected.model, follow(inheritedModel(engine)));
+    });
   }
   const noEngine = () => '<div class="lm-banner is-info" role="status">' + h("noEngine") + ' <a href="/plugins">' +
     (sdk.locale === "en" ? "Plugins" : "插件管理") + '</a></div>';
@@ -167,7 +190,10 @@ export function mount(container, sdk) {
   function chat() {
     const selected = thread?.session?.id === active ? thread?.session : undefined;
     const changing = active && configuring.has(active);
-    const busy = active && (sending.has(active) || thread?.busy || changing);
+    const busy = active && (sending.has(active) || selected && thread.busy || changing);
+    const idle = chatState === "loading" ? '<p class="lm-empty" role="status">' + h("loadingChat") + '</p>' :
+      chatState === "error" ? '<div class="lm-empty"><p role="alert">' + h("chatLoadFailed") + '</p>' + btn("retry", "data-retry-chat") + '</div>' :
+      '<p class="lm-empty">' + h("empty") + '</p>';
     return '<div class="loom-bot-chat"><aside class="lm-card loom-bot-sessions"><div class="lm-card-head">' +
       btn("add", "data-create", "lm-btn-primary") + '</div><div class="lm-list">' +
       sessions.map(session => '<button class="loom-bot-session" data-session="' + escape(session.id) + '" aria-pressed="' +
@@ -176,7 +202,9 @@ export function mount(container, sdk) {
       (selected ? '<div class="loom-bot-session-bar"><h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
         '</h2><div class="loom-bot-session-controls"><div class="loom-bot-selectors"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
         (busy || !engines.length ? " disabled" : "") + '>' + engineOptions(selected.engine, true) +
-        '</select><select class="lm-select" data-model aria-label="' + h("model") + '"' + (busy || !engines.length ? " disabled" : "") + '>' +
+        '</select><select class="lm-select" data-model aria-label="' + h("model") + '"' + (busy || !engines.length ? " disabled" : "") +
+        (modelRequests.has(selected.effectiveEngine) ? ' aria-busy="true"' : "") +
+        (modelErrors.has(selected.effectiveEngine) ? ' title="' + h("engine_models_unavailable") + '"' : "") + '>' +
         modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select></div>' +
         '<details class="loom-bot-session-menu"><summary class="lm-btn lm-btn-sm" aria-label="' + h("conversationActions") + '">' + h("more") + '</summary><div>' +
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
@@ -187,7 +215,7 @@ export function mount(container, sdk) {
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
         '</textarea><div class="loom-bot-composer-foot"><small class="lm-help">' + h("composerKeys") + '</small>' +
         (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
-        '</div></form>' : '<p class="lm-empty">' + h("empty") + '</p>') + '</section></div>';
+        '</div></form>' : idle) + '</section></div>';
   }
   function settingsPanel() {
     if (!settingsData) return '<p class="lm-empty">…</p>';
@@ -233,22 +261,42 @@ export function mount(container, sdk) {
   }
 
   async function loadChat(selected = active) {
-    const request = ++version;
-    const data = await query("sessions");
-    const id = data.sessions.some(session => session.id === selected) ? selected : data.sessions[0]?.id;
-    const next = id ? await query(sessionPath(id)) : undefined;
-    if (request !== version || sdk.signal.aborted) return;
-    active = id; sessions = data.sessions; thread = next;
-    defaults = data.defaults ?? defaults;
-    if (next?.session.effectiveEngine) await loadModels(next.session.effectiveEngine).catch(failure => { notice = failure.message; });
-    if (request === version) render();
+    const request = {};
+    chatRequest = request;
+    if (active !== selected || chatState === "error") {
+      active = selected;
+      chatState = thread && thread.session.id === selected ? "ready" : "loading";
+      if (view === "chat") render();
+    }
+    try {
+      const data = await query("sessions?thread=" + encodeURIComponent(selected ?? "latest"));
+      if (chatRequest !== request || sdk.signal.aborted) return;
+      sessions = data.sessions;
+      thread = data.thread;
+      active = thread?.session.id;
+      defaults = data.defaults ?? defaults;
+      chatState = "ready";
+      if (view === "chat") {
+        render();
+        syncChatModels(thread?.session.effectiveEngine);
+      }
+    } catch {
+      if (chatRequest !== request || sdk.signal.aborted) return;
+      // Keep the last successful result visible when background refresh fails.
+      if (chatState === "ready") return;
+      chatState = "error";
+      if (view === "chat") render();
+    } finally {
+      if (chatRequest === request) chatRequest = undefined;
+    }
   }
   async function loadSettings() {
     settingsData = await query("settings");
     engines = settingsData.engines;
+    enginesLoaded = true;
     defaults = settingsData.settings;
     await loadModels(settingsData.settings.engine).catch(failure => { notice = failure.message; });
-    render();
+    if (view !== "chat") render();
   }
   async function saveSettings(value) {
     const result = await query("settings", "PUT", value);
@@ -279,7 +327,7 @@ export function mount(container, sdk) {
       '</nav></header><div class="lm-banner ' + (notice === "saved" ? "is-ok" : "is-warn") + '" role="status"' + (notice ? "" : " hidden") +
       '>' + h(notice) + (notice === "saved" && savedDefaults ? ' · ' + escape(engineName(defaults.engine || null)) +
         ' · ' + escape(inheritedModel(defaults.engine)) + ' · ' + h("updatedSessions") + escape(savedDefaults.updatedSessions) : "") +
-      '</div>' + (!engines.length ? noEngine() : "") +
+      '</div>' + (enginesLoaded && !engines.length ? noEngine() : "") +
       (view === "chat" ? chat() : '<div class="loom-bot-panel">' + settingsPanel() + '</div>') +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + h("remove") +
       '</h2></div><div class="lm-dialog-body">' + h("confirm") + '</div><div class="lm-dialog-foot">' +
@@ -301,6 +349,7 @@ export function mount(container, sdk) {
       setTimeout(() => { button.textContent = t("copy"); }, 1800);
     };
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
+    bind("[data-retry-chat]", () => loadChat());
     bind("[data-archive]", () => send("/new"));
     bind("[data-stop]", () => query(sessionPath(active) + "/stop", "POST", {}));
     const dialog = container.querySelector("dialog");
@@ -339,7 +388,7 @@ export function mount(container, sdk) {
     };
     if (engine) engine.onchange = () => change(engine.value || null, null);
     if (model) model.onchange = () => change(engine.value || null, model.value || null);
-    bind("[data-refresh-chat]", async () => { await loadModels(thread?.session.effectiveEngine, true); render(); });
+    bind("[data-refresh-chat]", () => syncChatModels(thread?.session.effectiveEngine, true));
     const messages = container.querySelector(".loom-bot-messages");
     if (messages) messages.scrollTop = messages.scrollHeight;
     const persona = container.querySelector("[data-persona]");
@@ -376,10 +425,20 @@ export function mount(container, sdk) {
 
   const off = sdk.onLocaleChange(render);
   const poll = setInterval(() => {
-    if (view === "chat" && !document.hidden && (thread?.busy && !sending.has(active) || !container.contains(document.activeElement) && !sending.size))
+    if (view === "chat" && chatState === "ready" && !chatRequest && !document.hidden &&
+      (thread?.busy && !sending.has(active) || !container.contains(document.activeElement) && !sending.size))
       loadChat().catch(error);
   }, 3500);
   render();
-  query("engines").then(data => { engines = data.engines; return loadChat(); }).catch(error);
+  void loadChat();
+  query("engines").then(data => {
+    if (sdk.signal.aborted) return;
+    engines = data.engines;
+    enginesLoaded = true;
+    if (view === "chat") {
+      render();
+      syncChatModels(thread?.session.effectiveEngine);
+    }
+  }).catch(error);
   return () => { off(); clearInterval(poll); style.remove(); container.replaceChildren(); };
 }
