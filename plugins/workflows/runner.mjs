@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { compare, contract, definition, fail, inputsFor, interpolate, object, outputData, redact, risksFor, WorkflowError } from "./model.mjs";
+import { compare, contract, definition, fail, inputsFor, interpolate, object, outputData, redact, risksFor, stepPreview, WorkflowError } from "./model.mjs";
 import { openStore } from "./store.mjs";
 
 const maxActive = 8;
@@ -18,7 +18,7 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
   const get = id => store.get(id) ?? fail("workflow_not_found", 404);
   const getRun = id => store.run(id) ?? fail("run_not_found", 404);
   const list = () => store.list().map(({ steps, inputsSchema, ...workflow }) => ({
-    ...workflow, stepCount: steps.length, hasInputs: Object.keys(inputsSchema.properties ?? {}).length > 0,
+    ...workflow, stepCount: steps.length, stepPreviews: steps.map(stepPreview), hasInputs: Object.keys(inputsSchema.properties ?? {}).length > 0,
     lastRun: store.last(workflow.id),
   }));
   const safeGet = id => redact(editable(get(id)));
@@ -84,7 +84,7 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     const inputs = inputsFor(workflow.inputsSchema, input);
     const run = { id: randomUUID(), workflowId: id, workflowName: redact(workflow.name), trigger,
       status: "running", dryRun, startedAt: now(), finishedAt: null, error: null,
-      steps: workflow.steps.map(({ id, type, fqn }) => ({ id, type, ...(fqn && { fqn }), status: "waiting" })),
+      steps: workflow.steps.map(step => ({ ...stepPreview(step), status: "waiting" })),
     };
     ctx.kv.set(key(run.id), { workflow, inputs });
     try { store.write(run, true); }

@@ -1,4 +1,4 @@
-import { fail, object, outputData, redact, WorkflowError } from "./model.mjs";
+import { fail, object, outputData, redact, stepPreview, WorkflowError } from "./model.mjs";
 import { createWorkflows } from "./runner.mjs";
 import { fromTemplate, templates } from "./templates.mjs";
 
@@ -42,7 +42,8 @@ export function apply(ctx) {
   route("GET", "/actions", () => ({ actions: workflows.catalog() }));
   route("GET", "/action", ({ query }) => workflows.describe(query));
   route("GET", "/templates", () => ({ templates: templates.map(({ id, name, nameEn, description, descriptionEn, steps }) =>
-    ({ id, name, nameEn, description, descriptionEn, stepCount: steps.length })) }));
+    ({ id, name, nameEn, description, descriptionEn, stepCount: steps.length,
+      stepPreviews: steps.map(step => ({ ...stepPreview(step), labelEn: step.labelEn })) })) }));
   route("POST", "/templates/:id/import", ({ params, body }) => {
     const draft = fromTemplate(params.id, body?.locale);
     if (!draft) fail("template_not_found", 404);

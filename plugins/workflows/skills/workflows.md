@@ -7,6 +7,7 @@ Use `workflows.save` to submit `{definition}` for Loom approval, or include `wor
 - Action steps have `id`, `type: "action"`, `fqn`, optional `nodeId`, `input` and `timeoutSeconds`. A Loom confirm action always opens Loom's existing approval queue.
 - A condition uses `op`, `left`, and optionally `right`. On a false result, `onFalse: "stop_ok"` ends the workflow or `"skip_next"` skips the following step.
 - A notification uses `type: "notify"`, `title`, `body`, an optional `level` and `category`.
+- Any step can have a plain-text `label` of up to 80 characters after trimming. The label appears on the canvas and in run history. Template expressions in labels are displayed literally.
 - Use `onError: "continue"` for recoverable failures. A step with an uncertain submission or a child still running after its deadline stops the workflow, so a retry cannot silently duplicate a side effect.
 
 Only `{{inputs.name}}` and `{{steps.stepId.data.field}}` are supported. A full expression retains the value's type. A path through an array can project a field from its rows. Supported pipes are `gb`, `pct`, `len`, `join` and `default`, with optional arguments such as `join: / ` or `default:none`. Run output is redacted and bounded. Templates start disabled. The manual read-only trial runs read actions and skips mutations and notifications.

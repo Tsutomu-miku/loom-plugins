@@ -213,12 +213,14 @@ export function definition(ctx, body) {
     if (!object(step) || typeof step.id !== "string" || !stepId.test(step.id) || before.has(step.id) || unsafe.has(step.id))
       fail("invalid_step");
     const { id, type, onError = "stop" } = step;
-    if (!["stop", "continue"].includes(onError)) fail("invalid_step");
-    const base = { id, type, onError };
+    const label = typeof step.label === "string" ? step.label.trim() : "";
+    if (!["stop", "continue"].includes(onError) ||
+      (step.label !== undefined && typeof step.label !== "string") || label.length > 80) fail("invalid_step");
+    const base = { id, type, onError, ...(label && { label }) };
     let clean;
     if (type === "action") {
       const { fqn, nodeId = "local", timeoutSeconds = 90, input = {} } = step;
-      if (!keys(step, ["id", "type", "onError", "fqn", "nodeId", "timeoutSeconds", "input"]) ||
+      if (!keys(step, ["id", "type", "label", "onError", "fqn", "nodeId", "timeoutSeconds", "input"]) ||
         typeof fqn !== "string" || fqn.length > 128 || !actionId.test(fqn) ||
         typeof nodeId !== "string" || !/^[a-z][a-z0-9-]{1,48}$/.test(nodeId) ||
         !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 3600 || !object(input)) fail("invalid_action");
@@ -230,13 +232,13 @@ export function definition(ctx, body) {
       clean = { ...base, fqn, nodeId, timeoutSeconds, input, risk };
     } else if (type === "condition") {
       const { op, left, right, onFalse = "stop_ok" } = step;
-      if (!keys(step, ["id", "type", "onError", "op", "left", "right", "onFalse"]) ||
+      if (!keys(step, ["id", "type", "label", "onError", "op", "left", "right", "onFalse"]) ||
         !operators.has(op) || left === undefined || !unary.has(op) && right === undefined ||
         !["stop_ok", "skip_next"].includes(onFalse)) fail("invalid_condition");
       clean = { ...base, op, left: templateFields(left, before),
         ...(right !== undefined && { right: templateFields(right, before) }), onFalse };
     } else if (type === "notify") {
-      if (!keys(step, ["id", "type", "onError", "title", "body", "level", "category"]) ||
+      if (!keys(step, ["id", "type", "label", "onError", "title", "body", "level", "category"]) ||
         !trim(step.title, 500) || typeof step.body !== "string" || step.body.length > 8000 ||
         typeof (step.level ?? "") !== "string" || typeof (step.category ?? "") !== "string")
         fail("invalid_notification");
@@ -247,6 +249,11 @@ export function definition(ctx, body) {
     return clean;
   });
   return { name, description, enabled: body.enabled, inputsSchema, steps };
+}
+
+export function stepPreview({ id, type, label, fqn, risk, onFalse, title }) {
+  return { id, type, ...(label && { label: redact(label) }), ...(fqn && { fqn }),
+    ...(risk && { risk }), ...(onFalse && { onFalse }), ...(title && { notifyTitle: redact(title).slice(0, 120) }) };
 }
 
 export function risksFor(ctx, workflow) {

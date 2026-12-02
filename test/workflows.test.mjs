@@ -10,6 +10,10 @@ import { apply } from "../plugins/workflows/host.mjs";
 import { compare, interpolate, outputData } from "../plugins/workflows/model.mjs";
 import { createWorkflows } from "../plugins/workflows/runner.mjs";
 import { fromTemplate } from "../plugins/workflows/templates.mjs";
+import { canvas, formatValue, replaySteps } from "../plugins/workflows/ui/canvas.js";
+import { operandText, parseOperand, variablePaths } from "../plugins/workflows/ui/inspector.js";
+import { schemaForm, setSchemaValue } from "../plugins/workflows/ui/schema-form.js";
+import { view } from "../plugins/workflows/ui/view.js";
 
 const nonce = () => "run_" + randomUUID();
 const action = (id, name, input, onError) => ({ id, type: "action", fqn: name,
@@ -77,6 +81,55 @@ test("typed templates, projections, conditions, and bounded redaction", () => {
   assert.throws(() => interpolate(JSON.parse('{"__proto__":"polluted"}'), scope), /unsafe_path/);
   assert.deepEqual(outputData({ token: "some value", text: "Bearer hidden" }), { token: "[redacted]", text: "[redacted]" });
   assert.deepEqual(outputData(Array(14).fill("x".repeat(4000))), { truncated: true });
+});
+
+test("optional display names appear in lightweight previews and stay with the original run", async t => {
+  const { open } = await fixture(t);
+  const engine = open(), old = engine.save(workflow([action("old", "sample.read")]));
+  assert.equal(Object.hasOwn(engine.get(old.id).steps[0], "label"), false);
+  const steps = [
+    { ...action("first", "sample.read", { internal: "do not expose" }), label: "  Read source  " },
+    { id: "check", type: "condition", label: "{{steps.first.data.count}}", op: "gt", left: 0, right: 1, onFalse: "stop_ok" },
+    { ...notify, label: "   " },
+  ];
+  const saved = engine.save(workflow(steps));
+  assert.deepEqual(engine.list().find(item => item.id === saved.id).stepPreviews, [
+    { id: "first", type: "action", label: "Read source", fqn: "sample.read", risk: "read" },
+    { id: "check", type: "condition", label: "{{steps.first.data.count}}", onFalse: "stop_ok" },
+    { id: "notice", type: "notify", notifyTitle: "Review" },
+  ]);
+  assert.throws(() => engine.save(workflow([{ ...steps[0], label: "a".repeat(81) }])), /invalid_step/);
+  assert.throws(() => engine.save(workflow([{ ...steps[0], label: 123 }])), /invalid_step/);
+  const run = engine.start(saved.id, {}, { dryRun: true });
+  await waitFor(engine, run.id, "succeeded");
+  engine.save(workflow([{ ...steps[0], label: "Renamed later" }]), saved.id, saved.revision);
+  assert.equal(engine.getRun(run.id).steps[0].label, "Read source");
+  assert.equal(engine.getRun(run.id).steps[1].onFalse, "stop_ok");
+  for (const id of ["nas-morning", "docker-weekly", "media-overview"]) {
+    const zh = fromTemplate(id, "zh-CN"), en = fromTemplate(id, "en");
+    assert.ok(zh.steps.every((step, index) => step.label && en.steps[index].label && step.label !== en.steps[index].label));
+    assert.ok(en.steps.every(step => !Object.hasOwn(step, "labelEn")));
+  }
+});
+
+test("canvas derives historical branches, escapes names, and preserves typed and templated fields", () => {
+  const ui = view("zh-CN");
+  const run = { trigger: "manual", steps: [{ id: "gate", type: "condition", status: "succeeded", data: { matched: false } },
+    { id: "skip", type: "action", label: "<script>", status: "skipped", reason: "condition" }] };
+  const steps = replaySteps(run, []);
+  const markup = canvas(steps, [], ui, { replay: true, run });
+  assert.match(markup, /wf-branch unmatched.*skip_next/);
+  assert.match(markup, /wf-merge unmatched/);
+  assert.match(markup, /data-state="skipped"/);
+  assert.match(markup, /&lt;script&gt;/);
+  assert.doesNotMatch(markup, /data-plus/);
+  assert.match(formatValue("{{steps.skip.data.count}}", steps, [], ui), /wf-var.*&lt;script&gt; · count/);
+  assert.deepEqual(variablePaths(steps, 1, {}, run).map(item => item.path), ["steps.gate.data", "steps.gate.data.matched"]);
+  const schema = { properties: { flag: { type: "boolean" }, count: { type: "integer" }, state: { enum: [1, false] } } };
+  const input = { count: "{{inputs.count}}", detail: { kept: true } };
+  assert.match(schemaForm(schema, input, ui), /data-schema-field="count" data-schema-kind="string" value="\{\{inputs.count\}\}"/);
+  assert.deepEqual(setSchemaValue(input, schema, "state", "enum", "1"), { ...input, state: false });
+  for (const value of ["true", "6", "{{inputs.n}}", 9, false, { equals: 1 }]) assert.deepEqual(parseOperand(operandText(value)), value);
 });
 
 test("executes steps in order, signs manual writes, and strips secrets from persisted results and notifications", async t => {

@@ -13,5 +13,5 @@ ui:
   entry: entry.js
   slots:
     - { slot: sidebar.nav, id: workflows.nav, label: 工作流, group: 工作台, icon: ListTodo, route: /p/workflows, order: 25 }
-    - { slot: page, id: workflows.page, label: 工作流, route: /p/workflows, export: mount }
+    - { slot: page, layout: full, id: workflows.page, label: 工作流, route: /p/workflows, export: mount }
     - { slot: command, id: workflows.open, label: 打开工作流, route: /p/workflows }
