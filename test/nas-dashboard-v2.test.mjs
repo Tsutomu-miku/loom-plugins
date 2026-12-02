@@ -10,7 +10,8 @@ import { diskIo, isDataRaidDegraded, parseDiskstats, readArrays } from "../plugi
 import { openHistory } from "../plugins/nas-dashboard/history.mjs";
 import { apply } from "../plugins/nas-dashboard/host.mjs";
 import { openTelemetry } from "../plugins/nas-dashboard/telemetry.mjs";
-import { chartModel, performanceView } from "../plugins/nas-dashboard/ui/charts.js";
+import { chartModel, performanceView, ringGauge, sparkline } from "../plugins/nas-dashboard/ui/charts.js";
+import { storageOverview } from "../plugins/nas-dashboard/ui/storage.js";
 
 const counters = (name, read, sectorsRead, readMs, write, sectorsWritten, writeMs, inFlight, busy) =>
   `  8 0 ${name} ${read} 0 ${sectorsRead} ${readMs} ${write} 0 ${sectorsWritten} ${writeMs} ${inFlight} ${busy} 0`;
@@ -223,4 +224,33 @@ test("performance renders five SVG charts with separated gaps and a visible thre
   assert.match(html, /nas-chart-threshold/);
   assert.match(html, /aria-pressed="true">Live 10 min/);
   assert.match(html, /Disk throughput/);
+});
+
+test("overview sparklines smooth each sampled segment and keep data gaps separate", () => {
+  const points = [20, 100, null, 40, 60].map((value, ts) => ({ ts, cpu_pct: value }));
+  const html = sparkline(points, "cpu_pct");
+  const lines = [...html.matchAll(/class="nas-series" d="([^"]+)"/g)].map(([, path]) => path);
+  assert.deepEqual(lines, [
+    "M 0.0 25.4 C 30.0 25.4 30.0 3.0 60.0 3.0",
+    "M 180.0 19.8 C 210.0 19.8 210.0 14.2 240.0 14.2",
+  ]);
+  assert.equal(ringGauge(null), "");
+  assert.doesNotMatch(ringGauge(0), /nas-ring-value/);
+  assert.match(ringGauge(121), /stroke-dasharray="100 100"/);
+});
+
+test("drive bays distinguish missing metrics from zero and preserve the physical disk details link", () => {
+  const t = (_zh, en) => en;
+  const html = storageOverview(t, {
+    volumes: [],
+    arrays: [],
+    disks: [{ name: "sda", model: "<drive>", state: "running", sizeBytes: 2 ** 40, arrays: [],
+      io: { readBytesPerSec: 0, writeBytesPerSec: null, utilPct: null } }],
+  });
+  assert.match(html, /class="nas-drive-bay"/);
+  assert.match(html, /&lt;drive&gt;/);
+  assert.match(html, /nas-rate-read">0 B\/s/);
+  assert.match(html, /nas-rate-write">—/);
+  assert.doesNotMatch(html, /<progress|<table/);
+  assert.match(html, /data-tab value="storage"/);
 });

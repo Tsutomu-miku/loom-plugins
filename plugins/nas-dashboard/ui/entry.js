@@ -1,7 +1,7 @@
 import { bytes, esc, percent, scalar, status, tone, uptime } from "./format.js";
-import { connectCharts, performanceView, sparkline } from "./charts.js";
+import { connectCharts, performanceView, ringGauge, sparkline } from "./charts.js";
 import { settingsForm, editService } from "./settings.js";
-import { progress, raidBadge, storageOverview, storagePage, tabButton } from "./storage.js";
+import { raidBadge, storageOverview, storagePage, tabButton } from "./storage.js";
 
 const pagePath = "/p/nas-dashboard";
 const request = (sdk, path, method = "GET", body) => sdk.apiFetch(path, { method, body });
@@ -73,32 +73,35 @@ function metricCards(t, data) {
     memoryParts.map(([label], i) => '<span class="nas-memory-legend-' + i + '">' + esc(label) + "</span>").join("") + "</div>" : "";
   const rates = (rx, tx) => '<span class="nas-rate-read">↓ ' + esc(bytes(rx, true)) +
     '</span><span class="nas-rate-write">↑ ' + esc(bytes(tx, true)) + "</span>";
-  const card = ({ label, value, details, key, second, color, action, valueClass = "" }) =>
-    '<article class="lm-card nas-kpi"><header><h2>' + esc(label) + "</h2>" + (action ?? "") +
-    '</header><div class="nas-value ' + valueClass + '">' + value + '</div><div class="nas-kpi-detail">' +
-    details + '</div><div class="nas-spark is-' + color + '">' + sparkline(samples, key, second) + "</div></article>";
   const small = value => '<small class="nas-muted">' + esc(value) + "</small>";
-  const cpuTone = tone(cpu.pct, alerts.cpu);
+  const card = ({ label, value, details, key, second, kind, state, meter, caption, action, valueClass = "" }) =>
+    '<article class="lm-card nas-kpi nas-metric-' + kind + (state ? ' is-' + state : "") + '"><header><h2>' +
+    esc(label) + "</h2>" + (action ?? "") + '</header><div class="nas-kpi-hero">' + ringGauge(meter) +
+    '<div class="nas-kpi-reading"><div class="nas-value ' + valueClass + '">' + value +
+    '</div>' + (caption ? small(caption) : "") + '</div></div><div class="nas-kpi-detail">' + details +
+    '</div><div class="nas-spark">' + sparkline(samples, key, second) + "</div></article>";
   const iops = diskIo.readIops === null && diskIo.writeIops === null ? null : (diskIo.readIops ?? 0) + (diskIo.writeIops ?? 0);
   return '<div class="lm-grid-4 nas-metrics">' + [
-    { label: t("CPU 与负载", "CPU & load"), value: esc(percent(cpu.pct)),
-      details: small("User " + percent(userPct) + " · Sys " + percent(systemPct) + " · IOwait " + percent(iowaitPct)) +
-        progress(cpu.pct, cpuTone, "CPU") + small("Load " + cpu.load.map(v => scalar(v, "", 2)).join(" / ")),
-      key: "cpu_pct", second: "cpu_iowait_pct", color: cpuTone },
-    { label: t("内存构成", "Memory composition"), value: esc(percent(mem?.pct)),
-      details: small(bytes(mem?.used) + " / " + bytes(mem?.total)) + memoryBar +
+    { label: t("CPU 与负载", "CPU & load"), value: esc(percent(cpu.pct)), meter: cpu.pct,
+      caption: t("负载 ", "Load ") + cpu.load.map(v => scalar(v, "", 2)).join(" / "),
+      details: small(t("用户 ", "User ") + percent(userPct) + t(" · 系统 ", " · Sys ") + percent(systemPct) +
+        " · IOwait " + percent(iowaitPct)),
+      key: "cpu_pct", second: "cpu_iowait_pct", kind: "cpu", state: tone(cpu.pct, alerts.cpu) },
+    { label: t("内存构成", "Memory composition"), value: esc(percent(mem?.pct)), meter: mem?.pct,
+      caption: bytes(mem?.used) + " / " + bytes(mem?.total),
+      details: memoryBar +
         small(t("缓存 ", "Cache ") + bytes(mem?.cacheBytes) + " · Swap " + bytes(mem?.swapUsed) + " / " + bytes(mem?.swapTotal)),
-      key: "mem_pct", color: tone(mem?.pct, alerts.memory) },
+      key: "mem_pct", kind: "memory", state: tone(mem?.pct, alerts.memory) },
     { label: t("磁盘 I/O 与 RAID", "Disk I/O & RAID"), value: rates(diskIo.readBytesPerSec, diskIo.writeBytesPerSec),
       valueClass: "nas-io-rates", action: tabButton(t("查看磁盘", "Disks"), "storage"),
       details: small("IOPS " + scalar(iops, "", 1) + " · " +
         t(m.disks.length + " 块物理盘", m.disks.length + " physical drives")) + (array ? raidBadge(t, array) : ""),
-      key: "disk_read_bps", second: "disk_write_bps", color: array?.degraded ? "danger" : "info" },
+      key: "disk_read_bps", second: "disk_write_bps", kind: "disk" },
     { label: t("温度与网络", "Temperature & network"), value: esc(scalar(temperature.primaryC, "°C", 1)),
       details: (coreTemps.length ? '<div class="nas-core-temps">' + coreTemps.slice(0, 8).map(sensor =>
         '<span class="nas-tag">C' + esc(sensor.label.match(/\d+/)?.[0]) + " " + esc(scalar(sensor.celsius, "°")) + "</span>").join("") +
           "</div>" : "") + '<div class="nas-network">' + small(network.interfaces.join(", ")) + rates(network.rxBytesPerSec, network.txBytesPerSec) + "</div>",
-      key: "temp_c", color: tone(temperature.primaryC, alerts.temperature) },
+      key: "temp_c", kind: "temperature", state: tone(temperature.primaryC, alerts.temperature) },
   ].map(card).join("") + "</div>";
 }
 
@@ -126,9 +129,11 @@ function shortcuts(t, data, group, checking) {
     const url = /^https?:\/\//i.test(item.url) ? item.url : "#";
     const stateText = state?.status === "offline" ? t("离线", "Offline") : state?.status === "disabled" ?
       t("探活已关", "Check off") : online ? state.latencyMs + " ms" : t("待探活", "Pending");
+    const initial = Array.from(item.name.trim())[0]?.toUpperCase() ?? "";
     return '<a class="lm-card nas-shortcut" target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' +
-      dot(online ? "ok" : state?.status === "offline" ? "danger" : "neutral") + '<strong>' + esc(item.name) +
-      '</strong><small>' + esc([item.group, stateText].filter(Boolean).join(" · ")) + '</small><span aria-hidden="true">↗</span></a>';
+      '<span class="nas-shortcut-icon" aria-hidden="true">' + esc(initial) + '</span><div class="nas-shortcut-info"><strong>' +
+      esc(item.name) + '</strong><small>' + dot(online ? "ok" : state?.status === "offline" ? "danger" : "neutral") +
+      esc(stateText) + '</small></div><span class="nas-shortcut-arrow" aria-hidden="true">↗</span></a>';
   };
   return '<section class="nas-section"><header class="nas-section-head"><h2>' + t("快捷服务", "Service shortcuts") +
     '</h2><div class="nas-tools">' + button(t("立即探活", "Check now"), "check", checking || !data.shortcuts.length ? "disabled" : "") +
@@ -136,7 +141,7 @@ function shortcuts(t, data, group, checking) {
     (groups.length ? '<div class="lm-segmented" aria-label="' + t("服务分组", "Service groups") + '">' +
       ["", ...groups].map(value => '<button type="button" data-group value="' + esc(value) + '" aria-pressed="' +
         (group === value) + '">' + esc(value || all) + "</button>").join("") + "</div>" : "") +
-    (filtered.length ? '<div class="lm-grid-auto nas-shortcuts">' + filtered.map(link).join("") + "</div>" :
+    (filtered.length ? '<div class="nas-shortcuts">' + filtered.map(link).join("") + "</div>" :
       '<p class="lm-banner">' + t("添加常用服务的地址，在这里打开服务并查看连通状态。", "Add an address to open a service and check whether it is reachable.") + "</p>") +
     "</section>";
 }

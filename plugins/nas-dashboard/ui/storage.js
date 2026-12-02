@@ -44,50 +44,67 @@ function table(headers, rows, kind, empty) {
     "</tbody></table></div>";
 }
 
-function diskTable(t, disks, arrays, detailed) {
+function diskTable(t, disks, arrays) {
   const label = t("设备", "Device"), mediaLabel = t("介质", "Media"), model = t("厂商与型号", "Vendor & model");
   const capacity = t("容量", "Capacity"), arrayLabel = t("阵列", "Arrays"), io = t("实时读 / 写", "Read / write");
   const state = t("状态", "State"), activity = t("繁忙度", "Busy");
-  const headers = detailed ? [
+  const headers = [
     label, mediaLabel, model, t("固件", "Firmware"), capacity, arrayLabel, state, io, "IOPS (R/W)",
     t("繁忙度 / 延迟", "Busy / latency"), t("累计读 / 写", "Total read / write"),
-  ] : [label, t("型号", "Model"), capacity, arrayLabel, io, activity, state];
+  ];
   const dataNames = new Set(arrays.filter(array => array.role === "data").map(array => array.name));
   const rows = disks.map(disk => {
     const stats = disk.io;
     const rate = stack(mono("↓ " + bytes(stats.readBytesPerSec, true)), mono("↑ " + bytes(stats.writeBytesPerSec, true)));
     const utilization = '<div class="nas-util">' + mono(percent(stats.utilPct)) +
       progress(stats.utilPct, tone(stats.utilPct, 90), activity) + "</div>";
-    const selected = disk.arrays.filter(name => detailed || dataNames.has(name));
-    const memberships = detailed ? '<div class="nas-memberships">' + selected.map(name => '<span class="nas-tag' +
-      (dataNames.has(name) ? " is-data" : "") + '">' + esc(name) + "</span>").join("") + (!selected.length ? "—" : "") + "</div>" :
-      mono(selected.join(" · ") || "—");
-    if (!detailed) return [stack(mono(disk.name), muted(media[disk.media])), esc(disk.model ?? "—"),
-      mono(bytes(disk.sizeBytes)), memberships, rate, utilization, driveState(t, disk)];
+    const memberships = '<div class="nas-memberships">' + disk.arrays.map(name => '<span class="nas-tag' +
+      (dataNames.has(name) ? " is-data" : "") + '">' + esc(name) + "</span>").join("") + (!disk.arrays.length ? "—" : "") + "</div>";
     return [stack(mono(disk.name), disk.transport ? muted(disk.transport.toUpperCase()) : ""), esc(media[disk.media]),
       esc(diskModel(disk)), mono(disk.firmware ?? "—"), mono(bytes(disk.sizeBytes)), memberships, driveState(t, disk),
       rate, mono(iopsText(stats)),
       stack(utilization, muted(scalar(stats.avgLatencyMs, " ms", 2))),
       stack(mono("↓ " + bytes(stats.totalReadBytes)), mono("↑ " + bytes(stats.totalWriteBytes)))];
   });
-  return table(headers, rows, detailed ? "nas-drive-table" : "nas-drive-table is-compact", t("当前未检测到物理磁盘。", "No physical disks detected."));
+  return table(headers, rows, "nas-drive-table", t("当前未检测到物理磁盘。", "No physical disks detected."));
+}
+
+function driveGrid(t, disks, dataArrays) {
+  if (!disks.length) return '<p class="nas-muted nas-empty">' + t("当前未检测到物理磁盘。", "No physical disks detected.") + "</p>";
+  const dataNames = new Set(dataArrays.map(array => array.name));
+  const activity = t("繁忙度", "Busy");
+  return '<ul class="nas-drive-grid">' + disks.map(disk => {
+    const { readBytesPerSec, writeBytesPerSec, utilPct } = disk.io;
+    const membership = disk.arrays.filter(name => dataNames.has(name));
+    const rate = (label, value, direction) => '<div><dt>' + label + '</dt><dd class="nas-rate-' + direction +
+      '">' + esc(bytes(value, true)) + "</dd></div>";
+    return '<li class="nas-drive-bay"><header><strong class="nas-mono">' + esc(disk.name) + '</strong>' + driveState(t, disk) +
+      '</header><p class="nas-drive-model">' + esc(diskModel(disk)) + '</p><p class="nas-drive-meta">' +
+      esc([bytes(disk.sizeBytes), ...membership].join(" · ")) + '</p><dl class="nas-drive-rates">' +
+      rate(t("读取", "Read"), readBytesPerSec, "read") + rate(t("写入", "Write"), writeBytesPerSec, "write") +
+      '</dl><footer><div class="nas-drive-util"><span>' + activity + '</span><strong>' + esc(percent(utilPct)) +
+      '</strong></div>' + progress(utilPct, tone(utilPct, 90), disk.name + " " + activity) + "</footer></li>";
+  }).join("") + "</ul>";
 }
 
 export function storageOverview(t, data) {
   const { arrays, volumes, disks } = data;
   const primary = volumes[0], storage = t("主存储池", "Primary storage");
   const identity = primary ? [primary.device, primary.fsType, primary.path].filter(Boolean).join(" · ") : "";
+  const dataArrays = arrays.filter(array => array.role === "data");
+  const amount = (label, value) => "<div><dt>" + label + "</dt><dd>" + esc(bytes(value)) + "</dd></div>";
   return '<div class="nas-storage-overview">' +
-    section(primary?.label || storage, '<div class="nas-pool">' + mono(identity) +
-      '<div class="nas-pool-value"><strong>' + esc(percent(primary?.pct)) + '</strong><span>' +
-      esc(bytes(primary?.used) + " / " + bytes(primary?.total)) + "</span></div>" +
-      progress(primary?.pct, tone(primary?.pct, data.alerts?.disk ?? 85), storage) +
-      muted(t("可用 ", "Available ") + bytes(primary?.available)) +
+    section(primary?.label || storage, '<div class="nas-pool">' +
+      '<div class="nas-pool-hero"><strong class="nas-pool-value">' + esc(percent(primary?.pct)) +
+      '</strong><dl class="nas-pool-capacity">' + amount(t("已用", "Used"), primary?.used) +
+      amount(t("总容量", "Total"), primary?.total) + amount(t("可用", "Available"), primary?.available) + '</dl></div>' +
+      '<div class="nas-pool-bar">' + progress(primary?.pct, tone(primary?.pct, data.alerts?.disk ?? 85), storage) + '</div>' +
+      '<div class="nas-pool-meta">' + mono(identity) + '<div class="nas-pool-raids">' +
+      dataArrays.map(array => raidBadge(t, array)).join("") + "</div></div>" +
       (volumes.length > 1 ? '<ul class="nas-volumes">' + volumes.slice(1).map(volume =>
         "<li>" + esc((volume.label || volume.path) + " · " + percent(volume.pct)) + "</li>").join("") + "</ul>" : "") +
-      '</div><div class="nas-pool-raids">' +
-      arrays.filter(row => row.role === "data").map(array => raidBadge(t, array)).join("") + "</div>") +
-    section(t("物理硬盘", "Physical drives"), diskTable(t, disks, arrays, false),
+      "</div>") +
+    section(t("物理硬盘", "Physical drives"), driveGrid(t, disks, dataArrays),
       tabButton(t("全部存储详情", "Storage details"), "storage")) + "</div>";
 }
 
@@ -149,7 +166,7 @@ export function storagePage(t, { arrays, disks, volumes, diskIo }) {
       '</p><div class="nas-system-grid">' + system.map(array => '<div>' + mono(array.name) + " " +
       muted(raidLevel(array) + " · " + count(array)) + " " + badge(health(t, array), arrayColor(array)) + "</div>").join("") +
       "</div></details>" : "") + "</section>" +
-    section(t("物理硬盘明细", "Physical drive details"), diskTable(t, disks, arrays, true) +
+    section(t("物理硬盘明细", "Physical drive details"), diskTable(t, disks, arrays) +
       '<p class="nas-storage-source nas-muted">' + t("数据来自只读 Linux sysfs / procfs。盘面 SMART 与盘温需另接宿主机探针。",
         "Source: read-only Linux sysfs / procfs. Drive SMART and disk temperature require a separate host probe.") + "</p>") +
     section(t("存储卷挂载", "Mounted volumes"), table([
