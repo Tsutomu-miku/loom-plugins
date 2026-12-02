@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { installWeixinApprovals } from "../plugins/notification-center/weixin-approvals.mjs";
-import { createMediaNotifications } from "../plugins/connectors/media-notifications.mjs";
 
 const memory = () => {
   const rows = new Map();
@@ -51,42 +50,4 @@ test("one-time Weixin codes require an explicitly paired private chat, expire, a
   assert.equal(calls, 1);
   routes.get("DELETE /weixin-approvals").handler({});
   assert.equal(read.handler({}).body.paired, false);
-});
-
-test("media polling baselines existing events, deduplicates after reload, and attaches only registered public links", async () => {
-  let now = 1_800_000_000_000, publicLink = true;
-  const notices = [];
-  const row = (id, title, at) => ({ id: String(id).repeat(32), title, at });
-  let sample = [row(1, "older", now - 60000)];
-  const entry = { record: { id: "fixture", name: "Jellyfin", driver: "jellyfin", baseUrl: "http://media", enabled: true },
-    driver: { mediaEvents: async () => sample } };
-  const services = new Map([
-    ["gateway", { get: () => ({ enabled: true, ingressMode: "port" }), publicAllowed: () => publicLink,
-      entryUrl: () => "https://example.test:8443/" }],
-    ["notify", { send: async notice => { notices.push(notice); return { ok: true }; } }],
-  ]);
-  const ctx = { kv: memory(), getService: id => services.get(id) };
-  const cfg = { entries: () => [entry], isCurrent: candidate => candidate === entry, signal: new AbortController().signal, now: () => now };
-  let media = createMediaNotifications(ctx, cfg);
-  assert.equal(media.status().enabled, false);
-  media.configure({ enabled: true, proxySlug: "jellyfin" });
-  await media.poll();
-  assert.equal(notices.length, 0);
-  now += 60000;
-  sample = [...sample, row(2, "new movie\nhttps://wrong.test/path", now)];
-  await media.poll();
-  assert.equal(notices.length, 1);
-  assert.equal(notices[0].weixinOnly, true);
-  assert.equal(notices[0].url, "https://example.test:8443/");
-  assert.doesNotMatch(notices[0].body, /wrong\.test/);
-  media = createMediaNotifications(ctx, cfg);
-  await media.poll();
-  assert.equal(notices.length, 1);
-  now += 60000;
-  publicLink = false;
-  entry.record.driver = "qbittorrent";
-  sample = [...sample, row(3, "download", now)];
-  await media.poll();
-  assert.equal(notices[1].title, "qBittorrent 下载完成");
-  assert.equal(notices[1].url, undefined);
 });

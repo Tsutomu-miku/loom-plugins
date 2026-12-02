@@ -56,13 +56,6 @@ export function qbittorrent(record, client, remember) {
   }
   return {
     request: transport,
-    async mediaEvents(signal) {
-      const { body } = await request("/torrents/info", { signal,
-        query: { filter: "completed", sort: "completion_on", reverse: true, limit: 250 } });
-      assertion(Array.isArray(body), "unexpected_response");
-      return body.slice(0, 250).map(row => ({ id: string(row.hash, 64),
-        title: string(row.name, 200), at: Number(row.completion_on) * 1000 }));
-    },
     async check(signal) { const v = await version(signal); return { version: string(v.body), latencyMs: v.latencyMs }; },
     async summary(signal) {
       const data = await status({}, signal, true), rows = data.tasks;

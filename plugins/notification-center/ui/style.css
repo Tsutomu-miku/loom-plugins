@@ -66,3 +66,18 @@
 .nc-choose { flex: 1 1 180px; }
 .nc-prefs-foot { margin-top: 8px; }
 .nc-time { align-items: end; }
+.nc-hooks .lm-card-head { display: flex; flex-wrap: wrap; align-items: start; gap: 12px; justify-content: space-between; }
+.nc-hooks .lm-card-head h2 { margin: 0; }
+.nc-hooks .lm-help { margin-block: 5px; overflow-wrap: anywhere; }
+.nc-hook-row { flex-wrap: wrap; gap: 8px; }
+.nc-hook-row strong { overflow-wrap: anywhere; }
+.nc-hook-dialog { max-width: min(560px, calc(100% - 24px)); width: 100%; }
+.nc-hook-dialog .lm-dialog-body { padding: 18px; }
+.nc-hook-editor, .nc-hook-fields { display: grid; gap: 10px; }
+.nc-hook-fields { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.nc-hook-dialog .lm-help { margin-block: 4px; }
+.nc-hook-dialog footer { justify-content: end; margin-top: 12px; }
+@media (max-width: 560px) {
+  .nc-hook-fields { grid-template-columns: minmax(0, 1fr); }
+  .nc-hook-fields .lm-btn { justify-self: start; }
+}

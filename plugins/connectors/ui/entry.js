@@ -50,7 +50,6 @@ export function mountPage(container, sdk) {
   root.className = "lm-page con-page";
   container.append(root);
   let rows = [], tab = 0, filter = "", loaded = false, feedback, modal, running;
-  let media, mediaSaving = false;
   let selected = "";
   let workbench = newWorkbench();
   const current = () => rows.find(row => row.id === selected) ?? rows.find(row => row.enabled) ?? rows[0];
@@ -83,13 +82,7 @@ export function mountPage(container, sdk) {
   }
   function connected() {
     const shown = rows.filter(row => !filter || row.driver === filter);
-    return (media ? '<section class="lm-card"><header class="lm-card-head"><h2>' + t("影音通知", "Media notifications") +
-      '</h2>' + button(media.enabled ? t("停用", "Disable") : t("启用", "Enable"), "media-toggle", "lm-btn-sm",
-        'aria-pressed="' + media.enabled + '"' + (mediaSaving ? " disabled" : "")) +
-      '</header><p class="lm-help">' + t("检测下载完成及新片入库。微信投递取决于通知中心的影音路由。",
-        "Detect completed downloads and new library items. Weixin delivery follows the Media rule in Notification Center.") +
-      ' <a href="/p/notification-center">' + t("打开通知中心", "Open Notification Center") + '</a></p></section>' : "") +
-      '<div class="lm-segmented con-filters" aria-label="' + t("驱动筛选", "Filter by driver") + '">' +
+    return '<div class="lm-segmented con-filters" aria-label="' + t("驱动筛选", "Filter by driver") + '">' +
       ["", ...kinds].map(key => '<button type="button" data-filter value="' + key + '" aria-pressed="' + (key === filter) +
         '">' + esc(key ? display(t, key) : t("全部", "All")) + "</button>").join("") + "</div>" +
       (shown.length ? '<div class="lm-grid-2 con-connections">' + shown.map(card).join("") + "</div>" :
@@ -120,8 +113,8 @@ export function mountPage(container, sdk) {
   }
   async function refresh() {
     try {
-      const [data, settings] = await Promise.all([request("/connections"), request("/media-notifications").catch(() => undefined)]);
-      rows = data.connections; loaded = true; media = settings;
+      const data = await request("/connections");
+      rows = data.connections; loaded = true;
     }
     catch (error) { feedback = ["error", err(error.message)]; }
     render();
@@ -204,13 +197,6 @@ export function mountPage(container, sdk) {
     if (!target || target.closest("dialog")) return;
     if ("tab" in target.dataset) { tab = Number(target.value); render(); return; }
     if ("filter" in target.dataset) { filter = target.value; render(); return; }
-    if ("mediaToggle" in target.dataset && media && !mediaSaving) {
-      mediaSaving = true; render();
-      try { media = await request("/media-notifications", "PUT", { enabled: !media.enabled, proxySlug: media.proxySlug }); }
-      catch (failure) { feedback = ["error", err(failure.message)]; }
-      finally { mediaSaving = false; render(); }
-      return;
-    }
     if ("add" in target.dataset) return edit();
     if ("editCurrent" in target.dataset) return edit(current(), true);
     if (target.dataset.requestMode) { workbench.mode = target.dataset.requestMode; render(); return; }
