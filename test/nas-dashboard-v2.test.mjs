@@ -10,8 +10,9 @@ import { diskIo, isDataRaidDegraded, parseDiskstats, readArrays } from "../plugi
 import { openHistory } from "../plugins/nas-dashboard/history.mjs";
 import { apply } from "../plugins/nas-dashboard/host.mjs";
 import { openTelemetry } from "../plugins/nas-dashboard/telemetry.mjs";
-import { chartModel, performanceView, sparkline } from "../plugins/nas-dashboard/ui/charts.js";
+import { chartModel, heroView, performanceView } from "../plugins/nas-dashboard/ui/charts.js";
 import { serviceIcon } from "../plugins/nas-dashboard/ui/service-icons.js";
+import { overviewCards, serviceCards } from "../plugins/nas-dashboard/ui/services.js";
 import { storageOverview } from "../plugins/nas-dashboard/ui/storage.js";
 
 const counters = (name, read, sectorsRead, readMs, write, sectorsWritten, writeMs, inFlight, busy) =>
@@ -227,31 +228,74 @@ test("performance renders five SVG charts with separated gaps and a visible thre
   assert.match(html, /Disk throughput/);
 });
 
-test("overview sparklines smooth each sampled segment and keep data gaps separate", () => {
-  const points = [20, 100, null, 40, 60].map((value, ts) => ({ ts, cpu_pct: value }));
-  const html = sparkline(points, "cpu_pct");
-  const lines = [...html.matchAll(/class="nas-series" d="([^"]+)"/g)].map(([, path]) => path);
-  assert.deepEqual(lines, [
-    "M 0.0 25.4 C 30.0 25.4 30.0 3.0 60.0 3.0",
-    "M 180.0 19.8 C 210.0 19.8 210.0 14.2 240.0 14.2",
-  ]);
+test("overview trends switch dimensions and use only the selected window's samples", () => {
+  const t = (_zh, en) => en;
+  const points = [20, 100, null, 40, 60].map((cpu_pct, i) => ({ ts: 100000 + i * 10000, cpu_pct, mem_pct: 30,
+    disk_read_bps: 80, disk_write_bps: 50, temp_c: 48 }));
+  const overview = { samples: points, metrics: { ts: points.at(-1).ts }, alerts: { temperature: 75 } };
+  const compute = heroView(t, { overview }).html;
+  const lines = [...compute.matchAll(/class="nas-series" d="([^"]+)"/g)].map(([, path]) => path);
+  assert.equal(lines.length, 2);
+  assert.ok(lines.every(path => path.includes(" C ")));
+  assert.match(compute, /data-hero-dimension="compute" aria-pressed="true"/);
+  assert.match(compute, /60% \/ 30%/);
+  assert.match(compute, /nas-latest-point/);
+  const loading = heroView(t, { overview, selected: "disk", window: "1h", loading: true }).html;
+  assert.match(loading, /Loading history/);
+  assert.doesNotMatch(loading, /80 B\/s/);
+  const historic = heroView(t, { overview, selected: "disk", window: "1h", history: {
+    points: [{ ts: 10, disk_read_bps: 125, disk_write_bps: 60 }], since: 0, until: 60,
+  } }).html;
+  assert.match(historic, /data-hero-window="1h" aria-pressed="true"/);
+  assert.match(historic, /125 B\/s \/ 60 B\/s/);
+  const temperature = heroView(t, { overview, selected: "temperature" }).html;
+  assert.match(temperature, /nas-chart-threshold/);
+  assert.match(temperature, /48°C/);
 });
 
-test("drive rows distinguish missing metrics from zero and preserve the disk details link", () => {
+test("drive bays distinguish zero from missing rates and label measured capacity", () => {
   const t = (_zh, en) => en;
   const html = storageOverview(t, {
-    volumes: [],
+    volumes: [{ total: 1000, used: 500, available: 300, pct: 50 }],
     arrays: [],
     disks: [{ name: "sda", model: "<drive>", state: "running", sizeBytes: 2 ** 40, arrays: [],
-      io: { readBytesPerSec: 0, writeBytesPerSec: null, utilPct: null } }],
+      io: { readBytesPerSec: 0, writeBytesPerSec: null, utilPct: null } },
+    { name: "sdb", state: "running", temperatureC: 35, sizeBytes: 2 ** 40, arrays: [],
+      io: { readBytesPerSec: null, writeBytesPerSec: null, utilPct: null } }],
   });
   assert.equal((html.match(/class="lm-card\b/g) ?? []).length, 1);
-  assert.match(html, /class="nas-drive-row"/);
+  assert.equal((html.match(/class="nas-drive-bay"/g) ?? []).length, 2);
+  assert.match(html, /Bay 1 · sda/);
+  assert.match(html, /在线|Online/);
+  assert.match(html, /Bay 2 · sdb.*35°C/);
   assert.match(html, /&lt;drive&gt;/);
-  assert.match(html, /nas-rate-read">↓0 B\/s/);
-  assert.match(html, /nas-rate-write">↑—/);
+  assert.match(html, /↓0 B\/s/);
+  assert.match(html, /↑—/);
+  assert.match(html, /Reserved 200 B/);
   assert.doesNotMatch(html, /<progress|<table/);
   assert.match(html, /data-tab value="storage"/);
+});
+
+test("connector cards merge with matching shortcuts and consume their summary once", () => {
+  const t = (_zh, en) => en;
+  const summary = (title, id) => ({ title, id, pluginId: "connectors", route: "/p/connectors", status: "ok",
+    metrics: [{ label: "Movies", value: "180" }, { label: "Playing", value: "2" }, { label: "Extra", value: "hidden" }] });
+  const { cards, plugins } = overviewCards({
+    summaries: [summary("Jellyfin", "media"), summary("MoviePilot", "films"), { pluginId: "task-board" }],
+    services: { services: [{ id: "j", status: "online", latencyMs: 4 }, { id: "f", status: "offline", latencyMs: 12 }] },
+    shortcuts: [{ id: "j", name: " jellyfin ", group: "Media", url: "http://media.example:8096" },
+      { id: "f", name: "Files", group: "Storage", url: "http://nas.example:8990" }],
+  });
+  assert.deepEqual(plugins, [{ pluginId: "task-board" }]);
+  assert.equal(cards.length, 3);
+  const html = serviceCards(t, cards, "", "");
+  assert.equal((html.match(/class="nas-service-metrics"/g) ?? []).length, 2);
+  assert.match(html, /Movies.*180.*Playing.*2/);
+  assert.doesNotMatch(html, /Extra|>4 ms|>12 ms/);
+  assert.match(html, /title="[^"]*Latency 4 ms/);
+  assert.match(html, /Storage · :8990/);
+  assert.match(html, /aria-label="Offline"/);
+  assert.match(html, /href="\/p\/connectors" data-navigate/);
 });
 
 test("service icons match familiar service names ahead of broader URL or group hints", () => {
