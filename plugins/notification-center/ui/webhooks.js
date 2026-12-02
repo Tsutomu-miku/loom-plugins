@@ -10,7 +10,7 @@ const labels = {
   name: ["名称", "Name"], category: ["通知分类", "Category"], source: ["来源名称", "Source label"],
   level: ["默认级别", "Default severity"], url: ["默认链接（选填）", "Default link (optional)"],
   event: ["仅接收此事件类型（选填）", "Only accept this event type (optional)"],
-  eventHelp: ["例如 MoviePilot 的 notice.message。留空接受所有消息。", "For example, notice.message from MoviePilot. Leave blank to accept every message."],
+  eventHelp: ["例如 notice.message。使用 MoviePilot 钉钉通知渠道时留空。", "For example, notice.message. Leave blank for MoviePilot’s DingTalk channel."],
   useHttps: ["通过公网调用时请使用 HTTPS。", "Use HTTPS for public requests."],
   info: ["信息", "Info"], warn: ["警告", "Warning"], error: ["错误", "Error"],
   count: ["接收次数", "Requests"], never: ["尚未触发", "Never triggered"],

@@ -55,6 +55,9 @@ test("inbound hooks isolate credentials and scopes, normalize messages and use t
   assert.equal((await receive({ content: "rate limited" })).status, 429);
   now += 60_000;
   assert.equal((await receive({ content: "After one minute" })).status, 202);
+  const robot = await receive({ msgtype: "markdown", markdown: { title: "MoviePilot v3", text: "**入库完成**" } });
+  assert.deepEqual(robot, { status: 200, body: { errcode: 0, errmsg: "ok", accepted: true } });
+  assert.deepEqual(sent.at(-1).message, { title: "MoviePilot v3", text: "**入库完成**", url: "https://media.example/" });
   route("PUT /hooks/:id", { params, body: { enabled: false } });
   assert.equal((await receive({ title: "Disabled" })).status, 403);
   assert.equal(route("DELETE /hooks/:id", { params }).body.ok, true);
