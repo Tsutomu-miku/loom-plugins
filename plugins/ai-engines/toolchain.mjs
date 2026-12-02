@@ -90,7 +90,7 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     ...(env.NODE_EXTRA_CA_CERTS && { NODE_EXTRA_CA_CERTS: env.NODE_EXTRA_CA_CERTS }),
     ...(proxy && {
       HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy,
-      NO_PROXY: "", no_proxy: "", NPM_CONFIG_USERCONFIG: "/dev/null", NPM_CONFIG_GLOBALCONFIG: "/dev/null",
+      NO_PROXY: "", no_proxy: "",
     }),
   });
   const selections = () => {
@@ -203,7 +203,11 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     await rename(replacement, stateFile);
   }
   async function stageNpm(id, candidate, dir, home, proxy) {
-    const npm = toolEnv(home, proxy);
+    // npm refuses to use the same file for both configuration layers.
+    const userConfig = join(home, "isolated-user.npmrc");
+    const globalConfig = join(home, "isolated-global.npmrc");
+    await Promise.all([userConfig, globalConfig].map(path => writeFile(path, "", { mode: 0o600, flag: "wx" })));
+    const npm = { ...toolEnv(home, proxy), NPM_CONFIG_USERCONFIG: userConfig, NPM_CONFIG_GLOBALCONFIG: globalConfig };
     const promise = run("npm", ["install", "--prefix", dir, "--registry", npmRegistry, "--ignore-scripts",
       "--no-audit", "--no-fund", "--strict-ssl", "--save-exact", tools[id].package + "@" + candidate.version],
     { env: npm, cwd: dir, signal: abort.signal, timeout: 150000, maxBuffer: ioLimit });
