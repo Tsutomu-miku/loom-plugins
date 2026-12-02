@@ -26,7 +26,20 @@ export function chartModel(rows, keys, { mini = false, start, end, threshold } =
   return { width, height, left, right, top, bottom, from, to, lo, hi, x, y };
 }
 
-function plot(rows, keys, geometry, id) {
+function smoothPath(points) {
+  let [x, y] = points[0];
+  let path = "M " + precision(x) + " " + precision(y);
+  for (const [nextX, nextY] of points.slice(1)) {
+    const middle = precision((x + nextX) / 2);
+    // Keep the curve between adjacent measurements, including sharp peaks.
+    path += " C " + middle + " " + precision(y) + " " + middle + " " + precision(nextY) +
+      " " + precision(nextX) + " " + precision(nextY);
+    [x, y] = [nextX, nextY];
+  }
+  return path;
+}
+
+function plot(rows, keys, geometry, id, smooth = false) {
   const { x, y, top, bottom } = geometry;
   const define = '<defs><linearGradient id="' + id + '" x1="0" x2="0" y1="' + top + '" y2="' + bottom +
     '" gradientUnits="userSpaceOnUse"><stop class="nas-area-start" offset="0"/><stop class="nas-area-end" offset="1"/></linearGradient></defs>';
@@ -35,16 +48,17 @@ function plot(rows, keys, geometry, id) {
     const segments = [];
     let points = [];
     for (const row of rows) {
-      if (Number.isFinite(row[key])) points.push([precision(x(row.ts)), precision(y(row[key]))]);
+      if (Number.isFinite(row[key])) points.push([x(row.ts), y(row[key])]);
       else if (points.length) { segments.push(points); points = []; }
     }
     if (points.length) segments.push(points);
     return segments.map(segment => {
       const [first] = segment, last = segment.at(-1);
-      if (segment.length === 1) return '<circle class="' + css + '" cx="' + first[0] + '" cy="' + first[1] + '" r="2.3"/>';
-      const path = "M " + segment.map(point => point.join(" ")).join(" L ");
+      if (segment.length === 1) return '<circle class="' + css + '" cx="' + precision(first[0]) +
+        '" cy="' + precision(first[1]) + '" r="2.3"/>';
+      const path = smooth ? smoothPath(segment) : "M " + segment.map(point => point.map(precision).join(" ")).join(" L ");
       return (!index ? '<path class="nas-area" fill="url(#' + id + ')" d="' + path +
-        " L " + last[0] + " " + bottom + " L " + first[0] + " " + bottom + ' Z"/>' : "") +
+        " L " + precision(last[0]) + " " + bottom + " L " + precision(first[0]) + " " + bottom + ' Z"/>' : "") +
         '<path class="' + css + '" d="' + path + '" vector-effect="non-scaling-stroke"/>';
     }).join("");
   }).join("");
@@ -53,20 +67,29 @@ function plot(rows, keys, geometry, id) {
 export function sparkline(rows, key, second) {
   const keys = second ? [key, second] : [key], geometry = chartModel(rows, keys, { mini: true });
   return geometry ? '<svg viewBox="0 0 240 32" aria-hidden="true" preserveAspectRatio="none">' +
-    plot(rows, keys, geometry, "nas-spark-" + key) + "</svg>" : "";
+    plot(rows, keys, geometry, "nas-spark-" + key, true) + "</svg>" : "";
+}
+
+export function ringGauge(value) {
+  if (!Number.isFinite(value)) return "";
+  const amount = Math.max(0, Math.min(value, 100));
+  return '<svg class="nas-ring" viewBox="0 0 48 48" aria-hidden="true">' +
+    '<circle class="nas-ring-track" cx="24" cy="24" r="20"/>' +
+    (amount > 0 ? '<circle class="nas-ring-value" cx="24" cy="24" r="20" pathLength="100" ' +
+      'stroke-dasharray="' + amount + ' 100" transform="rotate(-90 24 24)"/>' : "") + '</svg>';
 }
 
 function seriesFor(t, threshold) {
   const rate = value => bytes(value, true);
   return [
-    { title: t("CPU 使用率", "CPU utilization"), labels: [t("CPU 总量", "Total CPU"), "IOwait"],
+    { tone: "cpu", title: t("CPU 使用率", "CPU utilization"), labels: [t("CPU 总量", "Total CPU"), "IOwait"],
       keys: ["cpu_pct", "cpu_iowait_pct"], format: percent },
-    { title: t("内存占用", "Memory usage"), labels: [t("已用内存", "Used memory")], keys: ["mem_pct"], format: percent },
-    { title: t("磁盘读写吞吐", "Disk throughput"), labels: [t("读取", "Read"), t("写入", "Write")],
+    { tone: "memory", title: t("内存占用", "Memory usage"), labels: [t("已用内存", "Used memory")], keys: ["mem_pct"], format: percent },
+    { tone: "disk", title: t("磁盘读写吞吐", "Disk throughput"), labels: [t("读取", "Read"), t("写入", "Write")],
       keys: ["disk_read_bps", "disk_write_bps"], format: rate },
-    { title: t("网络吞吐", "Network throughput"), labels: ["↓ RX", "↑ TX"],
+    { tone: "network", title: t("网络吞吐", "Network throughput"), labels: ["↓ RX", "↑ TX"],
       keys: ["rx_bps", "tx_bps"], format: rate },
-    { title: t("CPU 封装温度", "CPU package temperature"), labels: [t("温度", "Temperature"), t("告警阈值", "Alert threshold")],
+    { tone: "temperature", title: t("CPU 封装温度", "CPU package temperature"), labels: [t("温度", "Temperature"), t("告警阈值", "Alert threshold")],
       keys: ["temp_c"], format: value => scalar(value, "°C", 1), threshold },
   ];
 }
@@ -97,7 +120,7 @@ function chartCard(t, data, window, config, index) {
   });
   const surface = geometry ? chartSurface(t, rows, window, config, geometry) :
     '<div class="nas-chart-empty">' + t("等待采样数据", "Waiting for samples") + "</div>";
-  return '<article class="lm-card nas-chart-card" data-chart="' + index + '"><header class="lm-card-head"><h2>' +
+  return '<article class="lm-card nas-chart-card nas-metric-' + config.tone + '" data-chart="' + index + '"><header class="lm-card-head"><h2>' +
     esc(title) + "</h2>" + legend + '</header><dl class="nas-chart-stats">' +
     field(t("当前", "Latest"), "current") + field(t("平均", "Average"), "avg") + field(t("峰值", "Peak"), "max") +
     "</dl>" + surface + "</article>";

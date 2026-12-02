@@ -102,7 +102,11 @@
   width: fit-content;
   max-width: 88%;
   border-color: var(--brand-border);
-  background: var(--brand-soft);
+  border-inline-start: 2px solid var(--brand-primary);
+  background: var(--bg-elevated);
+}
+[data-theme="light"] .loom-bot-message.is-user {
+  background: color-mix(in srgb, var(--bg-elevated) 97%, var(--brand-primary));
 }
 .loom-bot-text { margin-top: 5px; }
 .loom-bot-tools { margin-top: 10px; color: var(--text-secondary); }
