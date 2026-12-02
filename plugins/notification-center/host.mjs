@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { installWeixinApprovals } from "./weixin-approvals.mjs";
+import { installWebhooks } from "./webhooks.mjs";
 
 const defaults = {
   runFailed: true, approvalRequested: true, desktop: false, quietStart: "", quietEnd: "", cooldown: 60, rules: [],
@@ -106,7 +107,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
       (!filter.category || item.category === filter.category) &&
       (!filter.level || item.level === filter.level));
     return { unread: all.filter(item => item.status === "unread").length,
-      categories: [...new Set([...categories, ...all.map(item => item.category)])],
+      categories: [...new Set([...categories, ...hooks.categories(), ...all.map(item => item.category)])],
       groups: groupNotices(matching),
     };
   }
@@ -126,8 +127,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
       url: input.url, groupKey: input.groupKey, dedupKey: input.dedupKey, status: "unread", createdAt, deliveries: [],
     };
     const policy = settings();
-    const configured = ctx.channels.list().filter(item => item.capabilities.send &&
-      (!input.weixinOnly || item.platform === "weixin"));
+    const configured = ctx.channels.list().filter(item => item.capabilities.send);
     const selected = new Set(input.channels ?? policy.rules
       .filter(rule => (rule.category === "*" || rule.category === row.category) &&
         levels.indexOf(row.level) >= levels.indexOf(rule.minimum)).flatMap(rule => rule.channels));
@@ -167,6 +167,8 @@ export function installNotificationCenter(ctx, now = Date.now) {
     }));
     return { ok: delivered.every(item => item.ok), delivered, id };
   }
+
+  const hooks = installWebhooks(ctx, { now, notify, allowedUrl, validCategory });
 
   function state(id, value) {
     const record = rows().find(({ value }) => value.id === id);

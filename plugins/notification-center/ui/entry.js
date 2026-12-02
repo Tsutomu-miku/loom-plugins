@@ -1,3 +1,5 @@
+import { mountWebhooks } from "./webhooks.js";
+
 const copy = {
   title:["通知中心","Notification center"], inbox:["收件箱","Inbox"], rules:["路由与规则","Routing and rules"],
   bell:["通知","Notifications"], unread:["未读","Unread"], all:["全部","All"], archived:["已归档","Archived"],
@@ -173,6 +175,7 @@ export function mountPage(container,sdk) {
   container.append(root);
   let tab="inbox", state="unread", category="", level="", inbox, preferences, draft, error="", loading=false, requestVersion=0;
   let approvalStatus, pairing, approvalBusy=false;
+  let disposeHooks;
   const expanded=new Set();
   const channels=()=>preferences?.channels.filter(channel=>channel.capabilities.send)??[];
   const options=(values,value,empty="")=>values.map(key=>`<option value="${escape(key)}" ${key===value?"selected":""}>${escape(t(key==="*"?"all":key||empty))}</option>`).join("");
@@ -254,19 +257,22 @@ export function mountPage(container,sdk) {
   }
   function render(){
     if(sdk.signal.aborted)return;
+    disposeHooks?.();
+    disposeHooks=undefined;
     root.innerHTML=`<header class="lm-page-head"><h1 class="lm-title">${escape(t("title"))}</h1>
       ${tab==="inbox"?`<div class="lm-actions">${button(t("readAll"),`data-read-all ${inbox?.unread?"":"disabled"}`)}
         ${button(t("test"),"data-test","lm-btn-primary")}</div>`:""}</header>
-      <nav class="lm-tabs nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules"].map(key=>
-        `<button type="button" class="lm-tab" data-tab="${key}" aria-pressed="${key===tab}">${escape(t(key))}</button>`).join("")}</nav>
+      <nav class="lm-tabs nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules","hooks"].map(key=>
+        `<button type="button" class="lm-tab" data-tab="${key}" aria-pressed="${key===tab}">${escape(key==="hooks"?(sdk.locale==="en"?"Inbound webhooks":"外部入站"):t(key))}</button>`).join("")}</nav>
       ${error?`<p role="alert" class="lm-banner is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
-      ${tab==="inbox"?inboxMarkup():prefsMarkup()}`;
+      ${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}`;
+    if(tab==="hooks")disposeHooks=mountWebhooks(root.querySelector("[data-hooks]"),sdk,signalChanged);
     for(const detail of root.querySelectorAll("[data-group]")) {
       detail.ontoggle=()=>{if(detail.open)expanded.add(detail.dataset.group);else expanded.delete(detail.dataset.group);};
     }
   }
   async function refresh({ force=false }={}) {
-    if (sdk.signal.aborted || (loading&&!force)) return;
+    if (sdk.signal.aborted || tab==="hooks" || (loading&&!force)) return;
     const current=++requestVersion, view=tab;
     loading=true;
     try{
@@ -302,7 +308,10 @@ export function mountPage(container,sdk) {
     const node=event.target.closest("button");
     if(!node||node.type==="submit")return;
     const action=node.dataset;
-    if(action.tab){tab=action.tab;error="";render();void refresh({force:true});}
+    if(action.tab){
+      if(tab===action.tab)return;
+      requestVersion++;loading=false;tab=action.tab;error="";render();void refresh({force:true});
+    }
     else if(action.state){state=action.state;render();void refresh({force:true});}
     else if("manage" in action)sdk.navigate("/plugins");
     else if("retry" in action)void refresh({force:true});
@@ -371,5 +380,5 @@ export function mountPage(container,sdk) {
   };
   const unlisten=sdk.onLocaleChange(render), stop=observe(refresh);
   render();void refresh({force:true});
-  return ()=>{stop();unlisten();cleanup();root.remove();};
+  return ()=>{disposeHooks?.();stop();unlisten();cleanup();root.remove();};
 }

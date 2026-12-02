@@ -64,6 +64,21 @@ test("HTTP uses a direct agent by default and the environment proxy only when se
   assert.deepEqual([calls, proxyCalls], [1, 1]);
 });
 
+test("activation deletes only the retired media polling records", async t => {
+  const { storage, activate, add } = harness(t);
+  const row = await add("custom-http", "http://192.168.1.1");
+  const key = "connector:" + row.id;
+  const before = structuredClone(storage.get(key));
+  storage.set("media-notifications", { enabled: true });
+  storage.set("media-cursor:" + row.id, { latest: 42 });
+  storage.set("media-cursors", { keep: true });
+  activate();
+  assert.equal(storage.has("media-notifications"), false);
+  assert.equal(storage.has("media-cursor:" + row.id), false);
+  assert.equal(storage.has("media-cursors"), true);
+  assert.deepEqual(storage.get(key), before);
+});
+
 test("URL, DNS, redirects, response bounds and credential redaction are enforced", async t => {
   for (const url of ["file:///tmp/test", "https://name:pass@example.test", "http://127.1", "http://169.254.169.254", "http://service:2375", "http://service/a/../b"])
     assert.throws(() => urlFor(url), ConnectorError);
