@@ -52,7 +52,7 @@ export function settingsForm(t, draft, notifyAvailable, saving) {
     (saving ? " disabled" : "") + ">" + t("保存设置", "Save settings") + "</button></footer></form>";
 }
 
-export function editService(t, existing, onSave, onClose) {
+export function editService(t, existing, onSave, onClose, proxyApps = []) {
   const item = existing ?? { id: globalThis.crypto?.randomUUID?.() ?? "svc-" + Date.now().toString(36) +
     "-" + Math.random().toString(36).slice(2, 9), probeEnabled: true, alertOnDown: false };
   const dialog = document.createElement("dialog");
@@ -65,6 +65,13 @@ export function editService(t, existing, onSave, onClose) {
     field(t("服务名称", "Service name"), "name", item.name, "required maxlength=70 autofocus") +
     field(t("分组", "Group"), "group", item.group, "maxlength=40") +
     field(t("服务地址", "Service URL"), "url", item.url, "type=url required maxlength=500 placeholder=https://") +
+    (proxyApps.length || item.proxySlug ? '<label class="lm-field">' +
+      t("关联反代应用（可选）", "Linked proxy app (optional)") + '<select class="lm-select" name="proxySlug"><option value="">' +
+      t("不关联", "None") + '</option>' +
+      [...proxyApps, ...(item.proxySlug && !proxyApps.some(app => app.slug === item.proxySlug)
+        ? [{ slug: item.proxySlug, name: item.proxySlug }] : [])].map(app =>
+          '<option value="' + esc(app.slug) + '"' + (item.proxySlug === app.slug ? ' selected' : '') + '>' +
+          esc(app.name) + '</option>').join("") + '</select></label>' : "") +
     field(t("探活地址（可选）", "Health URL (optional)"), "healthUrl", item.healthUrl, "type=url maxlength=500 placeholder=https://") +
     check(t("检测连通状态", "Check reachability"), "probeEnabled", item.probeEnabled) +
     check(t("离线时告警", "Alert when offline"), "alertOnDown", item.alertOnDown) +
@@ -75,7 +82,8 @@ export function editService(t, existing, onSave, onClose) {
     event.preventDefault();
     const form = new FormData(event.target);
     onSave({ id: item.id, name: form.get("name"), group: form.get("group"), url: form.get("url"),
-      healthUrl: form.get("healthUrl"), probeEnabled: form.has("probeEnabled"), alertOnDown: form.has("alertOnDown") });
+      healthUrl: form.get("healthUrl"), probeEnabled: form.has("probeEnabled"), alertOnDown: form.has("alertOnDown"),
+      ...(form.get("proxySlug") && { proxySlug: form.get("proxySlug") }) });
     dialog.close();
   };
   dialog.addEventListener("close", () => { dialog.remove(); onClose(); }, { once: true });

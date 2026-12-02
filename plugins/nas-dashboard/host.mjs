@@ -44,14 +44,17 @@ function cleanSettings(value, statfs, previous) {
     }),
     services: services.map(service => {
       const id = service?.id, name = text(service?.name, 70);
+      const proxySlug = service?.proxySlug;
       if (typeof id !== "string" || !/^[a-z0-9-]{3,64}$/.test(id) || ids.has(id) || !name ||
-          typeof service.probeEnabled !== "boolean" || typeof service.alertOnDown !== "boolean")
+          typeof service.probeEnabled !== "boolean" || typeof service.alertOnDown !== "boolean" ||
+          (proxySlug && (typeof proxySlug !== "string" || !/^[a-z0-9][a-z0-9-]{1,31}$/.test(proxySlug))))
         throw Error("invalid_service");
       ids.add(id);
       return {
         id, name, group: text(service.group, 40), url: serviceUrl(service.url),
         healthUrl: service.healthUrl ? serviceUrl(service.healthUrl) : "",
         probeEnabled: service.probeEnabled, alertOnDown: service.alertOnDown,
+        ...(proxySlug && { proxySlug }),
       };
     }),
     interval,
@@ -246,15 +249,30 @@ export function apply(ctx, {
     },
   });
   register("GET", "/status", telemetryStatus);
-  register("GET", "/overview", async ({ query, signal }) => ({
-    ...await overview({ locale: localeOf(query?.locale), summaries: true, signal }),
-    samples, alerts: settings.alerts, historyFault,
-    shortcuts: settings.services.map(({ id, name, group, url }) => ({ id, name, group, url })),
-  }));
+  register("GET", "/overview", async ({ query, signal, accessScope }) => {
+    const gateway = ctx.getService("gateway");
+    const panel = gateway && ctx.getService("reverse-proxy-panel");
+    const cloudTraffic = panel && gateway.traffic();
+    const labels = panel ? Object.fromEntries(gateway.list().map(({ slug, name }) => ["proxy:" + slug, name])) : {};
+    return {
+      ...await overview({ locale: localeOf(query?.locale), summaries: true, signal }),
+      samples, alerts: settings.alerts, historyFault, accessScope: accessScope ?? "lan",
+      ...(cloudTraffic && { cloudTraffic, appLabels: labels }),
+      shortcuts: settings.services.map(({ id, name, group, url, proxySlug }) => {
+        const app = proxySlug && gateway?.get(proxySlug);
+        return { id, name, group, url,
+          ...(app && { proxySlug, proxyAvailable: app.enabled && gateway.publicAllowed(app), highBandwidth: app.highBandwidth }),
+        };
+      }),
+    };
+  });
   register("GET", "/disks", () => storageSummary(snapshot ?? undefined));
   register("GET", "/history", ({ query }) => historyWindow(query));
   register("POST", "/services/check", refreshServices);
-  register("GET", "/settings", () => ({ settings, notifyAvailable: Boolean(notify()) }));
+  register("GET", "/settings", () => ({
+    settings, notifyAvailable: Boolean(notify()),
+    proxyApps: ctx.getService("gateway")?.list().map(({ slug, name }) => ({ slug, name })) ?? [],
+  }));
   register("PUT", "/settings", ({ body }) => {
     const next = cleanSettings(body, statfs, settings);
     ctx.kv.set(settingsKey, next);
