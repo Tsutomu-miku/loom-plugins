@@ -13,9 +13,14 @@ const digest = value => createHash("sha256").update(value).digest("hex");
 const fault = (status, error) => ({ status, body: { error } });
 const view = ({ secret: _secret, ...hook }) => hook;
 
-function message(hook, payload, allowedUrl, redact) {
+function robotMessage(payload) {
+  if (payload?.msgtype === "markdown" && object(payload.markdown)) return payload.markdown;
+  if (payload?.msgtype === "text" && typeof payload.text?.content === "string") return payload.text;
+}
+
+function message(hook, payload, robot, allowedUrl, redact) {
   if (!object(payload)) return undefined;
-  const nested = object(payload.data) ? payload.data : {};
+  const nested = robot ?? (object(payload.data) ? payload.data : {});
   const fields = (...names) => [nested, payload].flatMap(record => names.map(name => record[name]))
     .find(value => typeof value === "string" && value.trim());
   const title = inline(redact(fields("title")), 120);
@@ -77,7 +82,11 @@ export function installWebhooks(ctx, { now, notify, allowedUrl, validCategory })
   async function receive({ params, body, accessScope }) {
     const hook = get(params.id);
     if (!hook?.enabled || (!hook.allowPublic && accessScope !== "lan")) return fault(403, "webhook_unavailable");
-    if (hook.eventType && body?.type !== hook.eventType) return { status: 202, body: { accepted: false } };
+    const robot = robotMessage(body);
+    const acknowledge = accepted => robot
+      ? { status: 200, body: { errcode: 0, errmsg: "ok", accepted } }
+      : { status: 202, body: { accepted } };
+    if (hook.eventType && body?.type !== hook.eventType) return acknowledge(false);
     const at = now();
     const recent = (hits.get(hook.id) ?? []).filter(time => time > at - minute);
     if (recent.length >= 30) {
@@ -87,7 +96,7 @@ export function installWebhooks(ctx, { now, notify, allowedUrl, validCategory })
     hits.set(hook.id, [...recent, at]);
     hook.lastTriggeredAt = at;
     hook.triggerCount += 1;
-    const input = message(hook, body, allowedUrl, redact);
+    const input = message(hook, body, robot, allowedUrl, redact);
     hook.lastError = input ? null : "invalid_payload";
     save(hook);
     if (!input) return fault(422, "invalid_payload");
@@ -95,7 +104,7 @@ export function installWebhooks(ctx, { now, notify, allowedUrl, validCategory })
       const result = await notify(input);
       if (!result.id) throw new Error("notification unavailable");
       if (!result.ok) status(hook, "delivery_failed");
-      return { status: 202, body: { accepted: true } };
+      return acknowledge(true);
     } catch {
       status(hook, "notification_failed");
       return fault(503, "notification_failed");
