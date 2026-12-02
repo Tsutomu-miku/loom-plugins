@@ -1,26 +1,34 @@
 import { engineEnvironment, runEngine } from "./runner.mjs";
 import { readCodexModels } from "./codex-models.mjs";
-import { cliVersion, discoverDsh } from "./dsh-models.mjs";
+import { discoverDsh } from "./dsh-models.mjs";
+import { createToolchain, tools } from "./toolchain.mjs";
 
 export async function apply(ctx) {
   const env = engineEnvironment(process.env, ctx.dataDir);
-  const versions = new Map();
+  const toolchain = createToolchain(ctx);
+  await toolchain.initialize();
+  ctx.onActivate(toolchain.activate);
+  ctx.onDispose(toolchain.close);
+  const version = engine => toolchain.rows().find(row => row.id === engine)?.installed;
   const provider = {
-    codex: async () => ({ models: await readCodexModels(ctx.dataDir, undefined, env) }),
-    dsh: async signal => discoverDsh(ctx.dataDir, env, signal),
+    codex: async (_, binary) => ({ models: await readCodexModels(ctx.dataDir, undefined, env, binary) }),
+    dsh: async (signal, binary) => discoverDsh(ctx.dataDir, env, signal, binary),
   };
-  for (const engine of Object.keys(provider)) await cliVersion(engine, ctx.dataDir, env).then(version => versions.set(engine, version));
   for (const [engine, load] of Object.entries(provider)) {
     let cached, pending, lastError, credentialError;
     async function discover(options = {}) {
-      if (!options.refresh && cached?.expires > Date.now()) return cached.data;
-      if (pending) return pending;
-      pending = load(options.signal).then(data => {
+      const binary = options.binary ?? toolchain.resolve(engine);
+      if (!options.refresh && cached?.binary === binary && cached.expires > Date.now()) return cached.data;
+      if (pending?.binary === binary) return pending.task;
+      const task = load(options.signal, binary).then(data => {
         lastError = undefined;
-        cached = { data, expires: Date.now() + 15000 };
+        cached = { data, binary, expires: Date.now() + 15000 };
         return data;
-      }, error => { lastError = "engine_models_unavailable"; throw error; }).finally(() => { pending = undefined; });
-      return pending;
+      }, error => { lastError = "engine_models_unavailable"; throw error; }).finally(() => {
+        if (pending?.task === task) pending = undefined;
+      });
+      pending = { task, binary };
+      return task;
     }
     ctx.registerEngine({
       id: engine, name: engine === "codex" ? "Codex" : "DSH",
@@ -28,15 +36,16 @@ export async function apply(ctx) {
       capabilities: { workspaceWrite: true, fullAccess: true, streaming: true, images: engine === "codex", customMcp: true },
       secrets: [env.OPENAI_API_KEY, env.DEEPSEEK_API_KEY].filter(Boolean),
       getStatus() {
-        return { status: !versions.get(engine) ? "unavailable" : credentialError ? "unconfigured" : lastError ? "error" : "ready",
+        return { status: !version(engine) ? "unavailable" : credentialError ? "unconfigured" : lastError ? "error" : "ready",
           statusDetail: credentialError ?? lastError, defaultModel: cached?.data.models.find(model => model.isDefault)?.id };
       },
       async listModels(options) { return (await discover(options)).models; },
       async run(request) {
+        const binary = toolchain.resolve(engine);
         let disabled;
-        if (engine === "dsh") disabled = (await discover({ signal: request.signal })).disabled;
+        if (engine === "dsh") disabled = (await discover({ signal: request.signal, binary })).disabled;
         const outcome = await runEngine({
-          root: ctx.dataDir, workdir: request.workdir, engine, prompt: request.prompt, model: request.model,
+          root: ctx.dataDir, workdir: request.workdir, engine, binary, prompt: request.prompt, model: request.model,
           reasoningEffort: request.reasoningEffort, nativeId: request.nativeSessionId, bridge: request.mcpBridge,
           disabled, signal: request.signal, callbacks: request,
           sandbox: request.sandbox, mcpServers: request.mcpServers, attachments: request.attachments,
@@ -49,7 +58,7 @@ export async function apply(ctx) {
       },
     });
   }
-  const list = () => ctx.engines.list().map(engine => ({ ...engine, version: versions.get(engine.id) }));
+  const list = () => ctx.engines.list().map(engine => ({ ...engine, version: version(engine.id) }));
   const schema = { type: "string", pattern: "^[a-z][a-z0-9._-]{1,31}$" };
   ctx.registerAction({ id: "list", name: "列出 AI 引擎", description: "列出已注册引擎及其状态。", risk: "read",
     input_schema: { type: "object", additionalProperties: false }, handler: () => ({ ok: true, summary: "engines", data: { engines: list() } }),
@@ -65,4 +74,28 @@ export async function apply(ctx) {
     try { return { body: { models: await ctx.engines.listModels(params.id, { refresh: query?.refresh === "true", signal }) } }; }
     catch { return { status: 502, body: { error: "engine_models_unavailable" } }; }
   } });
+  const route = (method, path, handle) => ctx.registerRoute({ method, path, auth: "admin", async handler(request) {
+    try { return { body: await handle(request) }; }
+    catch (error) { return { status: error.statusCode ?? 503, body: { error: error.statusCode ? error.message : "toolchain_unavailable" } }; }
+  } });
+  route("GET", "/toolchain", () => ({ tools: toolchain.rows() }));
+  route("POST", "/toolchain/check", async () => ({ tools: await toolchain.check() }));
+  const inputSchema = { type: "object", additionalProperties: false, required: ["tool", "version"], properties: {
+    tool: { type: "string", enum: Object.keys(tools) }, version: { type: "string", minLength: 5, maxLength: 80 },
+  } };
+  for (const [operation, name] of [["upgrade", "升级 AI 工具"], ["rollback", "回滚 AI 工具"]]) {
+    route("POST", "/toolchain/:id/" + operation, ({ params, body }) => {
+      if (body?.confirmed !== true) throw Object.assign(new Error("toolchain_confirmation_required"), { statusCode: 409 });
+      return toolchain[operation](params.id, body.version);
+    });
+    ctx.registerAction({ id: "toolchain_" + operation, name, description: "Stage and verify the requested version before updating the Loom engine selection.",
+      risk: "confirm", timeout_seconds: 360, input_schema: inputSchema, async handler({ input }) {
+        try { return { ok: true, summary: "toolchain_" + operation, data: await toolchain[operation](input.tool, input.version) }; }
+        catch (error) { return { ok: false, summary: error.statusCode ? error.message : "toolchain_unavailable" }; }
+      } });
+  }
+  ctx.registerAction({ id: "toolchain_check", name: "检查 AI 工具版本", description: "Compare local and vendor versions.",
+    risk: "read", timeout_seconds: 180, input_schema: { type: "object", additionalProperties: false },
+    async handler() { return { ok: true, summary: "toolchain_versions", data: { tools: await toolchain.check() } }; },
+  });
 }

@@ -164,7 +164,7 @@ export function createOutputReader(engine, callbacks = {}, isResume = false) {
   return { state, read };
 }
 
-export async function runEngine({ root, workdir, engine, prompt, nativeId, model, reasoningEffort, disabled, bridge,
+export async function runEngine({ root, workdir, engine, binary = engine, prompt, nativeId, model, reasoningEffort, disabled, bridge,
   sandbox = "read-only", mcpServers = {}, attachments = [], signal, callbacks, onProgress, launch = spawn }) {
   if (nativeId && !sessionId.test(nativeId)) throw new Error("invalid_engine_session");
   if (model && !modelPattern.test(model)) throw new Error("invalid_model");
@@ -194,7 +194,7 @@ export async function runEngine({ root, workdir, engine, prompt, nativeId, model
       args = dshArgs(options);
     }
 
-    const child = launch(engine, args, { cwd: workdir, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
+    const child = launch(binary, args, { cwd: workdir, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
     const { state, read } = createOutputReader(engine, callbacks ?? onProgress, !!nativeId);
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let stderr = "", timer;
