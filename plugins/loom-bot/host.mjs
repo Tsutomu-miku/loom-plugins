@@ -449,6 +449,8 @@ export function installBot(ctx) {
   }
 
   ctx.events.on("channel.message.received", ({ payload: event }) => {
+    if (event.platform === "weixin" && typeof event.text === "string" &&
+      /^(?:(?:同意|拒绝|approve|reject)\s+[A-Z2-7]{8}|(?:绑定审批|pair-approval)\s+[A-Z2-7]{12})$/i.test(event.text.trim())) return;
     const config = settings();
     if (!config.enabledChannels.includes(event.channelId)) return;
     const channel = ctx.channels.get(event.channelId);
