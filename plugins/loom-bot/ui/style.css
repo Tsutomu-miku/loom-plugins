@@ -7,6 +7,7 @@
 }
 .loom-bot-sessions, .loom-bot-conversation { min-height: 0; border-radius: 0; border-width: 0; }
 .loom-bot-sessions { overflow: auto; border-right-width: 1px; }
+.loom-bot-sessions [data-create] { width: 100%; justify-content: center; }
 .loom-bot-conversation { background: var(--bg-surface); }
 .loom-bot-sessions .lm-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .loom-bot-session {
@@ -150,8 +151,8 @@
   .loom-bot-workspace-bar { padding: 8px 10px; }
   .loom-bot-views .lm-tab { padding-inline: 5px; }
   .loom-bot-chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .loom-bot-sessions { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-width: 0 0 1px; }
-  .loom-bot-sessions > .lm-card-head { margin: 0; flex: none; }
+  .loom-bot-sessions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 7px 9px; border-width: 0 0 1px; }
+  .loom-bot-sessions > .lm-card-head { margin: 0; }
   .loom-bot-sessions .lm-list { display: flex; min-width: 0; overflow: auto; scrollbar-width: thin; }
   .loom-bot-session { flex: 0 0 auto; width: auto; max-width: 170px; display: grid; gap: 2px; padding: 3px 6px; }
   .loom-bot-session-badges { max-width: none; justify-content: flex-start; flex-wrap: nowrap; }
