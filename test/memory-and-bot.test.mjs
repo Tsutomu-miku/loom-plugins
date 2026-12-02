@@ -309,7 +309,23 @@ test("Bot upgrades legacy overrides and keeps historical message provenance", as
   assert.equal(stored.find(item => item.content === "New reply").model, "reported-model");
 });
 
-test("Loom Bot renders inherited defaults and historical engine and model badges", async t => {
+test("Loom Bot returns the requested history with its session list only when requested", async t => {
+  const f = await fixture(t);
+  installBot(f.ctx);
+  const list = query => f.call("GET/sessions", {}, {}, query).then(({ body }) => body);
+  assert.equal((await list({ thread: "latest" })).thread, null);
+  const { body: first } = await f.call("POST/sessions", { title: "Saved conversation" });
+  await f.call("POST/sessions/:id/messages", { text: "/help" }, { id: first.id });
+  await f.call("POST/sessions", { title: "Other conversation" });
+  assert.equal(Object.hasOwn(await list({}), "thread"), false);
+  const selected = await list({ thread: first.id });
+  assert.equal(selected.thread.session.id, first.id);
+  assert.equal(selected.thread.messages[0].content, "/help");
+  const latest = await list({ thread: "missing" });
+  assert.equal(latest.thread.session.id, latest.sessions[0].id);
+});
+
+test("Loom Bot renders saved history before slow engine and model discovery", async t => {
   const previous = globalThis.document;
   globalThis.document = { head: { append() {} }, createElement: () => ({ remove() {} }) };
   t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
@@ -321,19 +337,30 @@ test("Loom Bot renders inherited defaults and historical engine and model badges
   const controller = new AbortController();
   const session = { id: "one", source: "channel", platform: "weixin", title: "Chat", engine: null, model: null, effectiveEngine: "codex" };
   const engines = [{ id: "codex", name: "Codex" }, { id: "dsh", name: "DSH" }];
-  const fixtures = {
-    engines: { engines }, sessions: { sessions: [session], defaults: { engine: "codex", model: "gpt-current" } },
-    "sessions/one": { session, messages: [{ role: "assistant", engine: "dsh", model: "prior-model", content: "Prior response" }] },
-    "engines/codex/models": { models: [{ id: "gpt-current", name: "GPT Current" }] },
-  };
+  const discovery = Promise.withResolvers(), catalog = Promise.withResolvers(), chats = Promise.withResolvers();
+  const requests = new Map([
+    ["engines", discovery.promise], ["engines/codex/models", catalog.promise], ["sessions?thread=latest", chats.promise],
+  ]);
+  const calls = [];
   const dispose = mountBot(target, { locale: "en", signal: controller.signal, onLocaleChange: () => () => {},
-    apiFetch: async path => fixtures[path] });
+    apiFetch: async path => { calls.push(path); return requests.get(path); } });
   t.after(() => { controller.abort(); dispose(); });
+  assert.deepEqual(calls, ["sessions?thread=latest", "engines"]);
+  assert.match(target.html, /Loading conversations/);
+  assert.doesNotMatch(target.html, /No conversations yet|Install an engine provider/);
+  chats.resolve({ sessions: [session], defaults: { engine: "codex", model: "gpt-current" },
+    thread: { session, messages: [{ role: "assistant", engine: "dsh", model: "prior-model", content: "Prior response" }] } });
   await pause(0);
+  assert.match(target.html, /Prior response/);
+  assert.doesNotMatch(target.html, /Loading conversations/);
+  discovery.resolve({ engines });
+  await pause(0);
+  assert.ok(calls.includes("engines/codex/models"));
   assert.match(target.html, /Follow default \(current: Codex\)/);
   assert.match(target.html, /Follow default \(current: gpt-current\)/);
   assert.match(target.html, /WeChat<\/span><span class="lm-badge" title="Codex">Codex/);
   assert.match(target.html, /loom-bot-message-engine">DSH · prior-model/);
+  catalog.resolve({ models: [{ id: "gpt-current", name: "GPT Current" }] });
 });
 
 test("WeChat reuses a prefetched typing ticket, stops typing, then sends only the final chat message", { timeout: 5000 }, async t => {

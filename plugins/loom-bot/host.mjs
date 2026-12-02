@@ -167,6 +167,15 @@ export function installBot(ctx) {
     const config = settings();
     return { sessions: chat().list().map(session => publicSession(session, config)), defaults: { engine: config.engine, model: config.model } };
   }
+  function readThread(session) {
+    return { session, messages: chat().messages(session.id), busy: queues.has(session.id) };
+  }
+  function sessionsPage({ query }) {
+    const data = listedSessions();
+    if (typeof query?.thread !== "string") return data;
+    const selected = data.sessions.find(session => session.id === query.thread) ?? data.sessions[0];
+    return { ...data, thread: selected ? readThread(selected) : null };
+  }
   function changeOverride(session, engine, model) {
     if ((session.engine || null) === engine && (session.model || null) === model) return;
     session.engine = engine;
@@ -569,7 +578,7 @@ export function installBot(ctx) {
   });
 
   const routes = [
-    ["GET", "/sessions", listedSessions],
+    ["GET", "/sessions", sessionsPage],
     ["POST", "/sessions", ({ body }) => publicSession(create(trimmed(body?.title, 64), { ...settings(), locale: locales(body?.locale ?? settings().locale) }))],
     ["PATCH", "/sessions/:id/engine", ({ params, body }) => serial(params.id, async () => {
       const session = sessionFor(params.id);
@@ -584,10 +593,7 @@ export function installBot(ctx) {
       try { return { models: await ctx.engines.listModels(params.id, { refresh: query?.refresh === "true", signal }) }; }
       catch { throw new BotError("engine_models_unavailable", 502); }
     }],
-    ["GET", "/sessions/:id", ({ params }) => {
-      const session = sessionFor(params.id);
-      return { session: publicSession(session), messages: chat().messages(session.id), busy: queues.has(session.id) };
-    }],
+    ["GET", "/sessions/:id", ({ params }) => readThread(publicSession(sessionFor(params.id)))],
     ["DELETE", "/sessions/:id", ({ params }) => {
       const session = sessionFor(params.id);
       if (queues.has(session.id)) throw new BotError("session_busy", 409);
