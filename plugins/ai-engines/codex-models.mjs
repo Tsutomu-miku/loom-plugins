@@ -4,9 +4,9 @@ import { createInterface } from "node:readline"
 const UNAVAILABLE_MESSAGE = "codex_models_unavailable"
 
 // Discovery uses an ephemeral stdio JSON-RPC connection; task runs use `codex exec`.
-export function readCodexModels(workdir, launch = spawn, env) {
+export function readCodexModels(workdir, launch = spawn, env, binary = "codex") {
   return new Promise((resolve, reject) => {
-    const child = launch("codex", ["app-server", "--listen", "stdio://"], {
+    const child = launch(binary, ["app-server", "--listen", "stdio://"], {
       cwd: workdir,
       env,
       stdio: ["pipe", "pipe", "ignore"],

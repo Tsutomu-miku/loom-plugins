@@ -25,9 +25,9 @@ export function scopedDshConfig(text) {
   return { models: [...models.values()], disabled: [...disabled] };
 }
 
-export async function discoverDsh(workdir, env, signal) {
+export async function discoverDsh(workdir, env, signal, binary = "dsh") {
   try {
-    const { stdout } = await run("dsh", ["--profile", "headless", "--dump-config"], {
+    const { stdout } = await run(binary, ["--profile", "headless", "--dump-config"], {
       cwd: workdir, env, signal, timeout: 10000, maxBuffer: 2 * 1024 * 1024,
     });
     const config = scopedDshConfig(stdout);

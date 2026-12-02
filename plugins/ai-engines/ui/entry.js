@@ -4,7 +4,51 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 export function mount(container, sdk) {
   const words = (zh, en) => sdk.locale === "en" ? en : zh;
   let engines = [], catalog = new Map(), failure = new Set(), loading = true;
+  let tools = [], toolBusy = false, toolMessage, toolError = false;
   const query = path => sdk.apiFetch(path, { method: "GET" });
+  const update = (path, body) => sdk.apiFetch(path, { method: "POST", body });
+  async function readTools() {
+    try { tools = (await query("toolchain")).tools; } catch { tools = []; }
+    render();
+  }
+  async function toolOperation(operation, row) {
+    if (toolBusy) return;
+    const version = operation === "upgrade" ? row?.latest : row?.previous;
+    if (row && !window.confirm(operation === "upgrade" ?
+      words("验证后将为 Loom 切换到 " + row.name + " " + version + "，继续？", "Verify and switch Loom to " + row.name + " " + version + "?") :
+      words("将 Loom 恢复到 " + row.name + " " + version + "，继续？", "Restore " + row.name + " " + version + " for Loom?"))) return;
+    toolBusy = true; toolError = false; toolMessage = undefined; render();
+    try {
+      if (row) {
+        await update("toolchain/" + row.id + "/" + operation, { confirmed: true, version });
+        await Promise.all([readTools(), refresh(true)]);
+        toolMessage = words("版本已验证并切换。", "Version verified and selected.");
+      } else tools = (await update("toolchain/check", {})).tools;
+    } catch (error) {
+      toolError = true;
+      toolMessage = error?.message === "update_proxy_required" ? words("运行环境未配置更新代理。", "The runtime update proxy is not configured.") :
+        words("操作未完成。当前版本选择保持不变。", "The operation could not be completed.");
+    } finally { toolBusy = false; render(); }
+  }
+  function toolchain() {
+    return '<section class="lm-card"><header class="lm-card-head"><h2>' + words("本机工具链", "Local toolchain") +
+      '</h2><button type="button" class="lm-btn" data-check-tools' + (toolBusy ? " disabled" : "") + '>' +
+      words("检查新版本", "Check for updates") + '</button></header>' +
+      '<p class="lm-help">' + words("更新经代理下载并校验。Codex 和 DSH 在 Loom 内切换，agy 管理用户入口。",
+        "Releases are verified through the configured proxy. Codex and DSH switch inside Loom. Antigravity uses the managed user entry.") + '</p>' +
+      (toolBusy ? '<p class="lm-banner is-info" role="status">' + words("正在处理工具版本…", "Processing tool versions…") + '</p>' : "") +
+      (toolMessage ? '<p class="lm-banner is-' + (toolError ? "error" : "ok") + '" role="status">' + escape(toolMessage) + '</p>' : "") +
+      '<div class="lm-list">' + tools.map(row => '<div class="lm-row"><div class="lm-row-main"><strong>' +
+        escape(row.name) + '</strong><p class="lm-help">' + words("当前 ", "Installed ") +
+        escape(row.installed ?? "—") + ' · ' + words("上游 ", "Upstream ") + escape(row.latest ?? "—") +
+        (row.error ? ' · ' + words("检查失败", "Check failed") : "") + '</p>' +
+        (row.command ? '<code>' + escape(row.command) + '</code>' : '') + '</div><div class="lm-actions">' +
+        (row.updateAvailable ? '<button class="lm-btn lm-btn-sm lm-btn-primary" data-tool="' + escape(row.id) +
+          '" data-operation="upgrade"' + (toolBusy ? " disabled" : "") + '>' + words("升级", "Upgrade") + '</button>' : "") +
+        (row.canRollback ? '<button class="lm-btn lm-btn-sm" data-tool="' + escape(row.id) + '" data-operation="rollback"' +
+          (toolBusy ? " disabled" : "") + '>' + words("回滚至 ", "Restore ") + escape(row.previous) + '</button>' : "") +
+        '</div></div>').join("") + '</div></section>';
+  }
   async function refresh(force = false) {
     loading = true; render();
     try {
@@ -25,7 +69,7 @@ export function mount(container, sdk) {
       '</p></div><button class="lm-btn" data-refresh' + (loading ? " disabled" : "") + '>' + words("刷新模型目录", "Refresh model catalog") + '</button></header>' +
       (loading ? '<p class="lm-banner is-info">' + words("正在读取模型目录…", "Reading model catalog…") + '</p>' : "") +
       (failure.has("") ? '<p class="lm-banner is-error">' + words("无法读取引擎。", "Could not read engines.") + '</p>' : "") +
-      '<div class="lm-grid-2">' + engines.map(engine => {
+      toolchain() + '<div class="lm-grid-2">' + engines.map(engine => {
         const status = engine.status === "ready" && !failure.has(engine.id);
         return '<section class="lm-card"><header class="lm-card-head"><h2>' + escape(engine.name) + '</h2><div class="lm-actions">' +
           (engine.version ? '<span class="lm-tag">' + escape(engine.version) + '</span>' : "") +
@@ -38,8 +82,12 @@ export function mount(container, sdk) {
           '</div></section>';
       }).join("") + '</div></section>';
     container.querySelector("[data-refresh]").onclick = () => refresh(true);
+    container.querySelector("[data-check-tools]").onclick = () => toolOperation("check");
+    for (const button of container.querySelectorAll("[data-tool]"))
+      button.onclick = () => toolOperation(button.dataset.operation, tools.find(row => row.id === button.dataset.tool));
   }
   const stop = sdk.onLocaleChange(render);
   void refresh();
+  void readTools();
   return () => { stop(); container.replaceChildren(); };
 }
