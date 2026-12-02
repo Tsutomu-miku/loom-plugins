@@ -51,6 +51,14 @@ export function mountWidget(container, sdk) {
   return () => { off(); clearInterval(timer); pill.remove(); removeStyle(); };
 }
 
+function pairedRates(firstLabel, first, secondLabel, second) {
+  const [firstValue, firstUnit] = first.split(" ");
+  const [, secondUnit] = second.split(" ");
+  // A shared unit only needs to appear once in the compact summary.
+  return firstLabel + (firstUnit && firstUnit === secondUnit ? firstValue : first) + " · " +
+    secondLabel + second;
+}
+
 function metricCards(t, data) {
   const { metrics, samples, alerts } = data;
   const { cpu, memory, temperature, network, diskIo } = metrics;
@@ -73,12 +81,12 @@ function metricCards(t, data) {
       details: "Swap " + bytes(memory?.swapUsed) + " / " + bytes(memory?.swapTotal),
       key: "mem_pct", kind: "memory", state: tone(memory?.pct, alerts.memory) },
     { label: t("磁盘吞吐", "Disk I/O"), value: readValue, unit: readUnit, aside: array ? raidBadge(t, array, true) : "",
-      summary: t("读取 ", "Read ") + read + t(" · 写入 ", " · Write ") + write,
+      summary: pairedRates(t("读取 ", "Read "), read, t("写入 ", "Write "), write),
       details: "IOPS " + scalar(iops, "", 1) + " · " + t(metrics.disks.length + " 块物理盘", metrics.disks.length + " physical drives"),
       key: "disk_read_bps", second: "disk_write_bps", kind: "disk" },
     { label: t("封装温度", "CPU temperature"), value: scalar(temperature.primaryC, "°C", 1),
       aside: asideText(network.interfaces.join(", ") || "—"),
-      summary: t("网络", "Network") + " ↓ " + bytes(network.rxBytesPerSec, true) + " · ↑ " + bytes(network.txBytesPerSec, true),
+      summary: t("网络 ", "Network ") + pairedRates("↓", bytes(network.rxBytesPerSec, true), "↑", bytes(network.txBytesPerSec, true)),
       details: cores.map(sensor => "C" + sensor.label.match(/\d+/)?.[0] + " " + scalar(sensor.celsius, "°C")).join(" · "),
       key: "temp_c", kind: "temperature", state: tone(temperature.primaryC, alerts.temperature) },
   ];
