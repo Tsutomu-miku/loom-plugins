@@ -3,6 +3,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>
 const gb = value => Number.isFinite(value) ? (value / 1e9).toFixed(2) + " GB" : "—";
 const percent = value => Number.isFinite(value) ? value.toFixed(1) + "%" : "—";
 const route = slug => "/proxy/" + slug + "/";
+const entry = app => app.ingressMode === "port" ? app.entryUrl ?? "" : route(app.slug);
 const icons = {
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a18 18 0 0 1 0 18 18 18 0 0 1 0-18Z"/>',
   chart: '<path d="M3 3v18h18M8 17v-4m5 4V9m5 8V5"/>',
@@ -17,6 +18,8 @@ const checkbox = (label, name, value) => '<label class="lm-check"><input type="c
   name + '"' + (value ? ' checked' : '') + '><span>' + label + '</span></label>';
 const field = (label, name, value, attrs = "") => '<label class="lm-field">' + label + '<input class="lm-input" name="' +
   name + '" value="' + esc(value) + '" ' + attrs + '></label>';
+const select = (label, name, value, options) => '<label class="lm-field">' + label + '<select class="lm-select" name="' + name + '">' +
+  options.map(([key, text]) => '<option value="' + key + '"' + (key === value ? ' selected' : '') + '>' + text + '</option>').join("") + '</select></label>';
 const defaultApp = { slug: "", name: "", targetUrl: "", enabled: true, allowPublic: false,
   stripPrefix: true, insecureTls: false, preserveHost: false, highBandwidth: false, notes: "" };
 
@@ -115,6 +118,14 @@ export function mountPage(container, sdk) {
       field(t("路径名", "Path slug"), "slug", value.slug, 'required pattern="[a-z0-9][a-z0-9\\-]{1,31}"' +
         (existing ? " readonly" : "")),
       field(t("内网目标地址", "Private target URL"), "targetUrl", value.targetUrl, "required type=url maxlength=512 placeholder=http://"),
+      select(t("入口模式", "Ingress mode"), "ingressMode", value.ingressMode ?? "path",
+        [["path", t("路径模式", "Path")], ["port", t("独立端口", "Dedicated port")]]),
+      '<div data-port-options>' +
+        field(t("公网端口", "Public port"), "publicPort", value.publicPort, "type=number min=1024 max=65535 step=1 placeholder=8443") +
+        select(t("鉴权方式", "Authentication"), "authMode", value.ingressMode === "port" ? value.authMode : "native",
+          [["native", t("应用原生登录", "Native app login")], ["loom", t("Loom 前置登录", "Loom sign-in")]]) +
+        '<p class="secondary">' + t("请先在公网网关接入对应端口。原生登录会公开应用的登录页及无需登录的接口，适用于自带鉴权的服务。",
+          "Configure the port on the public edge first. Native mode exposes the app’s sign-in page and public endpoints.") + '</p></div>',
       '<div class="rp-checks">' +
         checkbox(t("启用应用", "Enable app"), "enabled", value.enabled) +
         checkbox(t("允许外网访问", "Allow public access"), "allowPublic", value.allowPublic) +
@@ -130,8 +141,20 @@ export function mountPage(container, sdk) {
       const input = Object.fromEntries(form.entries());
       for (const key of ["enabled", "allowPublic", "stripPrefix", "insecureTls", "preserveHost", "highBandwidth"])
         input[key] = form.has(key);
+      if (input.ingressMode === "port") input.publicPort = Number(input.publicPort);
+      else { delete input.publicPort; input.authMode = "loom"; }
       return change(() => api("/apps/" + encodeURIComponent(input.slug), "PUT", input), t("应用已保存。", "App saved."));
     });
+    const form = dialog.querySelector("form");
+    const ports = form.querySelector("[data-port-options]");
+    const showPort = () => {
+      const enabled = form.elements.ingressMode.value === "port";
+      ports.hidden = !enabled;
+      form.elements.publicPort.required = enabled;
+      form.elements.stripPrefix.disabled = enabled;
+    };
+    form.elements.ingressMode.onchange = showPort;
+    showPort();
   }
 
   function appsView() {
@@ -144,9 +167,13 @@ export function mountPage(container, sdk) {
     const content = apps.map(app => {
       const amount = traffic.apps.find(item => item.appKey === "proxy:" + app.slug)?.bytes ?? 0;
       const tested = tests.get(app.slug);
-      const canOpen = app.enabled && (accessScope !== "public" || (app.allowPublic && publicEnabled && !traffic.blocked));
-      return '<article class="rp-app"><div><strong>' + esc(app.name) + '</strong><code>' + esc(route(app.slug)) +
+      const portMode = app.ingressMode === "port";
+      const destination = entry(app);
+      const canOpen = app.enabled && destination && ((!portMode && accessScope !== "public") || (app.allowPublic && publicEnabled && !traffic.blocked));
+      return '<article class="rp-app"><div><strong>' + esc(app.name) + '</strong><code>' + esc(destination || ":" + app.publicPort) +
         '</code><small title="' + esc(app.targetUrl) + '">' + esc(app.targetUrl) + '</small></div><div class="rp-app-meta">' +
+        '<span class="lm-badge">' + (portMode ? t("独立端口", "Dedicated port") : t("路径", "Path")) + '</span>' +
+        '<span class="lm-badge">' + (app.authMode === "native" ? t("原生登录", "Native login") : t("Loom 登录", "Loom sign-in")) + '</span>' +
         '<span class="lm-badge ' + (app.allowPublic ? "is-ok" : "") + '">' +
         (app.allowPublic ? t("外网可用", "Public enabled") : t("仅局域网", "LAN only")) + '</span>' +
         (app.highBandwidth ? '<span class="lm-badge is-warn">' + t("大流量", "High bandwidth") + '</span>' : "") +
@@ -154,7 +181,8 @@ export function mountPage(container, sdk) {
           (tested.httpStatus ?? "") + " · " + (tested.latencyMs ?? "—") + " ms" : t("无法连接", "Unreachable")) : "") +
         '</small></div><div class="rp-actions">' +
         btn(app.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled"), "toggle", app.slug, 'aria-pressed="' + app.enabled + '"') +
-        (canOpen ? '<a class="lm-btn lm-btn-sm" href="' + route(app.slug) + '" target="_blank" rel="noopener noreferrer">' +
+        (canOpen ? portMode && app.authMode === "loom" ? btn(svg("link") + t("打开", "Open"), "gated", app.slug) :
+          '<a class="lm-btn lm-btn-sm" href="' + esc(destination) + '" target="_blank" rel="noopener noreferrer">' +
           svg("link") + t("打开", "Open") + '</a>' : "") +
         btn(t("测试", "Test"), "test", app.slug) + btn(t("编辑", "Edit"), "edit", app.slug) +
         btn(t("删除", "Delete"), "remove", app.slug) + '</div></article>';
@@ -232,6 +260,15 @@ export function mountPage(container, sdk) {
     if (action === "days") { days = Number(value); await read(); return; }
     if (action === "add") { editor(); return; }
     const app = data.apps.find(app => app.slug === value);
+    if (action === "gated" && app) {
+      try {
+        await sdk.openProxyApp(app.slug);
+      } catch {
+        status = ["error", t("无法打开反代应用，请检查登录状态和新标签页权限。", "Check your Loom session and allow opening a new tab.")];
+        render();
+      }
+      return;
+    }
     if (action === "edit" && app) { editor(app); return; }
     if (action === "public") {
       const put = () => change(() => api("/settings", "PUT", { publicEnabled: !data.publicEnabled }),
@@ -244,10 +281,11 @@ export function mountPage(container, sdk) {
         t("所有反代连接将断开。重新登录工作台可签发新的会话。", "Open proxy connections will close. Sign in again to get a new proxy session.") + '</p>',
         () => change(() => api("/sessions", "DELETE"), t("反代会话已注销。", "Proxy sessions revoked.")));
     } else if (action === "toggle" && app) {
-      await change(() => api("/apps/" + app.slug, "PUT", { ...app, enabled: !app.enabled }),
+      const { entryUrl: _, ...input } = app;
+      await change(() => api("/apps/" + app.slug, "PUT", { ...input, enabled: !app.enabled }),
         t("应用状态已更新。", "App state updated."));
     } else if (action === "remove" && app) {
-      open(t("删除反代应用", "Delete proxy app"), '<p>' + esc(app.name) + ' · ' + esc(route(app.slug)) + '</p>',
+      open(t("删除反代应用", "Delete proxy app"), '<p>' + esc(app.name) + ' · ' + esc(entry(app)) + '</p>',
         () => change(() => api("/apps/" + app.slug, "DELETE"), t("应用已删除。", "App deleted.")));
     } else if (action === "test" && app) {
       await change(async () => tests.set(app.slug, await api("/apps/" + app.slug + "/test", "POST")),

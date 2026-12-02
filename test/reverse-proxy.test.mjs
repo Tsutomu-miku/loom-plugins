@@ -77,4 +77,10 @@ test("dashboard shortcuts use approved public proxy paths and LAN URLs by access
   assert.match(lan, /href="http:\/\/192.168.1.20:8096\//);
   assert.match(lan, /href="http:\/\/192.168.1.20:8097\//);
   assert.doesNotMatch(lan, /LAN only|href="\/proxy/);
+  const port = { ...payload.shortcuts[0], proxyPort: 8443, proxyUrl: "https://edge.example.test:8443/" };
+  assert.match(view("public", [port]), /href="https:\/\/edge\.example\.test:8443\/" target="_blank" rel="noopener noreferrer"/);
+  assert.match(view("public", [port]), /Public :8443/);
+  assert.match(view("lan", [port]), /href="http:\/\/192.168.1.20:8096\//);
+  assert.match(view("public", [{ ...port, proxyGated: true }]), /data-proxy-app value="media"/);
+  assert.doesNotMatch(view("public", [{ ...port, proxyAvailable: false }]), /href=/);
 });

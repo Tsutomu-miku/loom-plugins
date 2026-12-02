@@ -307,6 +307,11 @@ export function mountPage(container, sdk) {
     }
     const btn = event.target.closest("button");
     if (!btn || btn.closest("dialog")) return;
+    if ("proxyApp" in btn.dataset) {
+      try { await sdk.openProxyApp(btn.value); }
+      catch { sdk.toast(t("无法打开反代应用，请检查登录状态和新标签页权限。", "Check your Loom session and allow opening a new tab.")); }
+      return;
+    }
     if ("tab" in btn.dataset) return go(btn.value, btn.getAttribute("role") === "tab");
     if ("refresh" in btn.dataset) return refresh({ forceHero: true });
     if ("heroDimension" in btn.dataset) {

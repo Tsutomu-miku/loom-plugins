@@ -7,7 +7,8 @@ const validSlug = slug => {
   if (!slugPattern.test(slug)) throw Object.assign(new Error("invalid_slug"), { statusCode: 422 });
   return slug;
 };
-const appInfo = ({ slug, name, enabled, allowPublic, highBandwidth }) => ({ slug, name, enabled, allowPublic, highBandwidth });
+const appInfo = ({ slug, name, enabled, allowPublic, highBandwidth, ingressMode = "path", publicPort, authMode = "loom" }) =>
+  ({ slug, name, enabled, allowPublic, highBandwidth, ingressMode, publicPort, authMode });
 
 export function apply(ctx) {
   const gateway = ctx.getService("gateway");
@@ -26,7 +27,7 @@ export function apply(ctx) {
   const inventory = request => {
     const days = request.query?.days === "30" ? 30 : 7;
     return { ...gateway.status(days), accessScope: request.accessScope ?? "lan",
-      apps: gateway.list(), notifyAvailable: Boolean(ctx.getService("notify")) };
+      apps: gateway.list().map(app => ({ ...app, entryUrl: gateway.entryUrl?.(app) })), notifyAvailable: Boolean(ctx.getService("notify")) };
   };
   serve("GET", "/overview", inventory);
   serve("PUT", "/settings", ({ body, actor }) => gateway.updateSettings(body, actor.actor));
@@ -34,9 +35,9 @@ export function apply(ctx) {
   serve("DELETE", "/apps/:slug", ({ params, actor }) => gateway.remove(validSlug(params.slug), actor.actor));
   serve("POST", "/apps/:slug/test", ({ params }) => gateway.test(validSlug(params.slug)));
   serve("DELETE", "/sessions", ({ actor }) => gateway.revokeAll(actor.actor));
-  ctx.registerAction({ id: "list_apps", name: "查询反代应用", description: "查询已登记应用、路径和开放范围。",
+  ctx.registerAction({ id: "list_apps", name: "查询反代应用", description: "查询已登记应用、入口和鉴权方式。",
     risk: "read", input_schema: noInput, handler: () => ({ ok: Boolean(gateway), summary: gateway ? "proxy_apps" : "gateway_unavailable",
-      data: gateway?.list().map(appInfo) }),
+      data: gateway?.list().map(app => ({ ...appInfo(app), entryUrl: gateway.entryUrl?.(app) })) }),
   });
   ctx.registerAction({ id: "cloud_traffic", name: "查询本月公网流量", description: "读取套餐用量、剩余容量和流量排行。",
     risk: "read", input_schema: noInput, handler: () => ({ ok: Boolean(gateway), summary: gateway ? "cloud_traffic" : "gateway_unavailable",
