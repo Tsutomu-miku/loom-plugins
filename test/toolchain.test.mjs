@@ -47,7 +47,9 @@ async function fixture(t, proxy = true) {
     }
     if (binary === "npm") {
       assert.ok(args.includes("--ignore-scripts") && args.includes("--strict-ssl"));
-      assert.equal(opts.env.NPM_CONFIG_USERCONFIG, "/dev/null");
+      assert.notEqual(opts.env.NPM_CONFIG_USERCONFIG, opts.env.NPM_CONFIG_GLOBALCONFIG);
+      assert.equal(await readFile(opts.env.NPM_CONFIG_USERCONFIG, "utf8"), "");
+      assert.equal(await readFile(opts.env.NPM_CONFIG_GLOBALCONFIG, "utf8"), "");
       assert.equal(args.at(-1), "@openai/codex@2.0.0");
       const output = join(opts.cwd, "node_modules/.bin/codex");
       await mkdir(dirname(output), { recursive: true });
