@@ -128,7 +128,7 @@ test("the Bot stops an authorized channel's typing before the final reply", asyn
   const engine = { id: "codex", status: "ready" };
   f.ctx.engines = { list: () => [engine], get: () => engine, async run(_engine, request) {
     steps.push("engine");
-    assert.equal(request.onProgress, undefined);
+    assert.equal(typeof request.onProgress, "function");
     return { ok: true, text: "Final" };
   } };
   f.ctx.channels.send = async (_id, message) => {
@@ -142,6 +142,60 @@ test("the Bot stops an authorized channel's typing before the final reply", asyn
     conversationId: "owner", senderId: "owner", text: "fixture", contextToken: "fixture-context" } });
   for (let i = 0; i < 50 && steps.length < 4; i++) await pause(10);
   assert.deepEqual(steps, ["typing started", "engine", "typing stopped", "message"]);
+});
+
+test("Bot extends the idle deadline for tool and model activity and honors manual stop", async t => {
+  const f = await fixture(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const engine = { id: "codex", status: "ready" };
+  let started;
+  f.ctx.engines = { list: () => [engine], get: () => engine, async run(_id, request) {
+    const result = Promise.withResolvers();
+    request.signal.addEventListener("abort", () => result.resolve({ ok: false, errorCode: "stopped" }), { once: true });
+    started.resolve({ request, finish: result.resolve });
+    return result.promise;
+  } };
+  installBot(f.ctx);
+  assert.ok(f.actions.get("send_message").timeout_seconds > 360);
+  const sessionId = (await f.call("POST/sessions", {})).body.id;
+  const begin = text => {
+    started = Promise.withResolvers();
+    const reply = f.call("POST/sessions/:id/messages", { text }, { id: sessionId });
+    return { reply, activity: started.promise };
+  };
+
+  const active = begin("Keep working");
+  const { request, finish } = await active.activity;
+  t.mock.timers.tick(120_000);
+  request.onProgress({ id: "call", tool: "catalog_list", phase: "start" });
+  t.mock.timers.tick(120_000);
+  assert.equal(request.signal.aborted, false);
+  request.onProgress({ id: "call", tool: "catalog_list", phase: "end" });
+  t.mock.timers.tick(120_000);
+  request.onPreview("Answer in progress");
+  t.mock.timers.tick(120_000);
+  assert.equal(request.signal.aborted, false);
+  finish({ ok: true, text: "Done" });
+  assert.equal((await active.reply).body.reply.content, "Done");
+  request.onProgress({ id: "late", phase: "end" });
+  t.mock.timers.tick(180_000);
+  assert.equal(request.signal.aborted, false);
+
+  const silent = begin("Idle test");
+  const { request: silentRequest } = await silent.activity;
+  t.mock.timers.tick(179_999);
+  assert.equal(silentRequest.signal.aborted, false);
+  silentRequest.onEvent("status", "Sending heartbeat");
+  t.mock.timers.tick(1);
+  assert.equal(silentRequest.signal.reason.name, "TimeoutError");
+  assert.equal((await silent.reply).body.reply.error_code, "engine_idle_timeout");
+
+  const pending = begin("Manual stop");
+  const { request: pendingRequest } = await pending.activity;
+  pendingRequest.onProgress({ id: "call", phase: "start" });
+  await f.call("POST/sessions/:id/stop", {}, { id: sessionId });
+  assert.equal(pendingRequest.signal.aborted, true);
+  assert.equal((await pending.reply).body.reply.error_code, "stopped");
 });
 
 test("the Bot reads the native catalog without creating a loopback bridge", async t => {
@@ -316,7 +370,7 @@ test("WeChat reuses a prefetched typing ticket, stops typing, then sends only th
   } }, "weixin", transport, "/weixin");
   const engine = { id: "dsh", status: "ready" };
   f.ctx.engines = { list: () => [engine], get: () => engine, async run(_id, request) {
-    assert.equal(request.onProgress, undefined);
+    assert.equal(typeof request.onProgress, "function");
     await engineWork.promise;
     return { ok: true, text: "Final" };
   } };

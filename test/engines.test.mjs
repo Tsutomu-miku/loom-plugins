@@ -5,7 +5,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { readCodexModels } from "../plugins/ai-engines/codex-models.mjs";
-import { runEngine } from "../plugins/ai-engines/runner.mjs";
+import { createOutputReader, runEngine } from "../plugins/ai-engines/runner.mjs";
+
+test("engine readers report tool activity without adding native tools to Loom action history", () => {
+  const phases = [];
+  const onProgress = ({ id, tool, phase }) => phases.push([id, tool, phase]);
+  const codex = createOutputReader("codex", { onProgress });
+  for (const type of ["item.started", "item.updated", "item.completed"]) {
+    codex.read(JSON.stringify({ type, item: { id: "command", type: "command_execution", command: "echo fixture" } }));
+  }
+  codex.read(JSON.stringify({ type: "item.started", item: { type: "mcp_tool_call", server: "loom", id: "managed", tool: "catalog_list" } }));
+  codex.read(JSON.stringify({ type: "item.completed", item: { type: "mcp_tool_call", server: "loom", id: "managed", tool: "catalog_list" } }));
+  const dsh = createOutputReader("dsh", { onProgress });
+  dsh.read(JSON.stringify({ type: "tool_call", callId: "dsh", tool: "read_file" }));
+  dsh.read(JSON.stringify({ type: "tool_result", callId: "dsh" }));
+  assert.deepEqual(phases, [
+    ["command", "command_execution", "start"], ["command", "command_execution", "update"], ["command", "command_execution", "end"],
+    ["managed", "catalog_list", "start"], ["managed", "catalog_list", "end"],
+    ["dsh", "read_file", "start"], ["dsh", "read_file", "end"],
+  ]);
+  assert.deepEqual(codex.state.tools.map(item => item.tool), ["catalog_list"]);
+  assert.deepEqual(dsh.state.tools, []);
+});
 
 test("Codex app-server pagination keeps real model names and effort options", async () => {
   const models = await readCodexModels(process.cwd(), (binary, args, options) => {

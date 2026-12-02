@@ -5,6 +5,8 @@ import { createInterface } from "node:readline";
 
 const envAllowlist = /^(?:PATH|HOME|SHELL|USER|LOGNAME|LANG|LC_[A-Z_]+|TERM|TZ|CODEX_HOME|DSH_HOME|OPENAI_(?:API_KEY|BASE_URL)|DEEPSEEK_(?:API_KEY|BASE_URL)|(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
 const toolNames = new Set(["invoke_action", "describe_action", "catalog_list", "get_run", "list_runs"]);
+const codexToolItems = new Set(["command_execution", "mcp_tool_call", "web_search", "file_change", "collab_tool_call", "image_view", "image_generation"]);
+const itemPhases = new Map([["item.started", "start"], ["item.updated", "update"], ["item.completed", "end"]]);
 const fqnPattern = /^[a-z0-9_-]+\.[a-z0-9_-]+$/;
 const sessionId = /^[a-z0-9][a-z0-9-]{5,100}$/i;
 const modelPattern = /^[a-zA-Z0-9._/-]{1,120}$/;
@@ -93,7 +95,7 @@ export function createOutputReader(engine, callbacks = {}, isResume = false) {
     if (Number.isSafeInteger(tokens) && tokens > 0) report("onUsage", tokens, scope);
   }
   function progress(id, tool, phase, status) {
-    if (!toolNames.has(tool) || typeof id !== "string") return;
+    if (typeof tool !== "string" || !tool || typeof id !== "string" || !id) return;
     report("onProgress", { id, tool, phase, status });
   }
   function toolStatus(value, failed) {
@@ -125,13 +127,17 @@ export function createOutputReader(engine, callbacks = {}, isResume = false) {
         state.text = String(item.text ?? ""); report("onEvent", "output", state.text);
       }
       if (event.type === "item.started" && item?.type === "command_execution") report("onEvent", "command", String(item.command ?? ""));
-      if (event.type === "item.started" && item?.type === "mcp_tool_call" && item.server === "loom")
-        progress(item.id, item.tool, "start");
-      if (event.type === "item.completed" && item?.type === "mcp_tool_call" && item.server === "loom") {
-        const value = item.result?.structuredContent ?? item.result?.structured_content ??
-          item.result?.content?.find(block => block.type === "text")?.text;
-        action(item.tool, parseJson(item.arguments), value);
-        progress(item.id, item.tool, "end", toolStatus(value, item.error || item.status === "failed"));
+      const phase = itemPhases.get(event.type);
+      if (phase && codexToolItems.has(item?.type)) {
+        const tool = item.type === "mcp_tool_call" ? item.tool : item.type;
+        let status;
+        if (phase === "end") {
+          const value = item.result?.structuredContent ?? item.result?.structured_content ??
+            item.result?.content?.find(block => block.type === "text")?.text;
+          if (item.type === "mcp_tool_call" && item.server === "loom") action(tool, parseJson(item.arguments), value);
+          status = toolStatus(value, item.error || item.status === "failed");
+        }
+        progress(item.id, tool, phase, status);
       }
       if (event.type === "turn.failed" || event.type === "error") {
         const message = event.error?.message ?? event.message ?? "";
@@ -150,15 +156,16 @@ export function createOutputReader(engine, callbacks = {}, isResume = false) {
     }
     if (typeof event.model === "string" && modelPattern.test(event.model)) state.model = event.model;
     if (event.type === "error") state.error = /credential|api.?key/i.test(JSON.stringify(event)) ? "dsh_credential_required" : "dsh_failed";
-    if (event.type === "tool_call" && event.tool?.startsWith("mcp__loom__") && calls.size < 200) {
-      calls.set(event.callId, event);
-      progress(event.callId, event.tool.slice(11), "start");
+    if (event.type === "tool_call" && typeof event.callId === "string" && typeof event.tool === "string") {
+      if (calls.size < 200) calls.set(event.callId, event);
+      progress(event.callId, event.tool.replace(/^mcp__loom__/, ""), "start");
     }
-    if (event.type === "tool_result" && calls.has(event.callId)) {
+    if (event.type === "tool_result" && typeof event.callId === "string") {
       const call = calls.get(event.callId);
       calls.delete(event.callId);
-      action(call.tool.slice(11), parseJson(call.input), event.result);
-      progress(event.callId, call.tool.slice(11), "end", toolStatus(event.result, event.isError));
+      const tool = call?.tool ?? "tool";
+      if (tool.startsWith("mcp__loom__")) action(tool.slice(11), parseJson(call.input), event.result);
+      progress(event.callId, tool.replace(/^mcp__loom__/, ""), "end", toolStatus(event.result, event.isError));
     }
   }
   return { state, read };

@@ -16,6 +16,7 @@ const idList = value => Array.isArray(value) ? [...new Set(value.filter(id => ty
 const scrub = value => String(value ?? "").replace(/\bloom_mcp_[a-f0-9]{64}\b/g, "[REDACTED]");
 const trimmed = (value, limit) => typeof value === "string" ? scrub(value).trim().slice(0, limit) : "";
 const iso = () => new Date().toISOString();
+const replyIdleMs = 3 * 60_000;
 
 class BotError extends Error {
   constructor(code, status = 422) { super(code); this.status = status; }
@@ -329,8 +330,22 @@ export function installBot(ctx) {
     return serial(id, async () => {
       const session = sessionFor(id), config = settings();
       const controller = new AbortController();
+      const idle = new AbortController();
       controllers.set(id, controller);
-      const signal = AbortSignal.any([controller.signal, shutdown.signal, AbortSignal.timeout(180000), ...externalSignal ? [externalSignal] : []]);
+      const signal = AbortSignal.any([controller.signal, shutdown.signal, idle.signal, ...externalSignal ? [externalSignal] : []]);
+      const waitForActivity = () => setTimeout(() => {
+        if (!signal.aborted) idle.abort(new DOMException("Engine idle timeout", "TimeoutError"));
+      }, replyIdleMs).unref();
+      let idleTimer = waitForActivity();
+      function stopIdleTimer() {
+        clearTimeout(idleTimer);
+        idleTimer = undefined;
+      }
+      function activity() {
+        if (!idleTimer || signal.aborted) return;
+        clearTimeout(idleTimer);
+        idleTimer = waitForActivity();
+      }
       let announceTyping = false;
       const typing = active => Promise.resolve().then(() => ctx.channels.setTyping?.(inbound.channelId, {
         conversationId: inbound.conversationId, contextToken: inbound.contextToken, active,
@@ -389,15 +404,22 @@ export function installBot(ctx) {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
               prompt: await promptFor(session, user, config), model: model || undefined, mcpBridge: bridge,
               sandbox: "read-only", signal,
+              onProgress: activity,
+              onPreview: text => { if (text) activity(); },
+              onEvent: kind => { if (kind === "output" || kind === "tool" || kind === "tool_result" || kind === "command") activity(); },
             });
-          } finally { bridge?.dispose(); }
+          } finally {
+            stopIdleTimer();
+            bridge?.dispose();
+          }
         }
         const tools = outcome.tools ?? [];
         const approvals = tools.filter(tool => tool.status === "pending_approval" && tool.runId);
         let result = outcome.text?.trim() || "";
         if (approvals.length) result += "\n\n待人工审批 / Pending approval\n" + approvals.map(item => item.action + " · " + item.runId).join("\n");
-        const errorCode = outcome.ok && result ? null : safeCode(outcome.errorCode, "empty_engine_reply");
-        if (outcome.ok && outcome.nativeSessionId) { session.native_id = outcome.nativeSessionId; chat().update(session); }
+        const idleExpired = idle.signal.aborted && signal.reason === idle.signal.reason;
+        const errorCode = idleExpired ? "engine_idle_timeout" : outcome.ok && result ? null : safeCode(outcome.errorCode, "empty_engine_reply");
+        if (!idleExpired && outcome.ok && outcome.nativeSessionId) { session.native_id = outcome.nativeSessionId; chat().update(session); }
         if (errorCode && inbound) {
           note(inbound.channelId, "engineError", errorCode);
           result = failureText(session.locale, errorCode);
@@ -409,6 +431,7 @@ export function installBot(ctx) {
           await summarize(sessionFor(id)).catch(() => { if (inbound) note(inbound.channelId, "memoryError", "memory_unavailable"); });
         return await deliver(assistant);
       } finally {
+        stopIdleTimer();
         await stopTyping();
         controllers.delete(id);
       }
@@ -420,6 +443,9 @@ export function installBot(ctx) {
   }
 
   function failureText(locale, code) {
+    if (code === "engine_idle_timeout") return localized(locale,
+      "Loom Bot 连续 3 分钟没有收到工具或模型进展，本轮已停止。",
+      "Loom Bot stopped this reply after 3 minutes without tool or model activity.");
     return localized(locale, "Loom Bot 暂时无法回复（", "Loom Bot could not reply (") + code + localized(locale, "）。请在「渠道与安全」查看诊断。", "). See Channels and safety for details.");
   }
   function note(channelId, kind, code) {
@@ -485,7 +511,7 @@ export function installBot(ctx) {
     }],
   ];
   for (const [id, name, risk, properties, required, handler] of actions) ctx.registerAction({
-    id, name, description: name, risk, timeout_seconds: id === "send_message" ? 185 : 10,
+    id, name, description: name, risk, timeout_seconds: id === "send_message" ? 3600 : 10,
     input_schema: { type: "object", additionalProperties: false, properties, required },
     async handler(invocation, { signal } = {}) {
       const data = await handler(invocation.input, invocation, signal);

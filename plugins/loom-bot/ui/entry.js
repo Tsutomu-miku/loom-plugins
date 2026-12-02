@@ -31,6 +31,7 @@ const words = {
   succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"], running: ["运行中", "Running"],
   queued: ["已排队", "Queued"], timed_out: ["超时", "Timed out"], rejected: ["已拒绝", "Rejected"],
   stopped: ["回复已停止。", "Reply stopped."], engine_timeout: ["基座响应超时。", "The engine timed out."],
+  engine_idle_timeout: ["连续 3 分钟没有工具或模型进展，本轮已停止。", "This reply stopped after 3 minutes without tool or model activity."],
   engine_authentication_required: ["引擎需要登录或有效凭据。", "The engine needs authentication or valid credentials."],
   engine_sandbox_unavailable: ["当前环境无法启动引擎沙箱。", "The engine sandbox is unavailable in this environment."],
   engine_binary_missing: ["找不到引擎程序。", "The engine executable was not found."],
