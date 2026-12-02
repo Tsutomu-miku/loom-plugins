@@ -4,6 +4,7 @@ import { ConnectorError, createClient, redactor } from "./client.mjs";
 import { cleanRecord, credentialsMissing, effectiveWriteMode } from "./records.mjs";
 import { runEndpoint, runQuery } from "./query.mjs";
 import { runMutate } from "./mutation.mjs";
+import { createMediaNotifications } from "./media-notifications.mjs";
 import { qbittorrent, apiCatalog as qbitCatalog } from "./drivers/qbittorrent.mjs";
 import { jellyfin, apiCatalog as jellyfinCatalog } from "./drivers/jellyfin.mjs";
 import { mihomo, apiCatalog as mihomoCatalog } from "./drivers/mihomo.mjs";
@@ -50,6 +51,8 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   let interval, activated = false;
   const sanitize = (data, extra, upstream = false) => redactor([...pool.values(), ...(extra ? [extra] : [])].flatMap(entry =>
     [...Object.values(entry.record.secrets), ...entry.runtimeSecrets]), { upstream })(data);
+  const media = createMediaNotifications(ctx, { entries: () => [...pool.values()],
+    isCurrent: entry => pool.get(entry.record.id) === entry, sanitize, signal: lifetime.signal, now: clock });
   const storeKey = id => prefix + id;
   function torrentCache(record) {
     const origin = createHash("sha256").update(record.baseUrl).digest("hex");
@@ -162,6 +165,7 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   }
   ctx.onActivate(() => {
     activated = true;
+    media.activate();
     pruneTorrents();
     interval = setInterval(() => {
       for (const entry of pool.values()) void poll(entry);
@@ -169,10 +173,11 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     }, pollMs);
     interval.unref();
   });
-  ctx.onDispose(() => {
+  ctx.onDispose(async () => {
     lifetime.abort();
     clearInterval(interval);
     for (const entry of pool.values()) disconnect(entry);
+    await media.close();
   });
 
   function save(id, body, old) {
@@ -264,6 +269,8 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
     },
   });
   route("GET", "/connections", () => ({ connections: all(true) }));
+  route("GET", "/media-notifications", media.status);
+  route("PUT", "/media-notifications", ({ body }) => media.configure(body));
   route("POST", "/connections", ({ body }) => {
     if (pool.size >= 30) throw new ConnectorError("connector_limit");
     return save(randomUUID(), body);

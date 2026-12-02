@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: loom-bot
 name: Loom Bot
-version: 0.2.1
+version: 0.2.2
 description: 使用 Codex 或 DSH 延续对话并调用 Loom 插件。
 tags: [ai, collaboration]
 host: { entry: ./host.mjs }

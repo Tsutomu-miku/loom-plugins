@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { installWeixinApprovals } from "./weixin-approvals.mjs";
 
 const defaults = {
   runFailed: true, approvalRequested: true, desktop: false, quietStart: "", quietEnd: "", cooldown: 60, rules: [],
@@ -7,7 +8,7 @@ const levels = ["info", "warn", "error"];
 const entryPrefix = "notice:";
 const maxItems = 500;
 const groupWindow = 30 * 60000;
-const categories = ["ops","ai","billing","approval","system"];
+const categories = ["ops","ai","billing","approval","system","media"];
 const isObject = value => !!value && typeof value === "object" && !Array.isArray(value);
 const validCategory = value => typeof value === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(value);
 const validChannel = value => typeof value === "string" && /^[a-z][a-z0-9._:-]{1,64}$/.test(value);
@@ -76,6 +77,7 @@ function parseSettings(input) {
 }
 
 export function installNotificationCenter(ctx, now = Date.now) {
+  const weixinApprovals = installWeixinApprovals(ctx, now);
   const settings = () => ({ ...defaults, ...ctx.kv.get("settings") });
   const rows = () => ctx.kv.list(entryPrefix).reverse();
   const keyOf = notice => entryPrefix + notice.key;
@@ -124,7 +126,8 @@ export function installNotificationCenter(ctx, now = Date.now) {
       url: input.url, groupKey: input.groupKey, dedupKey: input.dedupKey, status: "unread", createdAt, deliveries: [],
     };
     const policy = settings();
-    const configured = ctx.channels.list().filter(item => item.capabilities.send);
+    const configured = ctx.channels.list().filter(item => item.capabilities.send &&
+      (!input.weixinOnly || item.platform === "weixin"));
     const selected = new Set(input.channels ?? policy.rules
       .filter(rule => (rule.category === "*" || rule.category === row.category) &&
         levels.indexOf(row.level) >= levels.indexOf(rule.minimum)).flatMap(rule => rule.channels));
@@ -199,8 +202,11 @@ export function installNotificationCenter(ctx, now = Date.now) {
   ]) {
     ctx.events.on(event, ({ source, payload }) => {
       if (source !== "core" || !settings()[flag] || /^(notification-center|channels|channel-[^.]+)\./.test(String(payload.action))) return;
-      return notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
-        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url });
+      return Promise.allSettled([
+        notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
+          groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url }),
+        ...(event === "core.approval.requested" ? [weixinApprovals.prepare(payload)] : []),
+      ]);
     });
   }
 

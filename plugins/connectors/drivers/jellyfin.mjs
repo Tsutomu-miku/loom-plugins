@@ -38,6 +38,13 @@ export function jellyfin(record, client) {
   }
   return {
     check, request,
+    async mediaEvents(signal) {
+      const { body } = await request("/Items", { signal, query: { SortBy: "DateCreated", SortOrder: "Descending",
+        Recursive: true, IncludeItemTypes: "Movie,Series,Episode", Fields: "DateCreated", Limit: 250 } });
+      assertion(Array.isArray(body?.Items), "unexpected_response");
+      return body.Items.slice(0, 250).map(row => ({ id: string(row.Id, 64),
+        title: string(row.Name, 200), at: Date.parse(row.DateCreated) }));
+    },
     async summary(signal) {
       const data = await status({}, signal, false);
       return { status: "ok", metrics: [metric("电影", "Movies", data.counts.movies), metric("剧集", "Series", data.counts.series),
