@@ -111,6 +111,29 @@
 }
 .loom-bot-text { margin-top: 5px; }
 .loom-bot-tools { margin-top: 10px; color: var(--text-secondary); }
+.loom-bot-code { position: relative; }
+.loom-bot-code > button { position: absolute; inset-block-start: 6px; inset-inline-end: 8px; }
+.loom-bot-code > pre { padding-block-start: 36px; }
+.loom-bot-approval {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-inline-start: 3px solid var(--status-warn-fg);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+.loom-bot-approval header, .loom-bot-approval li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.loom-bot-approval ul { display: grid; gap: 4px; margin: 0; padding: 0; }
+.loom-bot-approval li { overflow-wrap: anywhere; }
+.loom-bot-approval li code { color: var(--text-secondary); }
 .loom-bot-composer {
   display: grid;
   gap: 4px;

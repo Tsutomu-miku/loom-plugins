@@ -112,7 +112,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
     };
   }
 
-  async function notify(input) {
+  async function notify(input, { skipWeixin = false } = {}) {
     if (closed) return { ok: false, delivered: [] };
     if (!isObject(input) || typeof input.title !== "string" || !input.title.trim() || input.title.length > 120 ||
         typeof input.body !== "string" || input.body.length > 4000 ||
@@ -135,7 +135,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
         (policy.legacyBoardMuted && input.topic?.startsWith("task.") && !input.channels)) selected.clear();
 
     const previous = info();
-    const outgoing = configured.filter(channel => selected.has(channel.id)).filter(channel => {
+    const outgoing = configured.filter(channel => selected.has(channel.id) && !(skipWeixin && channel.platform === "weixin")).filter(channel => {
       if (!row.dedupKey || !policy.cooldown) return true;
       const key = JSON.stringify([row.dedupKey, channel.id]);
       return !inflight.has(key) && !previous.some(item => item.dedupKey === row.dedupKey &&
@@ -198,17 +198,18 @@ export function installNotificationCenter(ctx, now = Date.now) {
     }
   });
   ctx.provideService("notify", { send: notify });
+  ctx.provideService("weixin-approvals", weixinApprovals.service);
   for (const [event, flag, title, category, level, url] of [
     ["core.run.failed", "runFailed", "Loom 运行失败", "ops", "error", "/runs"],
     ["core.approval.requested", "approvalRequested", "Loom 有待审批运行", "approval", "warn", "/approvals"],
   ]) {
     ctx.events.on(event, ({ source, payload }) => {
       if (source !== "core" || !settings()[flag] || /^(notification-center|channels|channel-[^.]+)\./.test(String(payload.action))) return;
-      return Promise.allSettled([
-        notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
-          groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url }),
-        ...(event === "core.approval.requested" ? [weixinApprovals.prepare(payload)] : []),
-      ]);
+      const approval = event === "core.approval.requested";
+      const reserved = approval && weixinApprovals.prepare(payload);
+      return notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
+        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url },
+      { skipWeixin: reserved || approval && payload.actor === "agent:plugin:loom-bot" });
     });
   }
 

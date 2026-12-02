@@ -16,7 +16,7 @@ function inline(text) {
   return output + escape(text.slice(cursor));
 }
 
-export function markdown(text) {
+export function markdown(text, copyLabel = "Copy") {
   const lines = String(text).split(/\r?\n/);
   const blocks = [];
   for (let i = 0; i < lines.length;) {
@@ -26,7 +26,8 @@ export function markdown(text) {
       const code = [];
       while (i < lines.length && !/^\x60{3}/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
-      blocks.push("<pre><code>" + escape(code.join("\n")) + "</code></pre>");
+      blocks.push('<div class="loom-bot-code"><button type="button" class="lm-btn lm-btn-sm" data-copy-code aria-live="polite">' +
+        escape(copyLabel) + "</button><pre><code>" + escape(code.join("\n")) + "</code></pre></div>");
       continue;
     }
     const heading = /^(#{1,6})\s+(.+)$/.exec(line);
