@@ -46,10 +46,13 @@ export function overviewCards(overview) {
 function card(t, item) {
   const { summary, probe, name, group, url } = item;
   const isPublic = item.accessScope === "public";
-  const proxy = isPublic && item.proxyAvailable && /^[a-z0-9][a-z0-9-]{1,31}$/.test(item.proxySlug ?? "")
-    ? "/proxy/" + item.proxySlug + "/" : "";
+  const linked = isPublic && item.proxyAvailable && /^[a-z0-9][a-z0-9-]{1,31}$/.test(item.proxySlug ?? "");
+  const portUrl = linked && item.proxyPort && httpUrl(item.proxyUrl);
+  const proxy = linked
+    ? item.proxyPort ? (portUrl?.protocol === "https:" && Number(portUrl.port) === item.proxyPort ? portUrl.href : "")
+      : "/proxy/" + item.proxySlug + "/" : "";
   const reachable = !isPublic || Boolean(proxy);
-  const scope = isPublic ? (proxy ? t("外网可用", "Public") : t("仅局域网", "LAN only")) : "";
+  const scope = isPublic ? (proxy ? t("外网可用", "Public") + (portUrl ? " :" + item.proxyPort : "") : t("仅局域网", "LAN only")) : "";
   const bandwidth = proxy && item.highBandwidth ? t("可能消耗较多云端流量", "May use significant cloud traffic") : "";
   const online = probe?.status === "online";
   const state = summary ? safeTone(summary.status) :
@@ -71,6 +74,7 @@ function card(t, item) {
     (reachable && (url || proxy || localRoute(summary?.route)) ? '<span class="nas-shortcut-arrow">' + icon("open") + '</span>' : "") +
     '</div>' + rows + (scope ? '<small class="nas-service-scope">' + esc(scope) + (bandwidth ? ' · ' + esc(bandwidth) : "") + '</small>' : "");
   const attrs = ' class="nas-shortcut' + (reachable ? "" : " is-lan-only") + '" title="' + esc(tooltip) + '"';
+  if (proxy && item.proxyGated) return '<button type="button"' + attrs + ' data-proxy-app value="' + esc(item.proxySlug) + '">' + content + "</button>";
   if (proxy || (url && reachable)) return '<a' + attrs + ' href="' + esc(proxy || url.href) + '" target="_blank" rel="noopener noreferrer">' + content + "</a>";
   if (!reachable) return '<div' + attrs + ' aria-disabled="true">' + content + '</div>';
   const route = localRoute(summary?.route);

@@ -260,8 +260,11 @@ export function apply(ctx, {
       ...(cloudTraffic && { cloudTraffic, appLabels: labels }),
       shortcuts: settings.services.map(({ id, name, group, url, proxySlug }) => {
         const app = proxySlug && gateway?.get(proxySlug);
+        const proxyUrl = app && (gateway.entryUrl?.(app) ?? (app.ingressMode !== "port" ? "/proxy/" + proxySlug + "/" : undefined));
         return { id, name, group, url,
-          ...(app && { proxySlug, proxyAvailable: app.enabled && gateway.publicAllowed(app), highBandwidth: app.highBandwidth }),
+          ...(app && { proxySlug, proxyUrl, proxyPort: app.publicPort,
+            proxyGated: app.ingressMode === "port" && app.authMode === "loom",
+            proxyAvailable: Boolean(proxyUrl && app.enabled && gateway.publicAllowed(app)), highBandwidth: app.highBandwidth }),
         };
       }),
     };

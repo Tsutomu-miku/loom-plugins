@@ -394,4 +394,5 @@ a.nas-summary-row:hover, a.nas-summary-row:focus-visible { background: var(--bg-
 .nas-cloud-foot > div { display: flex; flex-wrap: wrap; gap: 5px; }
 .nas-cloud-chip, .nas-service-scope { color: var(--text-secondary); background: var(--bg-selected); border-radius: 5px; font-size: 10px; padding: 2px 5px; }
 .nas-shortcut.is-lan-only strong { color: var(--text-muted); }
+button.nas-shortcut { cursor: pointer; text-align: start; font: inherit; }
 .nas-service-scope { justify-self: start; }
