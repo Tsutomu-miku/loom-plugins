@@ -64,6 +64,8 @@ export const stopContainer = (engine, id) =>
   engine("POST", "/containers/" + encode(id) + "/stop?t=30", undefined, [304]);
 export const startContainer = (engine, id) =>
   engine("POST", "/containers/" + encode(id) + "/start", undefined, [304]);
+export const restartContainer = (engine, id) =>
+  engine("POST", "/containers/" + encode(id) + "/restart?t=30");
 export const renameContainer = (engine, id, name) =>
   engine("POST", "/containers/" + encode(id) + "/rename?name=" + encode(name));
 export const removeContainer = (engine, id) =>

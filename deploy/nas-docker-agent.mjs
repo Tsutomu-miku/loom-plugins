@@ -10,7 +10,7 @@ import {
 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
-import { dirname, isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
@@ -32,6 +32,8 @@ import {
   stopContainer,
 } from "./docker-agent/engine.mjs";
 import { safeLog, secretValues } from "./docker-agent/logs.mjs";
+import { composeSources, inspectDetails, publishedPorts, within } from "./docker-agent/details.mjs";
+import { canChangeContainer, changeContainer, changeStack, groupStacks, management, stackSummaries } from "./docker-agent/management.mjs";
 
 const exec = promisify(execFile);
 const name = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/;
@@ -41,6 +43,8 @@ const runPattern = /^run_[a-f0-9-]{1,80}$/;
 const lockedName = /^(?:nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
 const finished = new Set(["updated", "starting", "check_logs", "failed"]);
 const encode = encodeURIComponent;
+const agentVersion = "2.2.0";
+const identityPattern = /^[a-f0-9]{64}$/;
 
 async function defaultRun(binary, args, timeout, options = {}) {
   const { both, ...rest } = options;
@@ -50,11 +54,6 @@ async function defaultRun(binary, args, timeout, options = {}) {
     ...rest,
   });
   return both ? result.stdout + "\n" + result.stderr : result.stdout;
-}
-
-function within(root, path) {
-  const rel = relative(root, path);
-  return !rel || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith("../"));
 }
 
 async function privateJson(path, data) {
@@ -147,11 +146,22 @@ export async function createDockerAgent({
     insecureRegistries,
   });
   let mutating = false;
+  const resources = management(engine, {
+    wait,
+    rollbackImages: () => new Set(Object.values(history).map(row => row.oldImageId).filter(Boolean)),
+  });
+
+  async function mutate(callback) {
+    if (mutating) throw new AgentError("another_docker_change_running", 409);
+    mutating = true;
+    try { return await callback(); }
+    finally { mutating = false; }
+  }
 
   function isLocked(container, stack, service) {
-    const fields = [containerName(container.Name), stack, service].filter(
-      Boolean,
-    );
+    const labels = container.Config?.Labels ?? {};
+    const fields = [containerName(container.Name), stack ?? labels["com.docker.compose.project"],
+      service ?? labels["com.docker.compose.service"]].filter(Boolean);
     return (
       fields.some(
         (field) => lockedName.test(field) || selfLockContainers.includes(field),
@@ -215,6 +225,7 @@ export async function createDockerAgent({
     return {
       stack,
       service,
+      files,
       args: definition.args,
       image: definition.services[service].image,
     };
@@ -278,6 +289,7 @@ export async function createDockerAgent({
             image,
             normalizedImage: canonicalTag(image),
             imageId,
+            ports: publishedPorts(container).filter(port => port.hostPort).map(port => port.hostPort),
             ...containerStatus(container),
             selfLocked,
             ...(selfLocked && { selfLockReason: "host_self_lock" }),
@@ -317,6 +329,7 @@ export async function createDockerAgent({
           imageId: record.oldImageId,
           ...containerStatus(container),
           selfLocked,
+          restoreOnly: true,
           canRollback: true,
           previousVersion: record.oldImageId,
         },
@@ -325,30 +338,43 @@ export async function createDockerAgent({
     return rows.filter(Boolean);
   }
 
-  function locate(rows, targetKey) {
+  function locate(rows, targetKey, containerId) {
     if (typeof targetKey !== "string" || !keyPattern.test(targetKey))
       throw new AgentError("invalid_target");
+    if (containerId != null && !identityPattern.test(containerId))
+      throw new AgentError("invalid_container_id");
     const matching = rows.filter((row) => row.public.targetKey === targetKey);
     if (!matching.length) throw new AgentError("container_not_found", 404);
+    if (containerId != null) {
+      const selected = matching.find(row => row.container.Id === containerId);
+      if (!selected) throw new AgentError("container_changed", 409);
+      return selected;
+    }
     if (matching.length !== 1)
       throw new AgentError("ambiguous_compose_service", 409);
     return matching[0];
   }
 
-  async function readLogs(container, tail) {
+  async function readLogs(container, tail, { since, timestamps = false, withCursor = false } = {}) {
     const secrets = secretValues(container, token);
+    const args = ["logs", "--tail", String(tail)];
+    if (since != null) args.push("--since", String(since));
+    if (timestamps || withCursor) args.push("--timestamps");
     const stdout = await docker(
-      ["logs", "--tail", String(tail), container.Id],
+      [...args, container.Id],
       10000,
       { both: true },
     ).catch(() => "[Docker logs unavailable]");
+    const entries = stdout.trimEnd().split(/\r?\n/).filter(Boolean).map(line => {
+      const stamp = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z) (.*)$/.exec(line);
+      return { timestamp: stamp?.[1] ?? null, text: safeLog(stamp?.[2] ?? line, secrets) };
+    });
+    if (withCursor) entries.sort((a, b) => (a.timestamp ?? "").localeCompare(b.timestamp ?? ""));
+    const lines = entries.slice(-tail);
     return {
       ...containerStatus(container),
-      lines: stdout
-        .trimEnd()
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map((line) => safeLog(line, secrets)),
+      lines: lines.map(({ timestamp, text }) => timestamps && timestamp ? timestamp + " " + text : text),
+      ...(withCursor && { entries: lines, cursor: Math.floor(Date.parse(lines.findLast(line => line.timestamp)?.timestamp) / 1000) || null }),
       healthLog: (container.State?.Health?.Log ?? []).map(({ Output }) =>
         safeLog(Output, secrets),
       ),
@@ -640,7 +666,7 @@ export async function createDockerAgent({
     });
     response.end(JSON.stringify(body));
   }
-  async function parse(request) {
+  async function parse(request, optional = false) {
     let size = 0;
     const chunks = [];
     for await (const chunk of request) {
@@ -648,6 +674,7 @@ export async function createDockerAgent({
       if (size > 100000) throw new AgentError("request_too_large", 413);
       chunks.push(chunk);
     }
+    if (optional && !size) return {};
     let value;
     try {
       value = JSON.parse(Buffer.concat(chunks));
@@ -657,6 +684,89 @@ export async function createDockerAgent({
     if (!value || typeof value !== "object" || Array.isArray(value))
       throw new AgentError("invalid_request", 400);
     return value;
+  }
+
+  function protectedBy(input) {
+    if (input.protectedTargets === undefined) {
+      return ({ public: row }) => defaultProtectedPatterns.some(pattern => [row.containerName, row.service]
+        .some(value => value?.toLowerCase().includes(pattern.toLowerCase())));
+    }
+    if (!Array.isArray(input.protectedTargets) || input.protectedTargets.length > 10000 ||
+        input.protectedTargets.some(key => typeof key !== "string" || !keyPattern.test(key)))
+      throw new AgentError("invalid_protection");
+    const keys = new Set(input.protectedTargets);
+    return row => keys.has(row.public.targetKey);
+  }
+
+  async function managementRequest(request, url) {
+    const { pathname: path, searchParams: query } = url;
+    const { method } = request;
+    const decoded = value => {
+      try { return decodeURIComponent(value); }
+      catch { throw new AgentError("invalid_request", 400); }
+    };
+    if (method === "GET") {
+      if (path === "/v1/containers/stats") return resources.stats();
+      if (path === "/v1/images") return resources.images();
+      if (path === "/v1/volumes") return resources.volumes();
+      if (path === "/v1/networks") return resources.networks();
+      if (path === "/v1/stacks") {
+        const groups = groupStacks(await discover());
+        return stackSummaries(groups, protectedBy({}));
+      }
+    }
+    if (method === "POST" && path === "/v1/images/prune") return mutate(resources.pruneImages);
+    const asset = /^\/v1\/(images|volumes)\/([^/]+)$/.exec(path);
+    if (method === "DELETE" && asset) {
+      const id = decoded(asset[2]);
+      return mutate(() => asset[1] === "images" ? resources.deleteImage(id) : resources.deleteVolume(id));
+    }
+    const stack = /^\/v1\/stacks\/([^/]+)\/(compose|start|stop|restart)$/.exec(path);
+    if (stack && ((stack[2] === "compose" && method === "GET") || (stack[2] !== "compose" && method === "POST"))) {
+      const project = decoded(stack[1]);
+      if (!name.test(project)) throw new AgentError("invalid_stack");
+      async function members() {
+        const group = groupStacks(await discover()).get(project);
+        if (!group?.length) throw new AgentError("stack_not_found", 404);
+        return group;
+      }
+      if (stack[2] === "compose") {
+        const rows = await members();
+        return composeSources([...new Set(rows.flatMap(row => row.compose.files))], composeRoots,
+          rows.map(row => row.container), token);
+      }
+      const isProtected = protectedBy(await parse(request, true));
+      return mutate(async () => changeStack(engine, await members(), stack[2], isProtected));
+    }
+    const match = /^\/v1\/containers\/([^/]+)(?:\/(inspect|logs|start|stop|restart))?$/.exec(path);
+    if (!match) return;
+    const operation = match[2];
+    const targetKey = decoded(match[1]), containerId = query.get("containerId");
+    const row = async () => locate(await discover(), targetKey, containerId);
+    if (method === "GET") {
+      if (operation === "inspect") {
+        const { container } = await row();
+        return inspectDetails(container, containerStatus(container), token);
+      }
+      if (operation === "logs") {
+        const tail = Number(query.get("tail") ?? 200);
+        const since = query.has("since") ? Number(query.get("since")) : null;
+        if (!Number.isInteger(tail) || tail < 1 || tail > 1000) throw new AgentError("invalid_tail");
+        if (since !== null && (!Number.isSafeInteger(since) || since < 0)) throw new AgentError("invalid_since");
+        return readLogs((await row()).container, tail, { since, timestamps: query.get("timestamps") === "1", withCursor: true });
+      }
+    }
+    const deleting = method === "DELETE" && !operation;
+    if (deleting || (method === "POST" && ["start", "stop", "restart"].includes(operation))) {
+      const action = deleting ? "remove" : operation;
+      const isProtected = protectedBy(await parse(request, true));
+      return mutate(async () => {
+        const target = await row();
+        canChangeContainer(target, action, isProtected);
+        await changeContainer(engine, target, action);
+        return { ok: true };
+      });
+    }
   }
 
   const active = new Map();
@@ -761,7 +871,8 @@ export async function createDockerAgent({
       if (request.method === "GET" && path === "/v1/capabilities") {
         const disk = await statfs(stateDir);
         return send(response, 200, {
-          agentVersion: "2.1.0",
+          agentVersion,
+          management: true,
           defaultProxyUrl: defaultProxyUrl ?? "",
           proxyReachable: await canConnect(defaultProxyUrl),
           stateDirFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576),
@@ -831,14 +942,8 @@ export async function createDockerAgent({
           ? send(response, 200, result)
           : send(response, 404, { error: "run_not_found" });
       }
-      const logs = /^\/v1\/containers\/([^/]+)\/logs$/.exec(path);
-      if (request.method === "GET" && logs) {
-        const row = locate(await discover(), decodeURIComponent(logs[1]));
-        const tail = Number(url.searchParams.get("tail") ?? 100);
-        if (!Number.isInteger(tail) || tail < 1 || tail > 250)
-          throw new AgentError("invalid_tail");
-        return send(response, 200, await readLogs(row.container, tail));
-      }
+      const result = await managementRequest(request, url);
+      if (result !== undefined) return send(response, 200, result);
       send(response, 404, { error: "route_not_found" });
     } catch (error) {
       send(response, error instanceof AgentError ? error.status : 502, {
@@ -862,7 +967,7 @@ if (import.meta.main) {
   agent.listen(
     Number(process.env.NASHUB_AGENT_PORT ?? 3082),
     process.env.NASHUB_AGENT_HOST ?? "127.0.0.1",
-    () => console.log("NAS Docker agent 2.1.0 ready"),
+    () => console.log("NAS Docker agent " + agentVersion + " ready"),
   );
   const stop = () => {
     agent.close();

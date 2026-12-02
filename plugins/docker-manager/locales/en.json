@@ -30,5 +30,20 @@
   "更新 Compose 或独立容器，并保留旧镜像。": "Update Compose or standalone containers and retain the old images.",
   "切回旧版": "Switch back",
   "手动恢复之前的镜像或旧容器。": "Manually restore the previous image or container.",
-  "NAS 运维": "NAS Operations"
+  "NAS 运维": "NAS Operations",
+  "Docker 管理": "Docker",
+  "打开 Docker 管理": "Open Docker",
+  "管理 Docker 容器、镜像、存储卷和网络，支持镜像更新与回滚。": "Manage Docker containers, images, volumes, and networks, with image updates and rollback.",
+  "查看容器详情": "Inspect container",
+  "读取经过脱敏的容器配置、端口和健康状态。": "Read redacted container configuration, port mappings, and health.",
+  "读取容器日志": "Read container logs",
+  "读取经过脱敏的日志和健康检查。": "Read redacted logs and health checks.",
+  "查询 Docker 资源": "Inspect Docker resources",
+  "读取镜像、存储卷、网络和容器资源统计。": "Read images, volumes, networks, and container resource snapshots.",
+  "启停容器": "Change container state",
+  "删除已停止容器": "Delete stopped container",
+  "启停 Compose 项目": "Change Compose project state",
+  "删除镜像": "Delete image",
+  "清理悬空镜像": "Prune dangling images",
+  "删除存储卷": "Delete volume"
 }

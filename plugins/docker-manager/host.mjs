@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { client, proxyAddress, RemoteError } from "./client.mjs";
+import { registerManagement } from "./management.mjs";
 
 const targetPattern =
   "^(?:compose:[a-zA-Z0-9][a-zA-Z0-9_.-]*:[a-zA-Z0-9][a-zA-Z0-9_.-]*|standalone:[a-zA-Z0-9][a-zA-Z0-9_.-]*)$";
@@ -154,7 +155,7 @@ export function apply(ctx) {
       const { data, at } = cached;
       const en = locale === "en";
       return {
-        title: en ? "Docker containers" : "Docker 容器", route: "/p/docker-manager",
+        title: en ? "Docker" : "Docker 管理", route: "/p/docker",
         status: data.unhealthy ? "warn" : "ok", updatedAt: new Date(at).toISOString(),
         metrics: (en ? ["Total", "Running", "Attention", "Protected"] : ["总数", "运行中", "异常或停止", "已保护"])
           .map((label, index) => ({ label, value: String([data.total, data.running, data.unhealthy, data.protected][index]) })),
@@ -198,14 +199,7 @@ export function apply(ctx) {
     ctx.kv.set("settings", next);
     return next;
   });
-  route("GET", "/logs", ({ query }) => {
-    const targetKey = query?.target;
-    if (typeof targetKey !== "string" || !keyPattern.test(targetKey))
-      throw new RemoteError("invalid_target", 422);
-    return agent(
-      "/containers/" + encodeURIComponent(targetKey) + "/logs?tail=100",
-    );
-  });
+  registerManagement(ctx, { agent, route, preferences, schema, target, containerId, digest });
   route("GET", "/jobs/:id", ({ params }) =>
     agent("/updates/" + encodeURIComponent(params.id)),
   );
