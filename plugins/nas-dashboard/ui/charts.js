@@ -70,15 +70,6 @@ export function sparkline(rows, key, second) {
     plot(rows, keys, geometry, "nas-spark-" + key, true) + "</svg>" : "";
 }
 
-export function ringGauge(value) {
-  if (!Number.isFinite(value)) return "";
-  const amount = Math.max(0, Math.min(value, 100));
-  return '<svg class="nas-ring" viewBox="0 0 48 48" aria-hidden="true">' +
-    '<circle class="nas-ring-track" cx="24" cy="24" r="20"/>' +
-    (amount > 0 ? '<circle class="nas-ring-value" cx="24" cy="24" r="20" pathLength="100" ' +
-      'stroke-dasharray="' + amount + ' 100" transform="rotate(-90 24 24)"/>' : "") + '</svg>';
-}
-
 function seriesFor(t, threshold) {
   const rate = value => bytes(value, true);
   return [

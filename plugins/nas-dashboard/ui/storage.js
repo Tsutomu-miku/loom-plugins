@@ -17,8 +17,10 @@ const bitmap = array => array.bitmap && array.bitmap.length <= 24 ? " [" + array
 const muted = text => '<span class="nas-muted">' + esc(text) + "</span>";
 const mono = text => '<span class="nas-mono">' + esc(text) + "</span>";
 const stack = (first, second) => '<div class="nas-cell-stack">' + first + second + "</div>";
-const badge = (value, color = "neutral") =>
-  '<span class="nas-badge is-' + color + '"><span class="nas-dot is-' + color + '" aria-hidden="true"></span>' + esc(value) + "</span>";
+const badge = (value, color = "neutral", description) =>
+  '<span class="nas-badge is-' + color + '"' + (description ? ' role="img" aria-label="' + esc(description) +
+    '" title="' + esc(description) + '"' : '') + '><span class="nas-dot is-' + color +
+    '" aria-hidden="true"></span>' + esc(value) + "</span>";
 export const tabButton = (label, target) =>
   '<button class="lm-btn nas-text-btn" type="button" data-tab value="' + target + '">' + esc(label) + ' <span aria-hidden="true">→</span></button>';
 const section = (label, content, action = "", style = "") =>
@@ -27,8 +29,10 @@ const section = (label, content, action = "", style = "") =>
 export const progress = (value, color, label) => Number.isFinite(value) ?
   '<progress class="lm-progress is-' + color + '" value="' + value + '" max="100" aria-label="' + esc(label) + '"></progress>' : "";
 
-export function raidBadge(t, array) {
-  return badge([array.name, raidLevel(array), count(array) + bitmap(array), health(t, array)].join(" · "), arrayColor(array));
+export function raidBadge(t, array, compact = false) {
+  const level = raidLevel(array);
+  const details = [array.name, level, count(array) + bitmap(array), health(t, array)].join(" · ");
+  return badge(compact ? level : details, arrayColor(array), compact ? details : undefined);
 }
 
 function driveState(t, disk) {
@@ -69,21 +73,22 @@ function diskTable(t, disks, arrays) {
   return table(headers, rows, "nas-drive-table", t("当前未检测到物理磁盘。", "No physical disks detected."));
 }
 
-function driveGrid(t, disks, dataArrays) {
+function driveRows(t, disks, dataArrays) {
   if (!disks.length) return '<p class="nas-muted nas-empty">' + t("当前未检测到物理磁盘。", "No physical disks detected.") + "</p>";
   const dataNames = new Set(dataArrays.map(array => array.name));
   const activity = t("繁忙度", "Busy");
-  return '<ul class="nas-drive-grid">' + disks.map(disk => {
+  return '<ul class="nas-drive-list">' + disks.map(disk => {
     const { readBytesPerSec, writeBytesPerSec, utilPct } = disk.io;
     const membership = disk.arrays.filter(name => dataNames.has(name));
-    const rate = (label, value, direction) => '<div><dt>' + label + '</dt><dd class="nas-rate-' + direction +
-      '">' + esc(bytes(value, true)) + "</dd></div>";
-    return '<li class="nas-drive-bay"><header><strong class="nas-mono">' + esc(disk.name) + '</strong>' + driveState(t, disk) +
-      '</header><p class="nas-drive-model">' + esc(diskModel(disk)) + '</p><p class="nas-drive-meta">' +
-      esc([bytes(disk.sizeBytes), ...membership].join(" · ")) + '</p><dl class="nas-drive-rates">' +
-      rate(t("读取", "Read"), readBytesPerSec, "read") + rate(t("写入", "Write"), writeBytesPerSec, "write") +
-      '</dl><footer><div class="nas-drive-util"><span>' + activity + '</span><strong>' + esc(percent(utilPct)) +
-      '</strong></div>' + progress(utilPct, tone(utilPct, 90), disk.name + " " + activity) + "</footer></li>";
+    const state = isOnline(disk) ? t("在线", "Online") : disk.state || t("未知", "Unknown");
+    const meta = [diskModel(disk), bytes(disk.sizeBytes), ...membership].join(" · ");
+    return '<li class="nas-drive-row"><strong class="nas-drive-name nas-mono" title="' + esc(state) +
+      '"><span class="nas-dot is-' + (isOnline(disk) ? "ok" : disk.state ? "warn" : "neutral") +
+      '" aria-label="' + esc(state) + '" role="img"></span>' + esc(disk.name) + '</strong><span class="nas-drive-meta" title="' +
+      esc(meta) + '">' + esc(meta) + '</span><span class="nas-drive-rates nas-mono"><span class="nas-rate-read">' +
+      esc("↓" + bytes(readBytesPerSec, true)) + '</span><span class="nas-rate-write">' + esc("↑" + bytes(writeBytesPerSec, true)) +
+      '</span></span><span class="nas-drive-util nas-mono">' + progress(utilPct, tone(utilPct, 90), disk.name + " " + activity) +
+      '<span title="' + activity + '">' + esc(percent(utilPct)) + '</span></span></li>';
   }).join("") + "</ul>";
 }
 
@@ -93,19 +98,16 @@ export function storageOverview(t, data) {
   const identity = primary ? [primary.device, primary.fsType, primary.path].filter(Boolean).join(" · ") : "";
   const dataArrays = arrays.filter(array => array.role === "data");
   const amount = (label, value) => "<div><dt>" + label + "</dt><dd>" + esc(bytes(value)) + "</dd></div>";
-  return '<div class="nas-storage-overview">' +
-    section(primary?.label || storage, '<div class="nas-pool">' +
-      '<div class="nas-pool-hero"><strong class="nas-pool-value">' + esc(percent(primary?.pct)) +
-      '</strong><dl class="nas-pool-capacity">' + amount(t("已用", "Used"), primary?.used) +
-      amount(t("总容量", "Total"), primary?.total) + amount(t("可用", "Available"), primary?.available) + '</dl></div>' +
-      '<div class="nas-pool-bar">' + progress(primary?.pct, tone(primary?.pct, data.alerts?.disk ?? 85), storage) + '</div>' +
-      '<div class="nas-pool-meta">' + mono(identity) + '<div class="nas-pool-raids">' +
-      dataArrays.map(array => raidBadge(t, array)).join("") + "</div></div>" +
-      (volumes.length > 1 ? '<ul class="nas-volumes">' + volumes.slice(1).map(volume =>
-        "<li>" + esc((volume.label || volume.path) + " · " + percent(volume.pct)) + "</li>").join("") + "</ul>" : "") +
-      "</div>") +
-    section(t("物理硬盘", "Physical drives"), driveGrid(t, disks, dataArrays),
-      tabButton(t("全部存储详情", "Storage details"), "storage")) + "</div>";
+  return '<section class="lm-card nas-panel nas-storage-overview"><header class="nas-section-head"><h2>' +
+    t("存储池与物理盘", "Storage pool & physical drives") + '</h2>' +
+    tabButton(t("存储详情", "Storage details"), "storage") + '</header><div class="nas-pool">' +
+    '<div class="nas-pool-hero"><div class="nas-pool-id"><strong class="nas-pool-value nas-mono" title="' +
+    esc([primary?.label, identity].filter(Boolean).join(" · ")) + '">' + esc(percent(primary?.pct)) +
+    '</strong><div class="nas-pool-raids">' + dataArrays.map(array => raidBadge(t, array)).join("") + '</div></div>' +
+    '<dl class="nas-pool-capacity">' + amount(t("已用", "Used"), primary?.used) + amount(t("可用", "Available"), primary?.available) +
+    amount(t("总计", "Total"), primary?.total) + '</dl></div><div class="nas-pool-bar">' +
+    progress(primary?.pct, tone(primary?.pct, data.alerts?.disk ?? 85), storage) + '</div></div>' +
+    driveRows(t, disks, dataArrays) + '</section>';
 }
 
 function raidCard(t, array, byName) {
