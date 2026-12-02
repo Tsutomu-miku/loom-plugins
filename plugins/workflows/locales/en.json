@@ -1,0 +1,11 @@
+{
+  "工作流": "Workflows",
+  "用确定性的流程编排 Loom 动作、条件和通知。": "Run Loom actions, conditions, and notifications as a deterministic workflow.",
+  "打开工作流": "Open Workflows",
+  "列出工作流": "List workflows",
+  "读取工作流定义": "Read workflow definition",
+  "查询工作流运行": "Read workflow runs",
+  "启动工作流": "Start workflow",
+  "保存工作流草稿": "Save a workflow draft",
+  "启动已启用的工作流并返回运行 ID。通过 workflows.runs 查询结果和待审批步骤。": "Start an enabled workflow and return its run ID. Query results and pending approvals with workflows.runs."
+}

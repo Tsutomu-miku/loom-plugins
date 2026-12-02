@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+import { apply } from "../plugins/workflows/host.mjs";
+import { compare, interpolate, outputData } from "../plugins/workflows/model.mjs";
+import { createWorkflows } from "../plugins/workflows/runner.mjs";
+import { fromTemplate } from "../plugins/workflows/templates.mjs";
+
+const nonce = () => "run_" + randomUUID();
+const action = (id, name, input, onError) => ({ id, type: "action", fqn: name,
+  ...(input && { input }), ...(onError && { onError }) });
+const notify = { id: "notice", type: "notify", title: "Review", body: "{{steps.first.data.count}}" };
+const workflow = (steps, extras) => ({ name: "Fixture", enabled: true, steps, ...extras });
+
+async function fixture(t) {
+  const dataDir = await mkdtemp(join(tmpdir(), "loom-workflow-"));
+  const kv = new Map(), runs = new Map(), calls = [], notices = [];
+  const actionMap = new Map(), routes = new Map(), lifecycle = {};
+  const ctx = {
+    dataDir, kv: { get: key => kv.get(key), set: (key, value) => kv.set(key, structuredClone(value)),
+      delete: key => kv.delete(key), list: prefix => [...kv].filter(([k]) => k.startsWith(prefix)).map(([key, value]) => ({ key, value })) },
+    actions: {
+      catalog: () => [],
+      describe: name => {
+        const risk = name === "sample.confirm" ? "confirm" : name === "sample.write" ? "write" : "read";
+        return { risk, status: "loaded", input_schema: { type: "object" } };
+      },
+      validate(_, input) { assert.equal(typeof input, "object"); },
+      invoke(request) {
+        calls.push(request);
+        const run_id = nonce();
+        const run = request.fqn === "sample.confirm" ? { status: "pending_approval" }
+          : request.fqn === "sample.fail" ? { status: "failed", result: { ok: false } }
+          : { status: "succeeded", result: { ok: true, data: { count: 7, token: "private-value", ...request.input } } };
+        runs.set(run_id, { ...run, run_id });
+        return runs.get(run_id);
+      },
+    },
+    runs: { get: id => runs.get(id) },
+    getService: () => ({ send: async payload => { notices.push(payload); return { ok: true }; } }),
+    registerAction: action => actionMap.set(action.id, action),
+    registerRoute: route => routes.set(route.method + " " + route.path, route),
+    registerSummary: () => {}, onActivate: fn => { lifecycle.start = fn; }, onDispose: fn => { lifecycle.stop = fn; },
+  };
+  let runner;
+  t.after(async () => {
+    if (runner) await runner.close();
+    await rm(dataDir, { recursive: true, force: true });
+  });
+  const open = () => { runner = createWorkflows(ctx, { pollMs: 8 }); runner.activate(); return runner; };
+  const close = async () => { const old = runner; runner = undefined; await old.close(); };
+  return { ctx, calls, notices, kv, runs, open, close, actionMap, routes, lifecycle };
+}
+
+async function waitFor(runner, id, expected) {
+  for (let i = 0; i < 100; i++) {
+    const current = runner.getRun(id);
+    if (current.status === expected) return current;
+    await delay(10);
+  }
+  assert.equal(runner.getRun(id).status, expected);
+}
+
+test("typed templates, projections, conditions, and bounded redaction", () => {
+  const scope = { inputs: { port: 8443 }, steps: { x: { data: { rows: [{ state: "ok" }, { state: "warn" }] } } } };
+  const value = interpolate({ port: "{{inputs.port}}", title: "States: {{steps.x.data.rows.state | join: /}}; {{inputs.missing | default:none}}" }, scope);
+  assert.deepEqual(value, { port: 8443, title: "States: ok/warn; none" });
+  assert.equal(compare("contains", interpolate("{{steps.x.data.rows.state}}", scope), "warn"), true);
+  assert.equal(compare("gt", "2", 1), false);
+  assert.equal(compare("exists", interpolate("{{inputs.not_here}}", scope, { allowMissing: true })), false);
+  assert.throws(() => interpolate("{{inputs.constructor.name}}", scope), /unsafe_path/);
+  assert.throws(() => interpolate(JSON.parse('{"__proto__":"polluted"}'), scope), /unsafe_path/);
+  assert.deepEqual(outputData({ token: "some value", text: "Bearer hidden" }), { token: "[redacted]", text: "[redacted]" });
+  assert.deepEqual(outputData(Array(14).fill("x".repeat(4000))), { truncated: true });
+});
+
+test("executes steps in order, signs manual writes, and strips secrets from persisted results and notifications", async t => {
+  const { open, calls, notices } = await fixture(t);
+  const engine = open();
+  const row = engine.save(workflow([
+    action("first", "sample.read", { passed: "{{inputs.amount}}" }),
+    action("write", "sample.write", { count: "{{steps.first.data.count}}", fromFirst: "{{steps.first.data.passed}}" }),
+    { ...notify, body: "Count {{steps.first.data.count}} / {{inputs.token}}" },
+  ], { inputsSchema: { type: "object", properties: { amount: { type: "integer", minimum: 1, default: 3 },
+    token: { type: "string" } }, required: ["token"], additionalProperties: false } }));
+  assert.throws(() => engine.start(row.id, { token: "private-value" }), /confirmation_required/);
+  assert.throws(() => engine.start(row.id, { amount: 0, token: "private-value" }, { confirmation: row.revision }), /invalid_workflow_inputs/);
+  const started = engine.start(row.id, { token: "private-value" }, { confirmation: row.revision });
+  const finished = await waitFor(engine, started.id, "succeeded");
+  assert.deepEqual(calls.map(call => [call.fqn, call.input, call.allowWrite]), [
+    ["sample.read", { passed: 3 }, false], ["sample.write", { count: 7, fromFirst: 3 }, true],
+  ]);
+  assert.equal(finished.steps[0].data.token, "[redacted]");
+  assert.equal(notices[0].body, "Count 7 / [redacted]");
+  assert.equal(engine.list()[0].lastRun.status, "succeeded");
+});
+
+test("handles false conditions, optional failures, and unavailable notifications", async t => {
+  const { open, calls, notices, ctx } = await fixture(t);
+  const engine = open();
+  const first = action("first", "sample.read");
+  const stop = engine.save(workflow([
+    first, { id: "guard", type: "condition", op: "lt", left: "{{steps.first.data.count}}", right: 1, onFalse: "stop_ok" }, notify,
+  ]));
+  const dry = engine.start(stop.id, {}, { confirmation: stop.revision });
+  assert.deepEqual((await waitFor(engine, dry.id, "succeeded")).steps.map(step => step.status), ["succeeded", "succeeded", "skipped"]);
+  assert.equal(notices.length, 0);
+  ctx.getService = () => undefined;
+  const continued = engine.save(workflow([first, action("bad", "sample.fail", {}, "continue"), notify]));
+  const row = await waitFor(engine, engine.start(continued.id, {}, { trigger: "schedule" }).id, "completed_with_errors");
+  assert.equal(row.trigger, "schedule");
+  assert.deepEqual(row.steps.map(step => step.status), ["succeeded", "failed", "degraded"]);
+  assert.equal(calls.at(-1).trigger, "schedule");
+  const failed = engine.save(workflow([action("bad", "sample.fail"), first]));
+  const bad = await waitFor(engine, engine.start(failed.id).id, "failed");
+  assert.equal(bad.steps[1].status, "waiting");
+  const skip = engine.save(workflow([
+    { id: "check", type: "condition", op: "eq", left: 2, right: 3, onFalse: "skip_next" },
+    action("skip", "sample.fail"), first,
+  ]));
+  const skipped = await waitFor(engine, engine.start(skip.id).id, "succeeded");
+  assert.deepEqual(skipped.steps.map(step => step.status), ["succeeded", "skipped", "succeeded"]);
+});
+
+test("leaves confirm queued in Loom, resumes the original child after a restart, and never replays", async t => {
+  const { open, close, ctx, calls, runs, kv } = await fixture(t);
+  let engine = open();
+  const definition = engine.save(workflow([action("approve", "sample.confirm"), action("next", "sample.read")]));
+  const active = engine.start(definition.id, {}, { trigger: "schedule" });
+  const pending = await waitFor(engine, active.id, "pending_approval");
+  assert.equal(pending.steps[0].status, "pending_approval");
+  assert.equal(calls[0].confirmed, undefined);
+  assert.equal(calls[0].allowWrite, false);
+  assert.throws(() => engine.start(definition.id, {}, { trigger: "agent" }), /workflow_busy/);
+  await close();
+  engine = open();
+  const child = pending.steps[0].childRunId;
+  assert.equal(engine.getRun(active.id).steps[0].childRunId, child);
+  runs.set(child, { run_id: child, status: "succeeded", result: { ok: true, data: { approved: true } } });
+  const finished = await waitFor(engine, active.id, "succeeded");
+  assert.equal(finished.steps[0].data.approved, true);
+  assert.deepEqual(calls.map(call => call.fqn), ["sample.confirm", "sample.read"]);
+  assert.equal(kv.size, 0);
+
+  const db = new DatabaseSync(join(ctx.dataDir, "workflows.sqlite"), { readOnly: true });
+  assert.equal(db.prepare("SELECT status FROM workflow_runs WHERE run_id=?").get(active.id).status, "succeeded");
+  assert.equal(db.prepare("SELECT name FROM workflows WHERE id=?").get(definition.id).name, "Fixture");
+  db.close();
+});
+
+test("an ambiguous child submission is never retried or continued", async t => {
+  const { open, ctx } = await fixture(t);
+  const engine = open();
+  let submissions = 0;
+  ctx.actions.invoke = () => { submissions++; throw new Error("unknown state"); };
+  const row = engine.save(workflow([action("first", "sample.read", {}, "continue"), action("next", "sample.read")]));
+  const run = await waitFor(engine, engine.start(row.id).id, "interrupted");
+  assert.equal(run.steps[0].error, "submission_unknown");
+  assert.equal(run.steps[1].status, "waiting");
+  assert.equal(submissions, 1);
+});
+
+test("registers the MCP contract and launches scheduled runs from it", async t => {
+  const { ctx, actionMap, routes, lifecycle, calls } = await fixture(t);
+  apply(ctx);
+  lifecycle.start();
+  t.after(lifecycle.stop);
+  assert.deepEqual(Object.fromEntries([...actionMap].map(([k, v]) => [k, v.risk])),
+    { list: "read", get: "read", runs: "read", run: "write", save: "confirm" });
+  const [save, run] = ["save", "run"].map(id => actionMap.get(id));
+  assert.deepEqual(run.input_schema.required, ["workflowId"]);
+  const created = save.handler({ input: { definition: workflow([action("read", "sample.read")]) } });
+  assert.equal(created.ok, true);
+  const started = run.handler({ input: { workflowId: created.data.id, inputs: {} }, trigger: "schedule" });
+  assert.equal(started.data.trigger, "schedule");
+  assert.equal(routes.get("POST /workflows/:id/run").auth, "admin");
+  assert.equal(await routes.get("POST /templates/:id/import").handler({ params: { id: "nas-morning" }, body: {} })
+    .then(response => response.body.enabled), false);
+  await delay(25);
+  assert.equal(calls[0].trigger, "schedule");
+  assert.equal(fromTemplate("docker-weekly", "en").enabled, false);
+});
