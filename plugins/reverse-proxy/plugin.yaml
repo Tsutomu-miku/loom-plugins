@@ -1,0 +1,16 @@
+api_version: hub-plugin/v1
+id: reverse-proxy
+name: 反代应用
+version: 0.1.0
+description: 管理路径反代应用与公网流量套餐。
+tags: [nas, ops]
+provides: [reverse-proxy-panel]
+host:
+  entry: host.mjs
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: reverse-proxy.nav, label: 反代应用, route: /p/proxy, group: NAS 运维, icon: Globe, order: 12 }
+    - { slot: page, id: reverse-proxy.page, label: 反代应用, route: /p/proxy, export: mountPage }

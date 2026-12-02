@@ -33,7 +33,7 @@ export function overviewCards(overview) {
     const matches = connectors.get(titleKey(bookmark.name));
     const summary = matches?.length === 1 && !claimed.has(matches[0]) ? matches[0] : undefined;
     if (summary) claimed.add(summary);
-    cards.push({ ...bookmark, summary, probe: probes.get(bookmark.id), url: httpUrl(bookmark.url) });
+    cards.push({ ...bookmark, accessScope: overview.accessScope, summary, probe: probes.get(bookmark.id), url: httpUrl(bookmark.url) });
   }
   for (const summary of services) {
     if (!claimed.has(summary)) {
@@ -45,6 +45,12 @@ export function overviewCards(overview) {
 
 function card(t, item) {
   const { summary, probe, name, group, url } = item;
+  const isPublic = item.accessScope === "public";
+  const proxy = isPublic && item.proxyAvailable && /^[a-z0-9][a-z0-9-]{1,31}$/.test(item.proxySlug ?? "")
+    ? "/proxy/" + item.proxySlug + "/" : "";
+  const reachable = !isPublic || Boolean(proxy);
+  const scope = isPublic ? (proxy ? t("外网可用", "Public") : t("仅局域网", "LAN only")) : "";
+  const bandwidth = proxy && item.highBandwidth ? t("可能消耗较多云端流量", "May use significant cloud traffic") : "";
   const online = probe?.status === "online";
   const state = summary ? safeTone(summary.status) :
     online ? "ok" : probe?.status === "offline" ? "danger" : "neutral";
@@ -52,7 +58,7 @@ function card(t, item) {
   const meta = group ? group + (url?.port ? " · :" + url.port : "") : url?.host || "";
   const detail = summary?.subtitle ?? meta;
   const latency = Number.isFinite(probe?.latencyMs) ? t("延迟 ", "Latency ") + probe.latencyMs + " ms" : "";
-  const tooltip = [name, label, detail, latency].filter(Boolean).join(" · ");
+  const tooltip = [name, label, detail, scope, bandwidth, latency].filter(Boolean).join(" · ");
   const visibleStatus = state === "danger" || state === "warn";
   const metrics = summary?.metrics.slice(0, 2) ?? [];
   const rows = metrics.length ? '<dl class="nas-service-metrics">' + metrics.map(({ label, value, tone }) =>
@@ -62,10 +68,11 @@ function card(t, item) {
   const content = '<div class="nas-service-heading">' + serviceIcon({ name, url: url?.hostname, group }) +
     '<strong>' + esc(name) + '</strong><span class="nas-service-state is-' + state + '" aria-label="' + esc(label) +
     '" role="img">' + dot(state) + (visibleStatus ? esc(label) : "") + '</span>' +
-    (url || localRoute(summary?.route) ? '<span class="nas-shortcut-arrow">' + icon("open") + '</span>' : "") +
-    '</div>' + rows;
-  const attrs = ' class="nas-shortcut" title="' + esc(tooltip) + '"';
-  if (url) return '<a' + attrs + ' href="' + esc(url.href) + '" target="_blank" rel="noopener noreferrer">' + content + "</a>";
+    (reachable && (url || proxy || localRoute(summary?.route)) ? '<span class="nas-shortcut-arrow">' + icon("open") + '</span>' : "") +
+    '</div>' + rows + (scope ? '<small class="nas-service-scope">' + esc(scope) + (bandwidth ? ' · ' + esc(bandwidth) : "") + '</small>' : "");
+  const attrs = ' class="nas-shortcut' + (reachable ? "" : " is-lan-only") + '" title="' + esc(tooltip) + '"';
+  if (proxy || (url && reachable)) return '<a' + attrs + ' href="' + esc(proxy || url.href) + '" target="_blank" rel="noopener noreferrer">' + content + "</a>";
+  if (!reachable) return '<div' + attrs + ' aria-disabled="true">' + content + '</div>';
   const route = localRoute(summary?.route);
   if (route) return '<a' + attrs + ' href="' + esc(route) + '" data-navigate>' + content + "</a>";
   return "<div" + attrs + ">" + content + "</div>";

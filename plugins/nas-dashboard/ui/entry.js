@@ -1,6 +1,7 @@
 import { bytes, esc, percent, scalar, status, tone, uptime } from "./format.js";
 import { connectCharts, heroView, performanceView } from "./charts.js";
 import { settingsForm, editService } from "./settings.js";
+import { cloudPanel, trafficBanner } from "./cloud.js";
 import { dot, localRoute, overviewCards, safeTone, serviceCards } from "./services.js";
 import { icon, pluginIcon } from "./icons.js";
 import { ioBars, ring, thermalScale } from "./visuals.js";
@@ -133,7 +134,7 @@ export function mountPage(container, sdk) {
   container.append(root);
   const tabs = ["overview", "storage", "history", "settings"];
   let current = "overview", group = "", trendWindow = "live", locale = localeOf(sdk);
-  let overview, history, draft, notifyAvailable = false, feedback, checking = false, saving = false;
+  let overview, history, draft, proxyApps, notifyAvailable = false, feedback, checking = false, saving = false;
   let refreshNumber = 0, dialog;
   let heroDimension = "compute", heroWindow = "live", heroData, heroLoading = false, heroError = false;
   let heroRequest = 0, heroUpdatedAt = 0, heroWidth = 0;
@@ -158,7 +159,7 @@ export function mountPage(container, sdk) {
         const tools = '<div class="nas-tools">' +
           button(t("探活", "Check"), "check", checking || !overview.shortcuts.length ? "disabled" : "") +
           button(t("+ 添加服务", "+ Add service"), "add") + '</div>';
-        body = metricCards(t, overview) + hero.html + '<div class="nas-cockpit">' +
+        body = metricCards(t, overview) + hero.html + cloudPanel(t, overview.cloudTraffic, overview.appLabels) + '<div class="nas-cockpit">' +
           storageOverview(t, { ...overview.metrics, alerts: overview.alerts }) + '<div class="nas-cockpit-side">' +
           serviceCards(t, cards, group, tools) +
           '<section class="lm-card nas-section nas-panel"><header class="nas-section-head"><h2>' +
@@ -176,6 +177,7 @@ export function mountPage(container, sdk) {
       '<button type="button" role="tab" id="nas-' + tabs[i] + '" aria-controls="nas-panel" aria-selected="' + (current === tabs[i]) +
       '" tabindex="' + (current === tabs[i] ? "0" : "-1") + '" data-tab value="' + tabs[i] + '">' + label + "</button>").join("") + '</div>';
     root.innerHTML = hostStrip(t, overview, navigation) +
+      (current === "overview" ? trafficBanner(t, overview?.cloudTraffic) : "") +
       (feedback ? '<p role="status" class="lm-banner is-' + feedback[0] + '">' + esc(t(...feedback.slice(1))) + "</p>" : "") +
       (overview?.historyFault ? '<p class="lm-banner is-warn">' + t("历史记录暂时无法写入。", "Historical samples could not be saved.") + "</p>" : "") +
       '<div id="nas-panel" role="tabpanel" aria-labelledby="nas-' + current + '">' + body + "</div>";
@@ -218,7 +220,7 @@ export function mountPage(container, sdk) {
       if (sdk.signal.aborted || seq !== refreshNumber) return;
       overview = data;
       if (tab === "history") history = details;
-      if (tab === "settings" && details) ({ settings: draft, notifyAvailable } = details);
+      if (tab === "settings" && details) ({ settings: draft, notifyAvailable, proxyApps } = details);
       if (tab !== "settings" || details) render();
       void loadHeroHistory(forceHero);
     } catch {
@@ -280,7 +282,7 @@ export function mountPage(container, sdk) {
     dialog = editService(t, draft.services[index], service => {
       if (index === undefined) draft.services.push(service);
       else draft.services[index] = service;
-    }, () => { dialog = undefined; render(); });
+    }, () => { dialog = undefined; render(); }, proxyApps);
     root.append(dialog);
     dialog.showModal();
   }
