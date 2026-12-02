@@ -32,6 +32,8 @@ const copy = {
   weixinPair:["生成绑定短码","Generate pairing code"], weixinUnpair:["解除审批绑定","Revoke approval pairing"],
   weixinRefresh:["刷新绑定状态","Refresh pairing status"], weixinPaired:["已绑定","Paired"], weixinUnpaired:["未绑定","Unpaired"],
   weixinInstruction:["从该微信渠道的已登录私聊发送绑定命令，5 分钟内有效。","Send the pairing command from this channel's signed-in private chat within five minutes."],
+  weixinBatchHelp:["单个批次可直接回复「同意」或「拒绝」。多个批次请附上微信消息中的 4 位批次码；可再加序号处理指定项。",
+    "Reply “approve” or “reject” for a single batch. With several batches, add the four-digit code from the message and any item numbers."],
   weixinMissing:["请先在通信渠道登录微信、绑定私聊并开启接收。","Sign in to Weixin in Channels, pair the private chat and enable receiving."],
   weixinUnsupported:["当前 Loom 内核尚未启用微信审批。","This Loom version does not support Weixin approvals."],
 };
@@ -248,6 +250,7 @@ export function mountPage(container,sdk) {
       <p class="lm-help">${escape(t("quietHelp"))}</p></section>
       <div class="lm-actions"><button class="lm-btn lm-btn-primary" type="submit">${escape(t("save"))}</button></div></form>` + (approvalStatus ? `<section class="lm-card">
       <header class="lm-card-head"><h2>${escape(t("weixinApproval"))}</h2>${badge(t(approvalStatus.paired?"weixinPaired":"weixinUnpaired"),approvalStatus.paired?"is-ok":"")}</header>
+      ${approvalStatus.batchSupported ? `<p class="lm-help">${escape(t("weixinBatchHelp"))}</p>` : ""}
       ${approvalStatus.channels.length ? `<div class="lm-actions"><select data-weixin-channel class="lm-select" aria-label="${escape(t("choose"))}">
         ${approvalStatus.channels.map(channel=>`<option value="${escape(channel.id)}">${escape(channel.name)}</option>`).join("")}</select>
         ${button(t("weixinPair"),`data-weixin-pair ${approvalBusy?"disabled":""}`)}${button(t("weixinRefresh"),"data-weixin-refresh")}</div>`

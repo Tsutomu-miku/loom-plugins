@@ -96,12 +96,14 @@ test("Bot persists native continuity and memory, switches engine, and serializes
   assert.equal(invocations[2].nativeSessionId, null);
   assert.match(invocations[2].prompt, /继续 memory probe/);
   assert.match(invocations[2].prompt, /无糖燕麦/);
-  assert.match(approval.data.reply.content, /待人工审批/);
+  assert.equal(approval.data.reply.content, "Acknowledged");
+  assert.equal(approval.data.reply.tools[0].status, "pending_approval");
+  assert.equal(revoked, 4);
   assert.match((await f.action("send_message", { sessionId: id, text: "/tools" })).data.reply.content, /read_core/);
   await f.action("send_message", { sessionId: id, text: "/new" });
   assert.equal((await f.services.get("memory").search("简洁格式"))[0].kind, "daily");
   assert.equal((await f.action("send_message", { text: "blocked" }, "agent:plugin:loom-bot")).ok, false);
-  assert.equal(revoked, 4);
+  assert.equal(revoked, 5);
 
   await f.call("PUT/settings", { enabledChannels: ["telegram:one"], allowedSenders: ["user-id"] });
   const inbound = f.handlers.get("channel.message.received");

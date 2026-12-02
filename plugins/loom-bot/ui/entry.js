@@ -1,4 +1,5 @@
 import { markdown } from "./markdown.js";
+import { approvalText } from "./approval-text.js";
 
 const words = {
   chat: ["对话", "Chat"], persona: ["人设与指令", "Persona and commands"], security: ["渠道与安全", "Channels and safety"],
@@ -13,6 +14,7 @@ const words = {
   confirm: ["删除此对话及消息记录？", "Delete this conversation and its messages?"], cancel: ["取消", "Cancel"],
   user: ["你", "You"], web: ["网页", "Web"], weixin: ["微信", "WeChat"], qq: ["QQ", "QQ"],
   tool: ["Loom 调用", "Loom calls"], approval: ["待人工审批", "Pending human approval"], approvals: ["打开审批队列", "Open approvals"],
+  copy: ["复制", "Copy"], copied: ["已复制", "Copied"], copyFailed: ["复制失败", "Could not copy"],
   save: ["保存设置", "Save settings"], saved: ["已保存", "Saved"], soul: ["人设", "Persona"],
   reset: ["恢复默认人设", "Restore default persona"], commands: ["快捷指令", "Commands"],
   channels: ["双向渠道接管", "Inbound channels"], none: ["暂无可接管的渠道。", "No inbound channels are available."],
@@ -65,6 +67,25 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 }[char]));
 const options = (items, value) => items.map(item =>
   '<option value="' + escape(item.id) + '"' + (value === item.id ? " selected" : "") + '>' + escape(item.name) + '</option>').join("");
+
+async function copyCode(code) {
+  try { await navigator.clipboard.writeText(code.textContent); return true; }
+  catch {
+    const selection = window.getSelection();
+    if (!selection) return false;
+    const previous = Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange());
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    try { return document.execCommand("copy"); }
+    catch { return false; }
+    finally {
+      selection.removeAllRanges();
+      for (const item of previous) selection.addRange(item);
+    }
+  }
+}
 
 export function mount(container, sdk) {
   const style = document.createElement("link");
@@ -122,20 +143,26 @@ export function mount(container, sdk) {
   }
   function renderMessage(record) {
     const calls = record.tools ?? [];
-    const actionCalls = calls.filter(tool => tool.tool === "invoke_action");
-    const toolTags = (actionCalls.length ? actionCalls : calls).map(tool => {
+    const pending = record.role === "assistant" ? [...new Map(calls.filter(tool =>
+      tool.status === "pending_approval" && typeof tool.runId === "string").map(tool => [tool.runId, tool])).values()] : [];
+    const ordinary = calls.filter(tool => tool.status !== "pending_approval");
+    const actionCalls = ordinary.filter(tool => tool.tool === "invoke_action");
+    const toolTags = (actionCalls.length ? actionCalls : ordinary).map(tool => {
       const label = escape(tool.action ?? tool.tool);
-      if (tool.status === "pending_approval") return '<div class="lm-row"><div class="lm-row-main"><strong>' + h("approval") + '</strong><br>' + label +
-        ' · <code>' + escape(tool.runId) + '</code></div><a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a></div>';
       return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ? t(tool.status) : tool.tool) + '</span></div>';
     });
+    const approvalCard = pending.length ? '<section class="loom-bot-approval"><header><strong>' + h("approval") + ' · ' +
+      pending.length + '</strong><a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a></header><ul>' +
+      pending.map(tool => '<li><span>' + escape(tool.actionLabel ?? tool.action ?? tool.tool) + '</span><code>…' +
+        escape(tool.runId.slice(-8)) + '</code></li>').join("") + '</ul></section>' : "";
     const tools = toolTags.length ? '<details class="loom-bot-tools"><summary>' + h("tool") + ' · ' + toolTags.length + '</summary>' + toolTags.join("") + '</details>' : "";
     return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") +
       '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
       (record.role === "assistant" && record.engine ? '<span class="lm-badge loom-bot-message-engine">' +
         escape([engineName(record.engine), record.model].filter(Boolean).join(" · ")) + '</span>' : "") + '<div class="lm-prose loom-bot-text">' +
-      markdown(record.content) + '</div>' + (record.error_code ? '<div class="lm-banner is-error" role="status">' + engineFailure(record.error_code) + '</div>' : "") +
-      tools + '</article>';
+      markdown(pending.length ? approvalText(record.content) : record.content, t("copy")) + '</div>' +
+      (record.error_code ? '<div class="lm-banner is-error" role="status">' + engineFailure(record.error_code) + '</div>' : "") +
+      approvalCard + tools + '</article>';
   }
   function chat() {
     const selected = thread?.session?.id === active ? thread?.session : undefined;
@@ -268,6 +295,11 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => loadChat(button.dataset.session).catch(error);
+    for (const button of container.querySelectorAll("[data-copy-code]")) button.onclick = async () => {
+      const success = await copyCode(button.parentElement.querySelector("code"));
+      button.textContent = t(success ? "copied" : "copyFailed");
+      setTimeout(() => { button.textContent = t("copy"); }, 1800);
+    };
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
     bind("[data-archive]", () => send("/new"));
     bind("[data-stop]", () => query(sessionPath(active) + "/stop", "POST", {}));
