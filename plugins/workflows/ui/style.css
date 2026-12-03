@@ -98,6 +98,9 @@ button.wf-var { cursor: pointer; }
 .wf-trigger-rule { border-top: 1px solid var(--border-subtle); padding-block: 8px; }
 .wf-trigger-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wf-trigger-row .lm-field { flex: 1; }
+.wf-schedule-row { display: grid; gap: 6px; border-top: 1px solid var(--border-subtle); padding-block: 8px; }
+.wf-schedule-row > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.wf-schedule-row small { color: var(--text-secondary); }
 .wf-inspector-order { margin-bottom: 12px; }
 .wf-advanced, .wf-variables { border-top: 1px solid var(--border-subtle); padding-block: 8px 0; }
 .wf-advanced summary, .wf-variables summary { color: var(--text-secondary); cursor: pointer; }

@@ -70,6 +70,56 @@ async function waitFor(runner, id, expected) {
   assert.equal(runner.getRun(id).status, expected);
 }
 
+test("workflows manage Scheduler jobs without exposing inputs or modifying unrelated jobs", async t => {
+  const { ctx, routes, lifecycle } = await fixture(t);
+  const jobs = [];
+  let state;
+  ctx.getService = () => state;
+  apply(ctx);
+  lifecycle.start();
+  t.after(() => lifecycle.stop());
+  const call = (key, params = {}, body) => routes.get(key).handler({ params, body });
+  const make = () => call("POST /workflows", {}, workflow([action("read", "sample.read")]));
+  async function request(method, id, tail = "", fields, jobId) {
+    return call(method + " /workflows/:id" + tail, { id, jobId }, fields);
+  }
+  const { body: first } = await make(), { body: other } = await make();
+  assert.deepEqual(first.schedules, []);
+  assert.equal(first.schedulerAvailable, false);
+  assert.equal((await request("POST", first.id, "/schedules", {})).status, 503);
+  state = {
+    list: () => jobs, create: async draft => {
+      const job = { id: "job-first", ...draft };
+      jobs.push(job);
+      return job;
+    },
+    update: async (id, draft) => Object.assign(jobs.find(job => job.id === id), draft),
+    toggle: (id, enabled) => Object.assign(jobs.find(job => job.id === id), { enabled }),
+    delete: id => { jobs.splice(jobs.findIndex(job => job.id === id), 1); return { removed: true }; },
+  };
+  const fields = { name: "Morning", cron: "30 8 * * *", timezone: "Asia/Shanghai", enabled: true, inputs: {} };
+  const { body: job, status } = await request("POST", first.id, "/schedules", fields);
+  assert.equal(status, 201);
+  assert.equal(job.id, "job-first");
+  assert.ok(!Object.hasOwn(job, "input"));
+  assert.equal(jobs[0].nodeId, "local");
+  assert.equal(jobs[0].allowWrite, true);
+  const { body: list } = await call("GET /workflows");
+  assert.equal(list.workflows.find(workflow => workflow.id === first.id).schedules.length, 1);
+  for (const [method, tail] of [["PUT", ""], ["PATCH", "/toggle"], ["DELETE", ""]]) {
+    assert.equal((await request(method, other.id, "/schedules/:jobId" + tail, fields, job.id)).status, 404);
+  }
+  assert.equal(jobs[0].input.workflowId, first.id);
+  const edit = await request("PUT", first.id, "/schedules/:jobId", { cron: "0 9 * * *", action: "sample.read" }, job.id);
+  assert.equal(edit.body.cron, "0 9 * * *");
+  assert.equal(jobs[0].action, "workflows.run");
+  assert.deepEqual(jobs[0].input, { workflowId: first.id, inputs: {} });
+  const toggled = await request("PATCH", first.id, "/schedules/:jobId/toggle", { enabled: false }, job.id);
+  assert.equal(toggled.body.enabled, false);
+  assert.equal((await request("DELETE", first.id, "/schedules/:jobId", undefined, job.id)).status, 200);
+  assert.deepEqual(jobs, []);
+});
+
 test("webhook events are scoped, redacted, persisted and gated by child action approval", async t => {
   const { calls, open, close } = await fixture(t);
   let at = 10_000;

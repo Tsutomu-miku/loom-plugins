@@ -1,5 +1,6 @@
 import { elapsed, escape, icon, json, operators, stepName, unary } from "./view.js";
 import { schemaForm } from "./schema-form.js";
+import { scheduleList } from "./schedules.js";
 
 const STEP_PATH = /^[a-z][a-z0-9_-]*$/i;
 const reserved = new Set(["__proto__", "prototype", "constructor"]);
@@ -75,14 +76,14 @@ function triggerEditor(rules = [], { hooks = [], matchFields = {} }, ui) {
     }).join("") + button("addTrigger", "data-add-trigger" + (rules.length >= 8 ? " disabled" : "")) + "</section>";
 }
 
-export function editInspector(draft, index, actions, contract, recent, ui, buffered, persisted, triggerSources = {}) {
+export function editInspector(draft, index, actions, contract, recent, ui, buffered, workflow, triggerSources = {}) {
   const { t, input, area, select, button } = ui;
   const group = markup => '<details class="wf-advanced"><summary>' + t("advanced") + "</summary><div>" + markup + "</div></details>";
   if (index === -1) {
     return '<div class="wf-inspector-fields">' + input("name", "name", draft.name, "maxlength=100") +
       area("description", "description", draft.description, 3, "maxlength=1000") +
       '<label class="lm-check"><input type="checkbox" name="enabled"' + (draft.enabled ? " checked" : "") + '>' + t("enabled") + "</label>" +
-      button("schedule", 'data-command="schedule"' + (persisted ? "" : " disabled")) +
+      scheduleList(workflow, ui) +
       triggerEditor(draft.triggers, triggerSources, ui) +
       group(area("inputsSchema", "inputsSchema", buffered("inputsSchema", draft.inputsSchema), 6)) + "</div>";
   }

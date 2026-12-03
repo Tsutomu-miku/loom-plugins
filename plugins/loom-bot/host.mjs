@@ -160,6 +160,8 @@ export function installBot(ctx) {
       if (selected.length) {
         const available = (await capabilityCatalog(next)).flatMap(tool => tool.actions);
         const confirmable = new Set(available.filter(action => action.risk === "confirm").map(action => action.fqn));
+        if (available.some(action => action.confirmAlways && selected.includes(action.fqn)))
+          throw new BotError("locked_auto_approval");
         if (selected.some(fqn => !confirmable.has(fqn))) throw new BotError("invalid_auto_approvals");
       }
       next.autoApproveActions = [...new Set(selected)];
@@ -286,7 +288,8 @@ export function installBot(ctx) {
     return (await catalog(config)).map(tool => ({
       id: tool.id, name: tool.name, count: tool.actions.length,
       actions: tool.actions.map(action => ({ fqn: action.fqn ?? tool.id + "." + action.id,
-        name: action.name ?? action.id, risk: action.risk, description: action.description ?? "" })),
+        name: action.name ?? action.id, risk: action.risk, confirmAlways: action.confirm_always === true,
+        description: action.description ?? "" })),
     }));
   }
 

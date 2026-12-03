@@ -209,19 +209,24 @@ test("the Bot reads the native catalog without creating a loopback bridge", asyn
     return [{ id: "native", name: "Native", actions: [
       { id: "read_fixture", risk: "read" },
       { id: "confirm_fixture", name: "Confirm action", risk: "confirm", description: "Synthetic confirm action." },
+      { id: "locked_fixture", risk: "confirm", confirm_always: true },
     ] }];
   } };
   installBot(f.ctx);
   assert.match((await f.action("send_message", { text: "/tools" })).data.reply.content, /read_fixture/);
   const { body } = await f.call("GET/settings");
   assert.deepEqual(body.settings.autoApproveActions, []);
-  assert.deepEqual(body.capabilities, [{ id: "native", name: "Native", count: 2, actions: [
-    { fqn: "native.read_fixture", name: "read_fixture", risk: "read", description: "" },
-    { fqn: "native.confirm_fixture", name: "Confirm action", risk: "confirm", description: "Synthetic confirm action." },
+  assert.deepEqual(body.capabilities, [{ id: "native", name: "Native", count: 3, actions: [
+    { fqn: "native.read_fixture", name: "read_fixture", risk: "read", confirmAlways: false, description: "" },
+    { fqn: "native.confirm_fixture", name: "Confirm action", risk: "confirm", confirmAlways: false, description: "Synthetic confirm action." },
+    { fqn: "native.locked_fixture", name: "locked_fixture", risk: "confirm", confirmAlways: true, description: "" },
   ] }]);
   assert.equal((await f.call("PUT/settings", { autoApproveActions: ["native.read_fixture"] })).status, 422);
   const selected = await f.call("PUT/settings", { autoApproveActions: ["native.confirm_fixture"] });
   assert.deepEqual(selected.body.settings.autoApproveActions, ["native.confirm_fixture"]);
+  const locked = await f.call("PUT/settings", { autoApproveActions: ["native.locked_fixture"] });
+  assert.equal(locked.status, 422);
+  assert.deepEqual((await f.call("GET/settings")).body.settings.autoApproveActions, ["native.confirm_fixture"]);
 });
 
 test("Bot resolves global, channel and per-session engine settings and records the model used", async t => {

@@ -86,10 +86,11 @@ export async function apply(ctx) {
   for (const [operation, name] of [["upgrade", "升级 AI 工具"], ["rollback", "回滚 AI 工具"]]) {
     route("POST", "/toolchain/:id/" + operation, ({ params, body }) => {
       if (body?.confirmed !== true) throw Object.assign(new Error("toolchain_confirmation_required"), { statusCode: 409 });
-      return toolchain[operation](params.id, body.version);
+      return ctx.actions.invoke({ fqn: "ai-engines.toolchain_" + operation, node_id: "local",
+        input: { tool: params.id, version: body.version }, allowWrite: true });
     });
     ctx.registerAction({ id: "toolchain_" + operation, name, description: "Stage and verify the requested version before updating the Loom engine selection.",
-      risk: "confirm", timeout_seconds: 360, input_schema: inputSchema, async handler({ input }) {
+      risk: "confirm", confirm_always: true, timeout_seconds: 360, input_schema: inputSchema, async handler({ input }) {
         try { return { ok: true, summary: "toolchain_" + operation, data: await toolchain[operation](input.tool, input.version) }; }
         catch (error) { return { ok: false, summary: error.statusCode ? error.message : "toolchain_unavailable" }; }
       } });

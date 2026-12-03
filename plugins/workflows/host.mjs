@@ -2,6 +2,7 @@ import { fail, object, outputData, redact, stepPreview, WorkflowError } from "./
 import { createWorkflows } from "./runner.mjs";
 import { fromTemplate, templates } from "./templates.mjs";
 import { matchFields, topics } from "./triggers.mjs";
+import { workflowSchedules } from "./schedules.mjs";
 
 const uuid = "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$";
 const id = { type: "string", pattern: uuid };
@@ -19,6 +20,7 @@ const recentLimit = input => Number.isInteger(Number(input)) && Number(input) >=
 
 export function apply(ctx) {
   const workflows = createWorkflows(ctx);
+  const schedules = workflowSchedules(ctx);
   const route = (method, path, handle, status = 200) => ctx.registerRoute({
     method, path, auth: "admin",
     async handler(request) {
@@ -29,11 +31,20 @@ export function apply(ctx) {
       }
     },
   });
-  route("GET", "/workflows", () => ({ workflows: workflows.list() }));
-  route("GET", "/workflows/:id", ({ params }) => workflows.get(params.id));
-  route("POST", "/workflows", ({ body }) => workflows.save(body), 201);
-  route("PUT", "/workflows/:id", ({ params, body }) => workflows.save(body?.definition, params.id, body?.expectedRevision));
+  route("GET", "/workflows", () => schedules.list(workflows.list()));
+  route("GET", "/workflows/:id", ({ params }) => schedules.detail(workflows.get(params.id)));
+  route("POST", "/workflows", ({ body }) => schedules.detail(workflows.save(body)), 201);
+  route("PUT", "/workflows/:id", ({ params, body }) =>
+    schedules.detail(workflows.save(body?.definition, params.id, body?.expectedRevision)));
   route("DELETE", "/workflows/:id", ({ params, body }) => workflows.remove(params.id, body?.revision));
+  route("POST", "/workflows/:id/schedules", ({ params, body }) =>
+    schedules.mutate(workflows.get(params.id), "create", undefined, body), 201);
+  route("PUT", "/workflows/:id/schedules/:jobId", ({ params, body }) =>
+    schedules.mutate(workflows.get(params.id), "update", params.jobId, body));
+  route("PATCH", "/workflows/:id/schedules/:jobId/toggle", ({ params, body }) =>
+    schedules.mutate(workflows.get(params.id), "toggle", params.jobId, body));
+  route("DELETE", "/workflows/:id/schedules/:jobId", ({ params }) =>
+    schedules.mutate(workflows.get(params.id), "delete", params.jobId));
   route("GET", "/workflows/:id/preview", ({ params }) => workflows.preview(params.id));
   route("POST", "/workflows/:id/run", ({ params, body }) => {
     if (!object(body) || (body.dryRun !== undefined && typeof body.dryRun !== "boolean")) fail("invalid_run_request");
@@ -52,7 +63,7 @@ export function apply(ctx) {
   route("POST", "/templates/:id/import", ({ params, body }) => {
     const draft = fromTemplate(params.id, body?.locale);
     if (!draft) fail("template_not_found", 404);
-    return workflows.save(draft);
+    return schedules.detail(workflows.save(draft));
   }, 201);
 
   const actions = [
