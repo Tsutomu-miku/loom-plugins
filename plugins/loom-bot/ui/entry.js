@@ -19,6 +19,15 @@ const words = {
   copy: ["复制", "Copy"], copied: ["已复制", "Copied"], copyFailed: ["复制失败", "Could not copy"],
   weixinApproval: ["微信快捷审批", "Weixin approvals"], weixinEnabled: ["已开启", "Enabled"], weixinDisabled: ["已关闭", "Disabled"],
   weixinSettings: ["管理微信审批", "Manage Weixin approvals"],
+  actionPermissions: ["动作与审批权限", "Action and approval permissions"],
+  savePermissions: ["保存动作权限", "Save action permissions"],
+  trustAction: ["信任 Loom Bot 免审批直接执行", "Trust Loom Bot to run without approval"],
+  needsApproval: ["需要审批", "Requires approval"], writes: ["写入动作", "Write actions"], reads: ["只读动作", "Read actions"],
+  selectAll: ["全选", "Select all"], clearAll: ["全不选", "Clear selection"],
+  noConfirmActions: ["当前没有需要审批的动作。", "No actions currently require approval."],
+  invalid_auto_approvals: ["请选择当前可用的审批动作（最多 100 项）。", "Select up to 100 available approval actions."],
+  approvedRunning: ["已批准 · 运行中", "Approved · Running"], approvedSucceeded: ["已通过 · 已成功", "Approved · Succeeded"],
+  approvalsHeading: ["审批结果", "Approval results"], openRun: ["查看运行", "View run"],
   save: ["保存设置", "Save settings"], saved: ["已保存", "Saved"], soul: ["人设", "Persona"],
   reset: ["恢复默认人设", "Restore default persona"], commands: ["快捷指令", "Commands"],
   channels: ["双向渠道接管", "Inbound channels"], none: ["暂无可接管的渠道。", "No inbound channels are available."],
@@ -31,7 +40,7 @@ const words = {
   applyChannels: ["同时将已有微信/QQ 等渠道会话切回跟随默认", "Reset existing WeChat, QQ and other channel conversations to follow the default"],
   updatedSessions: ["已同步会话：", "Conversations synced: "],
   engineDefault: ["引擎默认", "Engine default"],
-  write: ["允许受控写入", "Allow write actions"], rule: ["高危动作始终由 Loom 管理员审批。", "Confirm actions always require approval in Loom."],
+  write: ["允许受控写入", "Allow write actions"], rule: ["勾选的动作仅在允许写入时才会免审批。", "Selected actions skip approval only when write access is enabled."],
   remember: ["自动提炼记忆", "Extract memories automatically"], installed: ["可用", "Available"],
   unavailable: ["未启用", "Unavailable"], dependencies: ["协作插件", "Companion plugins"],
   succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"], running: ["运行中", "Running"],
@@ -98,6 +107,7 @@ export function mount(container, sdk) {
   let view = "chat", notice = "", sessions = [], active, thread, settingsData;
   let chatState = "loading", chatRequest, enginesLoaded = false;
   let defaults = {}, applyToChannels = true, savedDefaults;
+  let approvalTimer, checkingApprovals = false;
   const sending = new Set(), configuring = new Set();
   const drafts = new Map(), models = new Map();
   const modelRequests = new Map(), modelErrors = new Set();
@@ -165,16 +175,19 @@ export function mount(container, sdk) {
     return '<span class="loom-bot-session-badges"><span class="lm-badge">' + h(source) + '</span>' +
       (engine ? '<span class="lm-badge" title="' + escape(engineName(engine)) + '">' + escape(engineName(engine)) + '</span>' : '') + '</span>';
   }
-  function renderMessage(record) {
-    const calls = record.tools ?? [];
-    const pending = record.role === "assistant" ? [...new Map(calls.filter(tool =>
+  function approvalItems(record) {
+    return record.role === "assistant" ? [...new Map((record.tools ?? []).filter(tool =>
       tool.status === "pending_approval" && typeof tool.runId === "string").map(tool => [tool.runId, tool])).values()] : [];
-    const ordinary = calls.filter(tool => tool.status !== "pending_approval");
-    const actionCalls = ordinary.filter(tool => tool.tool === "invoke_action");
-    const toolTags = (actionCalls.length ? actionCalls : ordinary).map(tool => {
-      const label = escape(tool.action ?? tool.tool);
-      return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ? t(tool.status) : tool.tool) + '</span></div>';
-    });
+  }
+  const phase = { pending_approval: 0, queued: 1, running: 2, succeeded: 3, failed: 3, rejected: 3, timed_out: 3 };
+  const runState = (tool, snapshot = thread) => snapshot?.approvalStates?.[tool.runId]?.status ?? "pending_approval";
+  const ongoingApproval = status => status === "pending_approval" || status === "queued" || status === "running";
+  function mergeApprovalStates(previous = {}, latest = {}) {
+    return Object.fromEntries(Object.entries(latest).map(([id, state]) =>
+      [id, phase[previous[id]?.status] > phase[state.status] ? previous[id] : state]));
+  }
+  function approvalCard(items) {
+    const pending = items.filter(tool => runState(tool) === "pending_approval");
     const copyCommands = new Map();
     for (const tool of pending) {
       const item = thread.approvalCodes?.[tool.runId];
@@ -188,11 +201,30 @@ export function mount(container, sdk) {
       const command = "/approve " + code + (numbers.length < pendingCount ? " " + numbers.sort((a, b) => a - b).join(" ") : "");
       return btn(t("copy") + " " + command, 'data-copy-approval="' + escape(command) + '" aria-live="polite"', "lm-btn-sm");
     });
-    const approvalCard = pending.length ? '<section class="loom-bot-approval"><header><strong>' + h("approval") + ' · ' +
-      pending.length + '</strong><a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a></header><ul>' +
-      pending.map(tool => '<li><span>' + escape(tool.actionLabel ?? tool.action ?? tool.tool) + '</span><code>…' +
-        escape(tool.runId.slice(-8)) + '</code></li>').join("") + '</ul>' +
-      (copyButtons.length ? '<div class="lm-actions">' + copyButtons.join("") + '</div>' : "") + '</section>' : "";
+    const statuses = items.map(tool => runState(tool));
+    const status = pending.length ? "pending_approval" : statuses.some(ongoingApproval) ? "running" :
+      statuses.every(value => value === statuses[0]) ? statuses[0] : "mixed";
+    const label = value => ({ pending_approval: "approval", queued: "approvedRunning", running: "approvedRunning",
+      succeeded: "approvedSucceeded", mixed: "approvalsHeading" })[value] ?? value;
+    return '<section class="loom-bot-approval" data-approval-status="' + escape(status) + '"><header><strong>' + h(label(status)) + ' · ' +
+      items.length + '</strong>' + (pending.length ? '<a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a>' : "") +
+      '</header><ul>' + items.map((tool, index) => {
+        const value = statuses[index], summary = thread.approvalStates?.[tool.runId]?.summary;
+        return '<li><div><span>' + escape(tool.actionLabel ?? tool.action ?? tool.tool) + '</span>' +
+          (summary ? '<small class="lm-help">' + escape(summary) + '</small>' : '') + '</div><span class="loom-bot-approval-meta">' +
+          (!pending.length || value !== "pending_approval" ? '<span class="lm-badge">' + h(label(value)) + '</span>' : "") +
+          (value === "pending_approval" ? '<code>…' + escape(tool.runId.slice(-8)) + '</code>' :
+            '<a href="/runs/' + encodeURIComponent(tool.runId) + '">' + h("openRun") + '</a>') + '</span></li>';
+      }).join("") + '</ul>' + (copyButtons.length ? '<div class="lm-actions">' + copyButtons.join("") + '</div>' : "") + '</section>';
+  }
+  function renderMessage(record) {
+    const pending = approvalItems(record);
+    const ordinary = (record.tools ?? []).filter(tool => tool.status !== "pending_approval");
+    const actionCalls = ordinary.filter(tool => tool.tool === "invoke_action");
+    const toolTags = (actionCalls.length ? actionCalls : ordinary).map(tool => {
+      const label = escape(tool.action ?? tool.tool);
+      return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ? t(tool.status) : tool.tool) + '</span></div>';
+    });
     const tools = toolTags.length ? '<details class="loom-bot-tools"><summary>' + h("tool") + ' · ' + toolTags.length + '</summary>' + toolTags.join("") + '</details>' : "";
     return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") +
       '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
@@ -200,7 +232,41 @@ export function mount(container, sdk) {
         escape([engineName(record.engine), record.model].filter(Boolean).join(" · ")) + '</span>' : "") + '<div class="lm-prose loom-bot-text">' +
       markdown(pending.length ? approvalText(record.content) : record.content, t("copy")) + '</div>' +
       (record.error_code ? '<div class="lm-banner is-error" role="status">' + engineFailure(record.error_code) + '</div>' : "") +
-      approvalCard + tools + '</article>';
+      (pending.length ? '<div data-approval-message="' + escape(record.seq) + '">' + approvalCard(pending) + '</div>' : "") + tools + '</article>';
+  }
+  function bindCopyButtons(root) {
+    for (const button of root.querySelectorAll("[data-copy-code], [data-copy-approval]")) button.onclick = async () => {
+      const command = button.dataset.copyApproval;
+      const success = await copyText(command ?? button.parentElement.querySelector("code").textContent);
+      button.textContent = t(success ? "copied" : "copyFailed");
+      setTimeout(() => { button.textContent = t("copy") + (command ? " " + command : ""); }, 1800);
+    };
+  }
+  function scheduleApprovalRefresh() {
+    if (approvalTimer || checkingApprovals || sdk.signal.aborted || view !== "chat" || thread?.session.id !== active ||
+      !thread?.messages.some(message => approvalItems(message).some(tool => ongoingApproval(runState(tool))))) return;
+    approvalTimer = setTimeout(async () => {
+      approvalTimer = undefined;
+      const id = active;
+      checkingApprovals = true;
+      try {
+        if (view !== "chat" || document.hidden || !id || thread?.session.id !== id) return;
+        const data = await query(sessionPath(id) + "/approval-states");
+        if (sdk.signal.aborted || view !== "chat" || active !== id || thread?.session.id !== id) return;
+        const approvalStates = mergeApprovalStates(thread.approvalStates, data.approvalStates);
+        if (JSON.stringify([approvalStates, data.approvalCodes]) === JSON.stringify([thread.approvalStates, thread.approvalCodes])) return;
+        thread.approvalStates = approvalStates;
+        thread.approvalCodes = data.approvalCodes;
+        const messages = new Map(thread.messages.map(message => [String(message.seq), message]));
+        for (const card of container.querySelectorAll("[data-approval-message]")) {
+          const record = messages.get(card.dataset.approvalMessage);
+          if (!record) continue;
+          card.innerHTML = approvalCard(approvalItems(record));
+          bindCopyButtons(card);
+        }
+      } catch { /* Continue refreshing while an approval is active. */ }
+      finally { checkingApprovals = false; scheduleApprovalRefresh(); }
+    }, 1500);
   }
   function chat() {
     const selected = thread?.session?.id === active ? thread?.session : undefined;
@@ -231,6 +297,33 @@ export function mount(container, sdk) {
         '</textarea><div class="loom-bot-composer-foot"><small class="lm-help">' + h("composerKeys") + '</small>' +
         (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
         '</div></form>' : idle) + '</section></div>';
+  }
+  function permissionsPanel(data) {
+    const actions = new Map();
+    for (const tool of settingsData.capabilities)
+      for (const action of tool.actions ?? []) {
+        if (!actions.has(action.fqn) || action.risk === "confirm") actions.set(action.fqn, action);
+      }
+    const rows = risk => [...actions.values()].filter(action => action.risk === risk);
+    const description = action => '<div class="loom-bot-action"><strong>' + escape(action.name) + '</strong><code>' +
+      escape(action.fqn) + '</code>' + (action.description ? '<small class="lm-help">' + escape(action.description) + '</small>' : "") + '</div>';
+    const confirm = rows("confirm");
+    const selected = new Set(data.autoApproveActions ?? []);
+    return '<section class="lm-card loom-bot-permissions"><header class="lm-card-head"><h2>' + h("actionPermissions") +
+      '</h2></header>' + (settingsData.catalogError ? '<p class="lm-banner is-warn">' + h(settingsData.catalogError) + '</p>' :
+      '<div class="lm-card-head"><h3>' + h("needsApproval") + ' · ' + confirm.length + '</h3>' +
+      (confirm.length ? '<div class="lm-actions">' + btn("selectAll", "data-trust-all", "lm-btn-sm") +
+        btn("clearAll", "data-trust-none", "lm-btn-sm") + '</div>' : "") + '</div>' +
+      (confirm.length ? confirm.map(action => '<div class="lm-row loom-bot-permission-row">' + description(action) +
+        '<label class="lm-check"><input type="checkbox" name="autoApproveAction" value="' + escape(action.fqn) + '"' +
+        checked(selected.has(action.fqn)) + '> ' + h("trustAction") + '</label></div>').join("") :
+        '<p class="lm-empty">' + h("noConfirmActions") + '</p>') +
+      [["write", "writes"], ["read", "reads"]].map(([risk, label]) => {
+        const matching = rows(risk);
+        return '<details><summary>' + h(label) + ' · ' + matching.length + '</summary>' +
+          matching.map(action => '<div class="lm-row">' + description(action) + '</div>').join("") + '</details>';
+      }).join("") + '<div class="lm-actions">' +
+      btn("savePermissions", "data-save-permissions", "lm-btn-primary") + '</div>') + '</section>';
   }
   function settingsPanel() {
     if (!settingsData) return '<p class="lm-empty">…</p>';
@@ -277,7 +370,7 @@ export function mount(container, sdk) {
       h("dependencies") + '</h2></div><div class="lm-actions">' +
       (settingsData.catalogError ? '<p class="lm-banner is-warn">' + h(settingsData.catalogError) + '</p>' : "") +
       settingsData.capabilities.map(item => '<span class="lm-badge">' + escape(item.name) + ' · ' + escape(item.count) + ' ' + h("actions") + '</span>').join("") +
-      '</div></section><div class="loom-bot-save">' + toggle("applyChannels", "applyChannels", applyToChannels) +
+      '</div></section>' + permissionsPanel(data) + '<div class="loom-bot-save">' + toggle("applyChannels", "applyChannels", applyToChannels) +
       '<button class="lm-btn lm-btn-primary">' + h("save") + '</button></div></form>';
   }
 
@@ -293,6 +386,8 @@ export function mount(container, sdk) {
       const data = await query("sessions?thread=" + encodeURIComponent(selected ?? "latest"));
       if (chatRequest !== request || sdk.signal.aborted) return;
       sessions = data.sessions;
+      if (data.thread && data.thread.session.id === thread?.session.id)
+        data.thread.approvalStates = mergeApprovalStates(thread.approvalStates, data.thread.approvalStates);
       thread = data.thread;
       active = thread?.session.id;
       defaults = data.defaults ?? defaults;
@@ -364,12 +459,7 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => loadChat(button.dataset.session).catch(error);
-    for (const button of container.querySelectorAll("[data-copy-code], [data-copy-approval]")) button.onclick = async () => {
-      const command = button.dataset.copyApproval;
-      const success = await copyText(command ?? button.parentElement.querySelector("code").textContent);
-      button.textContent = t(success ? "copied" : "copyFailed");
-      setTimeout(() => { button.textContent = t("copy") + (command ? " " + command : ""); }, 1800);
-    };
+    bindCopyButtons(container);
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
     bind("[data-retry-chat]", () => loadChat());
     bind("[data-archive]", () => send("/new"));
@@ -421,6 +511,12 @@ export function mount(container, sdk) {
     }
     const security = container.querySelector("[data-security]");
     if (security) {
+      const trust = [...security.querySelectorAll('input[name="autoApproveAction"]')];
+      bind("[data-trust-all]", () => { for (const input of trust) input.checked = true; });
+      bind("[data-trust-none]", () => { for (const input of trust) input.checked = false; });
+      bind("[data-save-permissions]", () => saveSettings({
+        autoApproveActions: trust.filter(input => input.checked).map(input => input.value),
+      }));
       security.elements.applyChannels.onchange = () => { applyToChannels = security.elements.applyChannels.checked; };
       for (const input of security.querySelectorAll('input[name="channel"]')) input.onchange = () => {
         if (input.checked) [...security.querySelectorAll('input[name="defaultContact"]')].find(item => item.value === input.value).checked = true;
@@ -443,6 +539,7 @@ export function mount(container, sdk) {
       }).catch(error);
       };
     }
+    scheduleApprovalRefresh();
   }
 
   const off = sdk.onLocaleChange(render);
@@ -462,5 +559,5 @@ export function mount(container, sdk) {
       syncChatModels(thread?.session.effectiveEngine);
     }
   }).catch(error);
-  return () => { off(); clearInterval(poll); style.remove(); container.replaceChildren(); };
+  return () => { off(); clearInterval(poll); clearTimeout(approvalTimer); style.remove(); container.replaceChildren(); };
 }

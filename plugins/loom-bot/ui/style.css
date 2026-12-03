@@ -135,6 +135,19 @@
 .loom-bot-approval ul { display: grid; gap: 4px; margin: 0; padding: 0; }
 .loom-bot-approval li { overflow-wrap: anywhere; }
 .loom-bot-approval li code { color: var(--text-secondary); }
+.loom-bot-approval[data-approval-status="running"] { border-inline-start-color: var(--status-info-fg); }
+.loom-bot-approval[data-approval-status="succeeded"] { border-inline-start-color: var(--status-ok-fg); }
+.loom-bot-approval[data-approval-status="failed"],
+.loom-bot-approval[data-approval-status="timed_out"] { border-inline-start-color: var(--status-danger-fg); }
+.loom-bot-approval[data-approval-status="rejected"],
+.loom-bot-approval[data-approval-status="mixed"] { border-inline-start-color: var(--border-strong); }
+.loom-bot-approval-meta { display: inline-flex; align-items: center; gap: 8px; }
+.loom-bot-approval li small, .loom-bot-action small { display: block; }
+.loom-bot-permissions { grid-column: 1 / -1; }
+.loom-bot-permissions details { margin-top: 8px; }
+.loom-bot-permission-row { gap: 10px; flex-wrap: wrap; }
+.loom-bot-action { min-width: 0; overflow-wrap: anywhere; }
+.loom-bot-action code { display: block; color: var(--text-secondary); }
 .loom-bot-composer {
   display: grid;
   gap: 4px;

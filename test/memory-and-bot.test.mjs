@@ -77,7 +77,9 @@ test("Bot persists native continuity and memory, switches engine, and serializes
   f.ctx.engines = { list: () => engines, get: id => engines.find(engine => engine.id === id), listModels: async () => [{ id: "dynamic/model" }], async run(engine, request) {
     if (request.prompt.startsWith("Extract only")) return { ok: true, text: "- 以后使用简洁格式" };
     invocations.push({ ...request, engine });
-    const tools = request.prompt.includes("approval-probe") ? [{ action: "ops.confirm", status: "pending_approval", runId: "run_fixture" }] : [];
+    const tools = request.prompt.includes("approval-probe") ? [
+      { action: "ops.confirm", status: "pending_approval", runId: "run_00000000-0000-4000-8000-000000000001" },
+    ] : [];
     return { ok: true, text: "Acknowledged", nativeSessionId: engine + "-fixture", tools };
   } };
   installBot(f.ctx);
@@ -204,11 +206,22 @@ test("the Bot reads the native catalog without creating a loopback bridge", asyn
   const f = await fixture(t);
   f.ctx.actions = { catalog(filters) {
     assert.deepEqual(filters, { enabled: true });
-    return [{ id: "native", name: "Native", actions: [{ id: "read_fixture", risk: "read" }] }];
+    return [{ id: "native", name: "Native", actions: [
+      { id: "read_fixture", risk: "read" },
+      { id: "confirm_fixture", name: "Confirm action", risk: "confirm", description: "Synthetic confirm action." },
+    ] }];
   } };
   installBot(f.ctx);
   assert.match((await f.action("send_message", { text: "/tools" })).data.reply.content, /read_fixture/);
-  assert.deepEqual((await f.call("GET/settings")).body.capabilities, [{ id: "native", name: "Native", count: 1 }]);
+  const { body } = await f.call("GET/settings");
+  assert.deepEqual(body.settings.autoApproveActions, []);
+  assert.deepEqual(body.capabilities, [{ id: "native", name: "Native", count: 2, actions: [
+    { fqn: "native.read_fixture", name: "read_fixture", risk: "read", description: "" },
+    { fqn: "native.confirm_fixture", name: "Confirm action", risk: "confirm", description: "Synthetic confirm action." },
+  ] }]);
+  assert.equal((await f.call("PUT/settings", { autoApproveActions: ["native.read_fixture"] })).status, 422);
+  const selected = await f.call("PUT/settings", { autoApproveActions: ["native.confirm_fixture"] });
+  assert.deepEqual(selected.body.settings.autoApproveActions, ["native.confirm_fixture"]);
 });
 
 test("Bot resolves global, channel and per-session engine settings and records the model used", async t => {

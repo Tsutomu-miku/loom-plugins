@@ -224,7 +224,7 @@ test("registers the MCP contract and launches scheduled runs from it", async t =
   lifecycle.start();
   t.after(lifecycle.stop);
   assert.deepEqual(Object.fromEntries([...actionMap].map(([k, v]) => [k, v.risk])),
-    { list: "read", get: "read", runs: "read", run: "write", save: "confirm" });
+    { list: "read", get: "read", runs: "read", run: "write", save: "write" });
   const [save, run] = ["save", "run"].map(id => actionMap.get(id));
   assert.deepEqual(run.input_schema.required, ["workflowId"]);
   const created = save.handler({ input: { definition: workflow([action("read", "sample.read")]) } });

@@ -10,7 +10,7 @@ const memory = () => {
 };
 function fixture(t) {
   let now = Date.now(), activate, recipient = "bound";
-  const sent = [], decisions = [], pending = new Map(), routes = new Map(), events = new Map();
+  const sent = [], decisions = [], results = new Map(), pending = new Map(), routes = new Map(), events = new Map();
   const channel = { id: "weixin-test", pluginId: "channels", platform: "weixin", status: "ready",
     capabilities: { receive: true, send: true } };
   const kv = memory();
@@ -19,9 +19,14 @@ function fixture(t) {
     onActivate(fn) { activate = fn; }, onDispose(fn) { t.after(fn); },
     runs: {
       listPending() { return [...pending.values()]; },
+      getWeixinStatus(id) { return results.get(id); },
       decideWeixinBatch(ids, approve) {
         decisions.push({ ids, approve });
-        return ids.map(id => pending.delete(id) ? { id, status: approve ? "queued" : "rejected" } : { id, error: "not_pending" });
+        return ids.map(id => {
+          if (!pending.delete(id)) return { id, error: "not_pending" };
+          if (approve) setTimeout(() => results.set(id, "succeeded"), 30);
+          return { id, status: approve ? "queued" : "rejected" };
+        });
       },
     },
     events: { on: (name, handler) => events.set(name, handler) },
@@ -80,44 +85,45 @@ test("explicit slash commands list existing and expired approvals, select items,
   assert.equal(f.service.activeCodes([old])[old].code, renewed);
   await f.send("/approve");
   assert.deepEqual(f.decisions, [{ ids: [old], approve: true }]);
-  assert.match(f.sent.at(-1).text, /已通过 1 项：1\. 排队中/);
+  assert.match(f.sent.at(-1).text, /已通过 1 项：1\. 已成功/);
   await f.send("/approvals");
   assert.equal(f.sent.at(-1).text, "当前没有待审批项。");
 });
 
-test("legacy bindings preserve the pinned user, Bot retains 90 seconds, and decisions are one-time", async t => {
+test("legacy bindings preserve the pinned user, sources share one short batch, and decisions are one-time", async t => {
   const f = fixture(t);
   const route = createHash("sha256").update(JSON.stringify([f.channel.id, "bound", "bound"])).digest("hex");
   f.kv.set("weixin-approval:binding", { channelId: f.channel.id, generation: "legacy", route, createdAt: Date.now() });
   assert.equal(f.service.status().channelReady, true);
   const source = "agent:plugin:loom-bot";
-  const first = [f.add(source, { input: { title: "示例资料" } }), f.add(source, { input: { title: "https://nas/?token=private" } }), f.add(source)];
-  await f.advance(89_000);
+  const first = [f.add(source, { input: { title: "示例资料" } }), f.add("schedule", { input: { title: "https://nas/?token=private" } }), f.add(source)];
+  await f.advance(1400);
   assert.equal(f.sent.length, 0);
-  const { batches: [batch], covered } = f.service.claimForRuns(first, f.event("/help"));
-  assert.deepEqual(covered, first);
-  assert.equal(batch.items[0].detail, "示例资料");
-  assert.equal(batch.items[1].detail, undefined);
-  assert.match(f.service.formatBatch(batch), /\/approve \d{4}[\s\S]*\/reject \d{4}/);
+  await f.advance(100);
+  assert.equal(f.sent.length, 1);
+  const body = f.sent.at(-1).text;
+  const batchCode = codeIn(body);
+  assert.match(body, /示例资料/);
+  assert.doesNotMatch(body, /private/);
+  assert.match(body, /\/approve \d{4}[\s\S]*\/reject \d{4}/);
   const partial = { messageId: "one-command" };
   await f.send("/approve 1 2", partial);
   await f.send("/approve 1 2", partial);
   assert.deepEqual(f.decisions, [{ ids: first.slice(0, 2), approve: true }]);
-  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent.length, 2);
   const second = [f.add("schedule"), f.add("schedule")];
   await f.advance(1500);
-  assert.equal(f.sent.length, 2);
+  assert.equal(f.sent.length, 3);
   assert.equal(f.sent.at(-1).conversationId, "bound");
   const code = codeIn(f.sent.at(-1).text);
-  assert.notEqual(code, batch.code);
+  assert.notEqual(code, batchCode);
   await f.send("/reject");
   assert.match(f.sent.at(-1).text, /多个待审批批次/);
-  await f.send("/reject " + batch.code + " 3");
+  await f.send("/reject " + batchCode + " 3");
   await f.send("/approve " + code);
   assert.deepEqual(f.decisions.slice(1), [{ ids: [first[2]], approve: false }, { ids: second, approve: true }]);
   const late = f.add(source);
-  await f.advance(90_000);
-  assert.deepEqual(f.service.claimForRuns([late], f.event("/help")), { batches: [], covered: [late] });
+  await f.advance(1500);
 
   f.changeRecipient("someone-else");
   assert.equal(f.service.status().enabled, true);

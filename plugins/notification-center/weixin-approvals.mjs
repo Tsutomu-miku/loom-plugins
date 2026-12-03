@@ -1,5 +1,6 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { weixinBatchCommands, weixinBatchText } from "./weixin-batch-text.mjs";
+import { setTimeout as pause } from "node:timers/promises";
+import { weixinBatchText } from "./weixin-batch-text.mjs";
 
 const approvalTtl = 10 * 60_000;
 const batchLimit = 24;
@@ -8,7 +9,7 @@ const bindingKey = "weixin-approval:binding";
 const runPrefix = "weixin-approval:run:";
 const batches = "weixin-approval:batch:";
 const processed = "weixin-approval:message:";
-const botActor = "agent:plugin:loom-bot";
+const batchDelay = 1500;
 const sha = value => createHash("sha256").update(value).digest("hex");
 const eq = (left, right) => typeof left === "string" && typeof right === "string" &&
   /^[a-f0-9]{64}$/.test(left) && /^[a-f0-9]{64}$/.test(right) &&
@@ -134,7 +135,7 @@ export function installWeixinApprovals(ctx, now = Date.now) {
     return decide(p, binding, command);
   }
 
-  function decide(p, binding, command) {
+  async function decide(p, binding, command) {
     const active = activeBatches(binding);
     const eligible = active.filter(batch => batch.createdAt <= Date.parse(p.timestamp) + 1000);
     if (!command.code && active.length > 1)
@@ -153,6 +154,8 @@ export function installWeixinApprovals(ctx, now = Date.now) {
       try { results = ctx.runs.decideWeixinBatch(pending.map(item => item.runId), command.approve); }
       catch { /* A new queue request can recover still-pending items. */ }
     }
+    if (command.approve) await settle(results);
+    if (disposed || currentBinding()?.generation !== binding.generation) return;
     const receipts = selected.map(item => {
       const result = results.find(entry => entry.id === item.runId);
       const outcome = result?.status ? statusText[result.status] ?? "已提交" :
@@ -161,6 +164,26 @@ export function installWeixinApprovals(ctx, now = Date.now) {
     });
     const count = results.filter(result => result.status).length;
     return reply(p, (command.approve ? "已通过 " : "已拒绝 ") + count + " 项：" + receipts.join(" · "));
+  }
+
+  async function settle(results) {
+    if (typeof ctx.runs.getWeixinStatus !== "function") return;
+    const waiting = results.filter(result => result.status === "queued" || result.status === "running");
+    const deadline = performance.now() + 3000;
+    while (waiting.length && !disposed) {
+      for (let index = waiting.length - 1; index >= 0; index--) {
+        const result = waiting[index];
+        try {
+          const status = ctx.runs.getWeixinStatus(result.id);
+          if (status) result.status = status;
+        } catch { /* Keep the most recent audited state. */ }
+        if (!["queued", "running"].includes(result.status)) waiting.splice(index, 1);
+      }
+      const remaining = deadline - performance.now();
+      if (!waiting.length || remaining <= 0) break;
+      await pause(Math.min(150, remaining));
+    }
+    for (const result of waiting) result.status = "running";
   }
 
   function labelFor(payload) {
@@ -181,8 +204,7 @@ export function installWeixinApprovals(ctx, now = Date.now) {
   }
   function allocationRow(payload, binding, dueAt) {
     const at = now(), key = runPrefix + payload.run_id;
-    return { key, value: { mode: payload.actor === botActor ? "bot" : "other",
-      createdAt: at, sequence: sequence++, dueAt, generation: binding.generation, expires: at + approvalTtl,
+    return { key, value: { createdAt: at, sequence: sequence++, dueAt, generation: binding.generation, expires: at + approvalTtl,
       item: { runId: payload.run_id, ...labelFor(payload) } } };
   }
   function allocate(rows, binding) {
@@ -253,7 +275,7 @@ export function installWeixinApprovals(ctx, now = Date.now) {
     if (disposed || !binding) return;
     clean();
     const rows = queued(binding.generation).filter(row => row.value.dueAt <= now());
-    for (const mode of ["bot", "other"]) for (const group of partition(rows.filter(row => row.value.mode === mode))) {
+    for (const group of partition(rows)) {
       const batch = allocate(group, binding);
       if (batch) void deliverBatch(batch, binding, group);
     }
@@ -276,22 +298,6 @@ export function installWeixinApprovals(ctx, now = Date.now) {
     }
     schedule();
   }
-  function claimForRuns(ids, event) {
-    const binding = bindingFor(event);
-    if (!binding) return { batches: [], covered: [] };
-    clean();
-    const covered = [], rows = [];
-    for (const id of new Set(ids.slice(0, 100))) {
-      if (!validRunId.test(id)) continue;
-      const key = runPrefix + id, value = get(key);
-      if (value?.mode !== "bot" || value.generation !== binding.generation) continue;
-      if (value.code || value.closed) covered.push(id);
-      else rows.push({ key, value });
-    }
-    const claimed = partition(rows).map(group => allocate(group, binding)).filter(Boolean);
-    schedule();
-    return { batches: claimed, covered: covered.concat(claimed.flatMap(batch => batch.items.map(item => item.runId))) };
-  }
   function activeCodes(ids) {
     const binding = currentBinding();
     if (!binding) return {};
@@ -309,14 +315,22 @@ export function installWeixinApprovals(ctx, now = Date.now) {
     const key = runPrefix + payload.run_id;
     if (get(key)?.item) return true;
     if (list(runPrefix).length >= 100) return false;
-    const at = now(), bot = payload.actor === botActor;
-    const existing = bot ? undefined : queued(binding.generation).find(row => row.value.mode === "other" && row.value.dueAt > at);
-    const row = allocationRow(payload, binding, existing?.value.dueAt ?? at + (bot ? 90_000 : 1500));
+    const at = now();
+    const existing = queued(binding.generation).find(({ value }) =>
+      value.dueAt > at && value.dueAt <= at + batchDelay && value.dueAt < value.expires);
+    const row = allocationRow(payload, binding, existing?.value.dueAt ?? at + batchDelay);
     ctx.kv.set(row.key, row.value);
     schedule();
     return true;
   }
-  ctx.onActivate?.(schedule);
+  ctx.onActivate?.(() => {
+    const binding = currentBinding();
+    if (binding) for (const { key, value } of queued(binding.generation)) {
+      if (value.mode === "bot" && value.dueAt < value.expires && value.dueAt > now() + batchDelay)
+        ctx.kv.set(key, { ...value, dueAt: now() + batchDelay });
+    }
+    schedule();
+  });
   ctx.onDispose?.(() => { disposed = true; clearTimeout(timer); });
   ctx.events.on("channel.message.received", receive);
   ctx.events.on("core.approval.decided", ({ source, payload }) => {
@@ -336,6 +350,5 @@ export function installWeixinApprovals(ctx, now = Date.now) {
         body: { error: /^approval_/.test(error.message) ? error.message : "approval_unavailable" } };
     }
   } });
-  return { prepare, service: { claimForRuns, willHandle, canAuthorize, status, enabledFor: p => Boolean(bindingFor(p)),
-    formatBatch, formatCommands: weixinBatchCommands, activeCodes } };
+  return { prepare, service: { willHandle, canAuthorize, status, enabledFor: p => Boolean(bindingFor(p)), activeCodes } };
 }
