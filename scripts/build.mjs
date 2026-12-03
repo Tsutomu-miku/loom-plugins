@@ -1,6 +1,9 @@
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
+for (const plugin of ["memory", "loom-bot"])
+  await copyFile("src/context/external-text.mjs", `plugins/${plugin}/external-text.mjs`);
+
 const shared = { bundle: true, format: "esm", metafile: true, legalComments: "none" };
 const node = { platform: "node", target: "node24" };
 

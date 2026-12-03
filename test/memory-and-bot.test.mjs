@@ -58,6 +58,17 @@ test("Markdown edits, trigram and short Chinese searches, dedup and deletion sta
   assert.equal((await f.action("search", { query: "青竹" })).data.items[0].source, "manual");
 });
 
+test("Bot /save archives and redacts a note without using the engine or fetching a local URL", async t => {
+  const f = await fixture(t);
+  applyMemory(f.ctx);
+  installBot(f.ctx);
+  const reply = await f.action("send_message", { text: "/save #账单 续费30元 http://127.0.0.1/ test token=private" });
+  assert.match(reply.data.reply.content, /已归档/);
+  const [clip] = await f.services.get("memory").search("续费", { source: "clip", tags: ["账单"] });
+  assert.match(clip.content, /http:\/\/127.0.0.1/);
+  assert.doesNotMatch(clip.content, /private/);
+});
+
 test("Bot persists native continuity and memory, switches engine, and serializes allowlisted inbound replies", async t => {
   const server = createServer((_, response) => response.end(JSON.stringify([{ id: "memory", actions: [{ id: "read_core", risk: "read" }] }])));
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));

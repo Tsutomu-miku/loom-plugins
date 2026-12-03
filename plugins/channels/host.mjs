@@ -410,6 +410,44 @@ function openWeixinTyping(getTicket, send, signal, { maxDuration = 5 * 6e4, onCl
   };
 }
 
+// src/context/external-text.mjs
+function externalText(value, limit, secrets = []) {
+  if (typeof value !== "string") return "";
+  let text = value.slice(0, Math.max(limit * 4, 16384)).normalize("NFC").replace(/\r\n?/g, "\n").replace(/[\p{Cc}\p{Cf}]/gu, (char) => "\n	".includes(char) ? char : "");
+  for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[redacted]");
+  return [...text.replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, "[redacted]").replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@").replace(/\b[\w.-]*(?:token|password|passwd|secret|cookie|credential|authorization|api[_-]?key)[\w.-]*["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, "[redacted]").replace(/\b(?:gh[pousr]_|github_pat_|sk-|loom_mcp_|AKIA)[a-z0-9_-]{12,}|\b[a-f0-9]{48,}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b/gi, "[redacted]").replace(/^<!-- loom-memory /gm, "&lt;!-- loom-memory ").trim()].slice(0, limit).join("");
+}
+
+// src/channels/weixin-text.mjs
+function safeLink(value) {
+  if (typeof value !== "string" || value.length > 2048 || !/^https?:\/\//i.test(value)) return "";
+  try {
+    const url = new URL(value);
+    return url.username || url.password ? "" : externalText(url.href, 2048);
+  } catch {
+    return "";
+  }
+}
+function readItem(item, depth = 0) {
+  if (!item || typeof item !== "object" || depth > 2) return "";
+  const direct = item.type === 1 ? item.text_item?.text : void 0;
+  const link = item.link_item;
+  const structuredLink = link && safeLink(link.url ?? link.link);
+  const reference = item.ref_msg;
+  const quote = reference && (readItem(reference.message_item, depth + 1) || externalText(reference.title, 500));
+  const forwarded = Array.isArray(item.forward_item?.item_list) ? item.forward_item.item_list.slice(0, 12).map((child) => readItem(child, depth + 1)).filter(Boolean).join("\n") : "";
+  const text = depth ? externalText(direct, 16e3) : typeof direct === "string" ? direct.slice(0, 16e3).replace(/[\p{Cc}\p{Cf}]/gu, (char) => "	\n\r".includes(char) ? char : "").trim() : "";
+  return [
+    text,
+    structuredLink && "[\u94FE\u63A5] " + [externalText(link.title, 200), structuredLink].filter(Boolean).join(" "),
+    quote && "[\u5F15\u7528] " + quote,
+    forwarded && "[\u8F6C\u53D1] " + forwarded
+  ].filter(Boolean).join("\n").slice(0, 16e3);
+}
+function weixinInboundText(items) {
+  return (Array.isArray(items) ? items.slice(0, 64) : []).map((item) => readItem(item)).filter(Boolean).join("\n").slice(0, 16e3);
+}
+
 // src/channels/channel-host.mjs
 var providers = {
   weixin: ["weixin-ilink"],
@@ -644,7 +682,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
         ].slice(-100);
         if (conversationId === config.userId) config.context = contextToken;
       }
-      const text = (Array.isArray(message.item_list) ? message.item_list : []).map((item) => item.type === 1 ? item.text_item?.text : void 0).filter((value) => typeof value === "string").join("\n").slice(0, 16e3);
+      const text = weixinInboundText(message.item_list);
       const messageId = message.message_id == null ? void 0 : String(message.message_id);
       const seen = current.seen ?? [];
       const inbound = dispatch && current.enabled && current.receive && text.trim() && (!messageId || !seen.includes(messageId));
