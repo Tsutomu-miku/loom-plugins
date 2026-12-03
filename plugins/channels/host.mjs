@@ -415,7 +415,7 @@ function externalText(value, limit, secrets = []) {
   if (typeof value !== "string") return "";
   let text = value.slice(0, Math.max(limit * 4, 16384)).normalize("NFC").replace(/\r\n?/g, "\n").replace(/[\p{Cc}\p{Cf}]/gu, (char) => "\n	".includes(char) ? char : "");
   for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[redacted]");
-  return [...text.replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, "[redacted]").replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@").replace(/\b[\w.-]*(?:token|password|passwd|secret|cookie|credential|authorization|api[_-]?key)[\w.-]*["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, "[redacted]").replace(/\b(?:gh[pousr]_|github_pat_|sk-|loom_mcp_|AKIA)[a-z0-9_-]{12,}|\b[a-f0-9]{48,}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b/gi, "[redacted]").replace(/^<!-- loom-memory /gm, "&lt;!-- loom-memory ").trim()].slice(0, limit).join("");
+  return [...text.replace(/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[^]*?(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|$)/g, "[redacted]").replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, "[redacted]").replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@").replace(/\b[\w.-]*(?:token|password|passwd|secret|cookie|credential|authorization|api[_-]?key)[\w.-]*["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, "[redacted]").replace(/\b(?:gh[pousr]_|github_pat_|sk-|loom_mcp_|AKIA)[a-z0-9_-]{12,}|\b[a-f0-9]{48,}\b|\beyJ[\w-]+\.[\w-]+\.[\w-]+\b/gi, "[redacted]").replace(/^<!-- loom-memory /gm, "&lt;!-- loom-memory ").trim()].slice(0, limit).join("");
 }
 
 // src/channels/weixin-text.mjs

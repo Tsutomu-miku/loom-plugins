@@ -1,0 +1,22 @@
+.mail-source-page { display: grid; gap: 12px; }
+.mail-filters { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)) auto; gap: 10px; align-items: end; }
+.mail-filters .lm-field { min-width: 0; }
+.mail-message { padding: 11px 0; border-bottom: 1px solid var(--border-subtle); }
+.mail-message:last-child { border-bottom: 0; }
+.mail-message summary { cursor: pointer; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; }
+.mail-message summary strong,.mail-message summary small { display: block; overflow-wrap: anywhere; }
+.mail-message summary small,.mail-message time { color: var(--text-secondary); font-size: 12px; }
+.mail-message p { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); margin: 10px 0 0; }
+.mail-account .lm-row-main { min-width: 0; overflow-wrap: anywhere; }
+.mail-dialog .lm-dialog-body { display: grid; gap: 12px; }
+.mail-config-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+.mail-notify { border-top: 1px solid var(--border-subtle); padding-top: 10px; }
+.mail-notify summary { cursor: pointer; margin-bottom: 10px; }
+.mail-notify fieldset { border: 0; padding: 0; margin: 10px 0; }
+@media (max-width: 900px) {
+  .mail-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 540px) {
+  .mail-config-grid,.mail-message summary { grid-template-columns: minmax(0,1fr); }
+  .mail-account { flex-wrap: wrap; }
+}

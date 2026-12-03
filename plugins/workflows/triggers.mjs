@@ -6,6 +6,7 @@ const fields = {
   [webhook]: ["hookId", "hookName", "category", "eventType", "title", "body", "level", "source", "url"],
   [failure]: ["run_id", "action", "status", "trigger", "summary", "error"],
   "nas.alert.triggered": ["key", "title", "body", "level", "category", "source", "url"],
+  "mail.message.received": ["accountId", "title", "body", "sender", "occurredAt", "category", "source"],
 };
 export const topics = Object.keys(fields);
 export const matchFields = Object.fromEntries(topics.map(topic => [topic, ["text", ...fields[topic]]]));

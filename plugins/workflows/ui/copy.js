@@ -6,6 +6,7 @@ export const words = {
   filterValue: ["匹配内容（可选）", "Match value (optional)"], text: ["标题或正文", "Title or body"],
   "core.run.failed": ["运行失败", "Run failed"], "nas.alert.triggered": ["NAS 告警", "NAS alert"],
   "notification.webhook.received": ["收到入站 Webhook", "Inbound webhook received"],
+  "mail.message.received": ["邮箱收到邮件", "Mail message received"],
   invalid_triggers: ["请检查触发源、筛选字段和冷却时间。", "Check the trigger source, match field, and cooldown."],
   title: ["工作流", "Workflows"], add: ["新建工作流", "New workflow"], templates: ["从模板导入", "Import template"],
   reload: ["刷新", "Refresh"], run: ["立即运行", "Run now"], trial: ["只读试跑", "Read-only trial"],
