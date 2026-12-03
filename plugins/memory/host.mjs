@@ -16,6 +16,9 @@ export function apply(ctx) {
     search: (query, options) => memory().search(query, options),
     remember: input => memory().remember(input),
     recentDaily: (days, limit) => memory().recentDaily(days, limit),
+    ingest: (source, items, options) => memory().ingest(source, items, options),
+    listSources: () => memory().listSources(),
+    purgeSource: source => memory().purgeSource(source),
   };
   ctx.provideService("memory", service);
   ctx.onDispose(() => store?.close());
@@ -46,6 +49,9 @@ export function apply(ctx) {
     ["GET", "/daily", async ({ query }) => ({ items: await service.recentDaily(query.days, query.limit) })],
     ["POST", "/entries", ({ body }) => service.remember(body ?? {})],
     ["DELETE", "/entries/:id", ({ params }) => memory().forget(params.id)],
+    ["GET", "/sources", async () => ({ sources: await service.listSources() })],
+    ["GET", "/sources/:sourceId", async ({ params, query }) => ({ items: await memory().browseSource(params.sourceId, query.limit) })],
+    ["DELETE", "/sources/:sourceId", ({ params }) => service.purgeSource(params.sourceId)],
     ["GET", "/search", async ({ query }) => ({
       items: await service.search(query.q, { source: query.source, tags: String(query.tags ?? "").split(",").map(tag => tag.trim()).filter(Boolean) }),
     })],

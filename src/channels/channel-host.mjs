@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { createTransport, DeliveryError, ilinkBase, trustedIlink } from "./transport.mjs";
 import { openWeixinTyping } from "./weixin-typing.mjs";
+import { weixinInboundText } from "./weixin-text.mjs";
 
 export const providers = {
   weixin: ["weixin-ilink"],
@@ -236,8 +237,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
           { id: conversationId, token: contextToken }].slice(-100);
         if (conversationId === config.userId) config.context = contextToken;
       }
-      const text = (Array.isArray(message.item_list) ? message.item_list : [])
-        .map(item => item.type === 1 ? item.text_item?.text : undefined).filter(value => typeof value === "string").join("\n").slice(0, 16000);
+      const text = weixinInboundText(message.item_list);
       const messageId = message.message_id == null ? undefined : String(message.message_id);
       const seen = current.seen ?? [];
       const inbound = dispatch && current.enabled && current.receive && text.trim() && (!messageId || !seen.includes(messageId));

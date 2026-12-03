@@ -357,7 +357,7 @@ export function mount(container, sdk) {
       '</h2></div><textarea class="lm-textarea loom-bot-wide" aria-label="' + h("soul") + '" name="soul" maxlength="6000" rows="7">' +
       escape(data.soul || settingsData.defaultSoul[sdk.locale]) + '</textarea><div class="lm-actions loom-bot-form-actions"><button class="lm-btn lm-btn-primary">' + h("save") +
       '</button>' + btn("reset", "data-reset") + '</div></form><section class="lm-card"><div class="lm-card-head"><h2>' + h("commands") +
-      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help"]
+      '</h2></div><div class="lm-actions">' + ["/save", "/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help"]
         .map(command => '<code class="lm-badge">' + escape(command) + '</code>').join("") + '</div></section>';
     const toggle = (name, label, state) => '<label class="lm-check"><input type="checkbox" name="' + name + '"' + checked(state) + '> ' + h(label) + '</label>';
     const channelPath = channel => /^[-a-z0-9]+$/.test(channel.pluginId) ? "/p/" + channel.pluginId : "/p/channels";
