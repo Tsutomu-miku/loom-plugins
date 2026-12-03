@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { installWeixinApprovals } from "./weixin-approvals.mjs";
 import { installWebhooks } from "./webhooks.mjs";
+import { noticeContext } from "./context.mjs";
 
 const defaults = {
   runFailed: true, approvalRequested: true, desktop: false, quietStart: "", quietEnd: "", cooldown: 60, rules: [],
@@ -122,9 +123,11 @@ export function installNotificationCenter(ctx, now = Date.now) {
         ![input.groupKey, input.dedupKey, input.source, input.topic].every(value => value === undefined ||
           (typeof value === "string" && value.length <= 128))) throw new Error("invalid_message");
     const createdAt = now(), id = randomUUID();
+    const context = noticeContext(input.context);
     const row = { id, key: String(createdAt).padStart(13, "0") + ":" + id, title: input.title.trim(), body: input.body,
       category: messageCategory(input), level: input.level ?? "info", source: input.source || input.topic,
       url: input.url, groupKey: input.groupKey, dedupKey: input.dedupKey, status: "unread", createdAt, deliveries: [],
+      ...(context && { context }),
     };
     const policy = settings();
     const configured = ctx.channels.list().filter(item => item.capabilities.send);
@@ -209,8 +212,10 @@ export function installNotificationCenter(ctx, now = Date.now) {
       const reserved = approval && weixinApprovals.prepare(payload);
       if (!settings()[flag] || /^(notification-center|channels|channel-[^.]+)\./.test(String(payload.action))) return;
       const href = !approval && /^run_[a-f0-9-]{36}$/.test(payload.run_id) ? "/runs/" + payload.run_id : url;
+      const context = approval ? undefined : { runId: payload.run_id, action: payload.action,
+        summary: payload.summary ?? payload.status, error: payload.error ?? null };
       return notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
-        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url: href },
+        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url: href, context },
       { skipWeixin: reserved });
     });
   }
@@ -249,6 +254,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
     input_schema: { type: "object", additionalProperties: false, required: ["title","body"], properties: {
       title: { type: "string", maxLength: 120 }, body: { type: "string", maxLength: 4000 }, level: { enum: levels },
       category: { type: "string", maxLength: 64 }, topic: short, source: short, groupKey: short, dedupKey: short,
+      context: { type: "object" },
       url: { type: "string", maxLength: 400 }, channels: { type: "array", maxItems: 90, items: { type: "string", maxLength: 65 } },
     } }, async handler({ input }) {
       try {

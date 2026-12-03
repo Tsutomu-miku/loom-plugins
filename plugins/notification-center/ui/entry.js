@@ -1,10 +1,13 @@
 import { mountWebhooks } from "./webhooks.js";
+import { openInvestigation, snapshotMarkup } from "./snapshot.js";
 
 const copy = {
   title:["通知中心","Notification center"], inbox:["收件箱","Inbox"], rules:["路由与规则","Routing and rules"],
   bell:["通知","Notifications"], unread:["未读","Unread"], all:["全部","All"], archived:["已归档","Archived"],
   read:["标为已读","Mark read"], readAll:["全部标为已读","Mark all read"], archive:["归档","Archive"],
   open:["打开来源","Open source"], allNotices:["查看全部通知","View all notifications"],
+  snapshot:["现场快照","Snapshot"], investigate:["交给 Loom Bot 排查","Investigate with Loom Bot"],
+  investigationFailed:["无法打开排查草稿。","Could not open the investigation draft."],
   test:["发一条测试通知","Send a test notification"], retry:["重试","Retry"], load:["正在加载…","Loading…"],
   failure:["无法读取通知，请重试。","Could not load notifications. Try again."],
   empty:["没有符合条件的通知","No matching notifications"], noUnread:["没有未读通知","No unread notifications"],
@@ -76,7 +79,8 @@ function uri(raw) {
 }
 function openUrl(sdk, raw) {
   const target = uri(raw);
-  if (target?.path) sdk.navigate(target.path);
+  if (target?.path && /[?#]/.test(target.path)) globalThis.location.assign(target.path);
+  else if (target?.path) sdk.navigate(target.path);
   if (target?.external) window.open(target.external, "_blank", "noopener,noreferrer");
 }
 function observe(update, period = 10000) {
@@ -188,6 +192,7 @@ export function mountPage(container,sdk) {
   let approvalStatus, approvalChannel, approvalError="", approvalReadFailed=false, approvalBusy=false;
   let disposeHooks;
   const expanded=new Set();
+  const expandedSnapshots=new Set();
   const channels=()=>preferences?.channels.filter(channel=>channel.capabilities.send)??[];
   const options=(values,value,empty="")=>values.map(key=>`<option value="${escape(key)}" ${key===value?"selected":""}>${escape(t(key==="*"?"all":key||empty))}</option>`).join("");
   const select=(key,name,values,value,empty)=>`<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>
@@ -195,6 +200,8 @@ export function mountPage(container,sdk) {
   const check=(key,value,attrs="")=>`<label class="lm-check"><input type="checkbox" ${attrs} ${value?"checked":""}>${escape(t(key))}</label>`;
 
   function itemRow(item) {
+    const canInvestigate = (item.context || item.level === "warn" || item.level === "error") &&
+      document.querySelector('.nav-row[href="/p/loom-bot"]');
     const receipts=item.deliveries.length?`<div class="lm-actions" aria-label="${escape(t("delivery"))}">${item.deliveries.map(delivery=>{
       const status=delivery.pending?"pending":delivery.ok?"sent":"failed";
       return badge(`${delivery.name||delivery.type} · ${t(status)}${typeof delivery.latencyMs==="number"?" · "+delivery.latencyMs+" ms":""}`,
@@ -205,7 +212,9 @@ export function mountPage(container,sdk) {
         <div class="nc-meta lm-actions">${badge(t(item.category))}${badge(t(item.level),item.level==="error"?"is-danger":item.level==="warn"?"is-warn":"is-info")}
         ${item.source?`<span>${escape(item.source)}</span>`:""}<time>${escape(stamp(sdk,item.createdAt))}</time></div>
         ${item.body?`<p class="nc-body">${escape(item.body)}</p>`:""}${receipts}
+        ${snapshotMarkup(item.context,t("snapshot"),expandedSnapshots.has(item.id))}
       </div><div class="lm-actions">
+      ${canInvestigate?button(t("investigate"),"data-investigate","lm-btn-ghost lm-btn-sm"):""}
       ${uri(item.url)?button(t("open"),"data-open","lm-btn-ghost lm-btn-sm"):""}
       ${item.status==="unread"?button(t("read"),"data-read","lm-btn-sm"):""}
       ${item.status!=="archived"?button(t("archive"),"data-archive","lm-btn-ghost lm-btn-sm"):""}
@@ -372,6 +381,11 @@ export function mountPage(container,sdk) {
       const id=node.closest("[data-notice]")?.dataset.notice;
       const item=inbox?.groups.flatMap(group=>group.items).find(notice=>notice.id===id);
       if(!item)return;
+      if("investigate" in action) {
+        try { openInvestigation(item); }
+        catch { sdk.toast(t("investigationFailed")); }
+        return;
+      }
       if("read" in action||"archive" in action)void mutate(node,"inbox/"+id,"PATCH",{status:"archive" in action?"archived":"read"});
       if("open" in action) {
         if(item.status==="unread") {
@@ -382,6 +396,13 @@ export function mountPage(container,sdk) {
       }
     }
   };
+  root.addEventListener("toggle", event => {
+    const node = event.target;
+    if (!node.matches?.("[data-snapshot]")) return;
+    const id = node.closest("[data-notice]")?.dataset.notice;
+    if (node.open) expandedSnapshots.add(id);
+    else expandedSnapshots.delete(id);
+  }, true);
   function editDraft(event){
     const node=event.target;
     if(tab!=="rules"||!draft||!node.matches("input,select"))return;

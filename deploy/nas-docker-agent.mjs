@@ -32,6 +32,7 @@ import {
   stopContainer,
 } from "./docker-agent/engine.mjs";
 import { safeLog, secretValues } from "./docker-agent/logs.mjs";
+import { createDiagnostics } from "./docker-agent/diagnostics.mjs";
 import { composeSources, inspectDetails, publishedPorts, within } from "./docker-agent/details.mjs";
 import { canChangeContainer, changeContainer, changeStack, groupStacks, management, stackSummaries } from "./docker-agent/management.mjs";
 
@@ -43,7 +44,7 @@ const runPattern = /^run_[a-f0-9-]{1,80}$/;
 const lockedName = /^(?:nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
 const finished = new Set(["updated", "starting", "check_logs", "failed"]);
 const encode = encodeURIComponent;
-const agentVersion = "2.2.0";
+const agentVersion = "2.3.0";
 const identityPattern = /^[a-f0-9]{64}$/;
 
 async function defaultRun(binary, args, timeout, options = {}) {
@@ -107,6 +108,7 @@ export async function createDockerAgent({
   engine = dockerEngine(),
   selfId = process.env.HOSTNAME,
   wait = delay,
+  hostSnapshot = "/run/nashub/diagnostics/snapshot.json",
 }) {
   if (
     typeof token !== "string" ||
@@ -150,6 +152,7 @@ export async function createDockerAgent({
     wait,
     rollbackImages: () => new Set(Object.values(history).map(row => row.oldImageId).filter(Boolean)),
   });
+  const diagnostics = createDiagnostics({ docker, stats: resources.stats, token, path: hostSnapshot });
 
   async function mutate(callback) {
     if (mutating) throw new AgentError("another_docker_change_running", 409);
@@ -706,6 +709,8 @@ export async function createDockerAgent({
       catch { throw new AgentError("invalid_request", 400); }
     };
     if (method === "GET") {
+      if (path === "/v1/host/diagnostics")
+        return query.get("scope") === "disks" ? diagnostics.disks() : diagnostics.capture();
       if (path === "/v1/containers/stats") return resources.stats();
       if (path === "/v1/images") return resources.images();
       if (path === "/v1/volumes") return resources.volumes();
@@ -749,10 +754,20 @@ export async function createDockerAgent({
         return inspectDetails(container, containerStatus(container), token);
       }
       if (operation === "logs") {
-        const tail = Number(query.get("tail") ?? 200);
+        const byId = identityPattern.test(targetKey);
+        const bounded = byId || query.get("bounded") === "1";
+        const tail = Number(query.get("tail") ?? (bounded ? 100 : 200));
         const since = query.has("since") ? Number(query.get("since")) : null;
-        if (!Number.isInteger(tail) || tail < 1 || tail > 1000) throw new AgentError("invalid_tail");
+        if (!Number.isInteger(tail) || tail < 1 || tail > (bounded ? 200 : 1000)) throw new AgentError("invalid_tail");
         if (since !== null && (!Number.isSafeInteger(since) || since < 0)) throw new AgentError("invalid_since");
+        if (bounded) {
+          if (!byId && (!keyPattern.test(targetKey) || (containerId !== null && !identityPattern.test(containerId))))
+            throw new AgentError("invalid_target");
+          const id = byId ? targetKey : await diagnostics.resolveId(targetKey, containerId);
+          const recent = id && await diagnostics.logs(id, { tail, since, timestamps: query.get("timestamps") === "1" });
+          if (!recent) throw new AgentError("container_not_found", 404);
+          return recent;
+        }
         return readLogs((await row()).container, tail, { since, timestamps: query.get("timestamps") === "1", withCursor: true });
       }
     }
@@ -873,6 +888,7 @@ export async function createDockerAgent({
         return send(response, 200, {
           agentVersion,
           management: true,
+          hostDiagnostics: true,
           defaultProxyUrl: defaultProxyUrl ?? "",
           proxyReachable: await canConnect(defaultProxyUrl),
           stateDirFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576),

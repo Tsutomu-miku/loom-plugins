@@ -8,6 +8,8 @@
 
 `deploy/nas-docker-agent.mjs` 是唯一需要 Docker socket 的进程。把原 Compose 文件所在目录按原绝对路径只读挂载，安装 Docker Compose 和 Crane，给工作台配置 `agent_url` 与秘密 `agent_token`。令牌通过 `NASHUB_AGENT_TOKEN_FILE` 读取，配置文件通过 `NASHUB_AGENT_CONFIG` 指定。默认监听 `127.0.0.1:3082`，容器内可用 `NASHUB_AGENT_HOST` 设置私有网络地址。先升级 Agent 并通过 `GET /v1/capabilities` 确认 `agentVersion` 至少为 `2.2.0`，再更新 Loom 插件。
 
+Agent 2.3.0 提供只读宿主诊断及按容器 ID 读取最近 200 行、最多 32 KiB 的脱敏日志。采样器可在宿主上运行，或在加入宿主 PID 命名空间的独立低权限容器中运行。启动命令是 `node deploy/docker-agent/host-probe.mjs /output/snapshot.json --watch`。采样容器无需网络和 Docker socket，仅需脚本的只读挂载和专用的可写采样目录。将该目录只读挂载给 Agent，并通过 `hostSnapshot` 指定文件，默认读取 `/run/nashub/diagnostics/snapshot.json`。采样文件超过一分钟未更新时，宿主字段返回空值，Docker 诊断仍可用。
+
 ```json
 {
   "stateDir": "/state",

@@ -129,7 +129,7 @@ async function agentFixture(t) {
 test("Docker management keeps bearer auth, hard locks and protection in the agent", async t => {
   const { api, changes } = await agentFixture(t);
   assert.equal((await api("/containers/stats", "GET", undefined, false)).status, 401);
-  assert.equal((await api("/capabilities")).json.agentVersion, "2.2.0");
+  assert.equal((await api("/capabilities")).json.agentVersion, "2.3.0");
   assert.equal((await api("/containers/standalone:anonymous-self/restart", "POST")).json.error, "host_self_lock");
   assert.equal((await api("/containers/standalone:mihomo/stop", "POST")).json.error, "service_protected");
   assert.equal((await api("/stacks/core/restart", "POST")).json.error, "host_self_lock");
@@ -216,7 +216,7 @@ test("Loom exposes management as read and confirm actions and keeps write routes
     registerRoute(route) { routes.push(route); },
     registerSummary(summary) { summaries.push(summary); },
   });
-  for (const id of ["inspect_container", "container_logs", "resources_overview", "inventory", "check_updates"])
+  for (const id of ["inspect_container", "container_logs", "host_diagnostics", "resources_overview", "inventory", "check_updates"])
     assert.equal(actions.get(id).risk, "read");
   for (const id of ["container_lifecycle", "remove_container", "stack_lifecycle", "remove_image", "remove_volume",
     "prune_dangling_images", "apply_update", "rollback_previous"])

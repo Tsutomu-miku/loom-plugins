@@ -81,6 +81,16 @@ export function apply(ctx, {
   const eventTracker = createAlertTracker(emitted, now);
   let watchedArrays = new Set();
   const notify = () => ctx.getService("notify");
+  let diskSensors = new Map(), diskRefresh;
+  const diagnostics = options => Promise.resolve().then(() => ctx.getService("host-diagnostics")?.captureSnapshot?.(options))
+    .catch(() => undefined);
+  function refreshDiskSensors() {
+    if (diskRefresh) return;
+    diskRefresh = diagnostics({ scope: "disks" }).then(result => {
+      diskSensors = new Map((result?.disks ?? []).filter(disk => Number.isFinite(disk.temperatureC))
+        .map(({ name, temperatureC }) => [name, temperatureC]));
+    }).finally(() => { diskRefresh = undefined; });
+  }
 
   const serviceResults = () => settings.services.map(service => ({
     id: service.id, name: service.name, group: service.group,
@@ -100,14 +110,19 @@ export function apply(ctx, {
     if (!enabled || stop.signal.aborted) return;
     const groupKey = "nas-dashboard:" + (key.length <= 110 ? key : createHash("sha256").update(key).digest("hex"));
     const alert = { title, body, category: "ops", level: severity, groupKey, source: "NAS", url: route };
+    let capture;
+    const report = async () => {
+      const context = await (capture ??= diagnostics());
+      return context ? { ...alert, context } : alert;
+    };
     async function deliver(target, stateKey, state, send) {
       if (await target.observe(key, condition, send) && !stop.signal.aborted) ctx.kv.set(stateKey, state);
     }
     const deliveries = [deliver(eventTracker, "alert-last-emitted", emitted, async () => {
-      await ctx.events?.emit?.("nas.alert.triggered", { ...alert, key });
+      await ctx.events?.emit?.("nas.alert.triggered", { ...await report(), key });
       return { ok: true };
     })];
-    if (provider) deliveries.push(deliver(tracker, "alert-last-sent", delivered, () => provider.send(alert)));
+    if (provider) deliveries.push(deliver(tracker, "alert-last-sent", delivered, async () => provider.send(await report())));
     await Promise.allSettled(deliveries);
   }
   async function sample() {
@@ -118,6 +133,7 @@ export function apply(ctx, {
       if (stop.signal.aborted) return;
       snapshot = result.snapshot;
       historyFault = result.historyFault;
+      refreshDiskSensors();
     } catch {
       historyFault = true;
       return;
@@ -185,9 +201,11 @@ export function apply(ctx, {
     };
   }
   const safeHours = input => integer(input, 1, 24) ? input : 6;
-  const telemetry = () => snapshot && (settings.hostName ? {
-    ...snapshot, host: { ...snapshot.host, hostname: settings.hostName, hostnameSource: "configured" },
-  } : snapshot);
+  const telemetry = () => snapshot && ({
+    ...snapshot,
+    ...(settings.hostName && { host: { ...snapshot.host, hostname: settings.hostName, hostnameSource: "configured" } }),
+    disks: snapshot.disks?.map(disk => diskSensors.has(disk.name) ? { ...disk, temperatureC: diskSensors.get(disk.name) } : disk),
+  });
   const telemetryStatus = () => ({
     node: settings.node, alerts: settings.alerts, historyFault,
     raidDegraded: Boolean(snapshot?.arrays?.some(isDataRaidDegraded)),
@@ -223,7 +241,7 @@ export function apply(ctx, {
   ctx.registerAction({
     id: "disks", name: "查询 NAS 磁盘与阵列", description: "读取物理磁盘、RAID 阵列、挂载卷和实时读写指标。", risk: "read",
     input_schema: schema(),
-    handler() { return result("nas_disks", storageSummary(snapshot ?? undefined)); },
+    handler() { return result("nas_disks", storageSummary(telemetry() ?? undefined)); },
   });
   ctx.registerAction({
     id: "overview", name: "查询 NAS 实时状态", description: "读取 CPU、内存、磁盘、温度、网卡、服务和插件摘要。", risk: "read",
@@ -277,7 +295,7 @@ export function apply(ctx, {
       }),
     };
   });
-  register("GET", "/disks", () => storageSummary(snapshot ?? undefined));
+  register("GET", "/disks", () => storageSummary(telemetry() ?? undefined));
   register("GET", "/history", ({ query }) => historyWindow(query));
   register("POST", "/services/check", refreshServices);
   register("GET", "/settings", () => ({

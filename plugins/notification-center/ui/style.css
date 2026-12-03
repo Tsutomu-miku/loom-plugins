@@ -131,3 +131,14 @@
   .nc-choose { grid-column: 1 / -1; }
   .nc-rule [data-remove-rule] { grid-column: 2; justify-self: end; }
 }
+.nc-snapshot { margin-block: 10px 0; border-top: 1px solid var(--border-subtle); padding-block-start: 8px; }
+.nc-snapshot summary { color: var(--brand-fg); cursor: pointer; }
+.nc-snapshot dl, .nc-snapshot ol { margin-block: 6px; min-width: 0; }
+.nc-snapshot dl > div { display: grid; grid-template-columns: minmax(0, 10rem) minmax(0, 1fr); gap: 8px; padding-block: 3px; }
+.nc-snapshot dt { font-size: var(--text-body-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
+.nc-snapshot dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.nc-snapshot ol { padding-inline-start: 20px; }
+@media (max-width: 520px) {
+  .nc-item:has(.nc-snapshot) { flex-wrap: wrap; }
+  .nc-snapshot dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
