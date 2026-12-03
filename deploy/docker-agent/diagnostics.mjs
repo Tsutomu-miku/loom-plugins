@@ -4,7 +4,7 @@ import { safeLog } from "./logs.mjs";
 export const containerIdPattern = /^[a-f0-9]{64}$/;
 const statusFields = ["State.Status", "State.ExitCode", "State.OOMKilled", "RestartCount", "State.FinishedAt"];
 const stateFormat = "{{.Id}}\t" + statusFields.map(field => "{{." + field + "}}").join("\t") +
-  "\t{{if .State.Health}}{{.State.Health.Status}}{{end}}";
+  '\t{{with index .State "Health"}}{{.Status}}{{end}}';
 const maxLogBytes = 32 * 1024;
 const validState = value => ["created", "running", "paused", "restarting", "removing", "exited", "dead"].includes(value);
 const validHealth = value => ["starting", "healthy", "unhealthy"].includes(value);

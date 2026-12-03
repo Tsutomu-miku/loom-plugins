@@ -68,6 +68,7 @@ test("the new diagnostic routes require bearer auth and never retrieve container
       if (args[0] === "ps") return id + "\tdemo\n";
       if (args[0] === "inspect") {
         assert.ok(!/Config|Output|Args|Cmd/.test(args[4]));
+        assert.match(args[4], /with index \.State "Health"/);
         return [id, "restarting", 17, true, 3, new Date(now).toISOString(), "unhealthy"].join("\t") + "\n";
       }
       return "2026-12-03T00:00:00Z " + Array(180).fill("ℹ".repeat(300)).join("\n") +
