@@ -15,7 +15,7 @@ Only `{{inputs.name}}` and `{{steps.stepId.data.field}}` are supported. A full e
 
 Definitions can include up to eight optional `triggers`. An event rule uses
 `{ "type": "event", "event": "core.run.failed" }`. Other supported topics are
-`nas.alert.triggered` and `notification.webhook.received`. A webhook rule uses
+`nas.alert.triggered`, `notification.webhook.received`, and `mail.message.received`. A webhook rule uses
 `{ "type": "webhook", "hookId": "<id>" }`. Use the non-secret hook ID.
 
 Rules are enabled by default and accept `cooldownSeconds` from 10 to 86400

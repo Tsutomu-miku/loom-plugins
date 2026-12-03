@@ -1,0 +1,8 @@
+{
+  "name": "Mail context",
+  "description": "Read a selected IMAP folder and archive redacted messages.",
+  "mail-source.nav": "Mail context",
+  "mail-source.page": "Mail context",
+  "mail-source.open": "Open mail context",
+  "工具与集成": "Tools and integrations"
+}

@@ -1,0 +1,16 @@
+api_version: hub-plugin/v1
+id: mail-source
+name: 邮箱上下文
+version: 0.1.0
+description: 只读同步指定 IMAP 文件夹，并向可用的外部上下文归档服务交付摘要。
+tags: [context, mail]
+host:
+  entry: host.mjs
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: mail-source.nav, label: 邮箱上下文, group: 工具与集成, icon: MessageSquare, route: /p/mail-source, order: 43 }
+    - { slot: page, id: mail-source.page, label: 邮箱上下文, route: /p/mail-source, export: mount }
+    - { slot: command, id: mail-source.open, label: 打开邮箱上下文, route: /p/mail-source }

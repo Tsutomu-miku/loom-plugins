@@ -6,6 +6,7 @@ export function externalText(value, limit, secrets = []) {
     .replace(/\r\n?/g, "\n").replace(/[\p{Cc}\p{Cf}]/gu, char => "\n\t".includes(char) ? char : "");
   for (const secret of secrets) if (secret) text = text.replaceAll(secret, "[redacted]");
   return [...text
+    .replace(/-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----[^]*?(?:-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|$)/g, "[redacted]")
     .replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, "[redacted]")
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@")
     .replace(/\b[\w.-]*(?:token|password|passwd|secret|cookie|credential|authorization|api[_-]?key)[\w.-]*["']?\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi, "[redacted]")
