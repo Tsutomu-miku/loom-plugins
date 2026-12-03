@@ -486,3 +486,36 @@ test("assistant markdown escapes hostile markup and preserves ordinary content",
   assert.match(rendered, /href="https:\/\/example\.test\/a"/);
   assert.doesNotMatch(rendered, /<img|<script|href="javascript:/);
 });
+
+test("Bot separates Weixin commands from chat and reads approval states without Notification Center", { timeout: 5000 }, async t => {
+  const f = await fixture(t);
+  f.ctx.getService = key => { assert.notEqual(key, "weixin-approvals"); };
+  f.ctx.actions = { catalog: () => [] };
+  const runId = "run_00000000-0000-4000-8000-000000000004";
+  f.ctx.runs = { get(id) { assert.equal(id, runId); return { status: "succeeded", result: { summary: "Done" } }; } };
+  const engine = { id: "codex", status: "ready" };
+  const prompts = [], replies = [];
+  f.ctx.engines = { list: () => [engine], get: () => engine, async run(id, request) {
+    prompts.push(request.prompt);
+    return { ok: true, text: "等待确认", tools: [{ runId, status: "pending_approval", action: "fixture.approval" }] };
+  } };
+  f.ctx.channels.send = async (id, message) => { replies.push(message.text); return { ok: true }; };
+  installBot(f.ctx);
+  await f.call("PUT/settings", { enabledChannels: ["weixin:fixture"], allowDefault: ["weixin:fixture"], autoRemember: false });
+  const inbound = f.handlers.get("channel.message.received");
+  const payload = { channelId: "weixin:fixture", platform: "weixin", senderId: "owner", conversationId: "owner", isDefaultConversation: true };
+  for (const text of ["/approvals", " /APPROVE 4821", "/reject 4821 2"]) inbound({ payload: { ...payload, text } });
+  assert.deepEqual(prompts, []);
+  assert.deepEqual(replies, []);
+  inbound({ payload: { ...payload, text: "同意" } });
+  for (let i = 0; i < 50 && !replies.length; i++) await pause(10);
+  assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0], /\/approvals|\/approve|\/reject/i);
+  assert.deepEqual(replies, ["等待确认"]);
+  const { body } = await f.call("GET/sessions", {}, {}, { thread: "latest" });
+  assert.deepEqual(body.thread.approvalStates, { [runId]: { status: "succeeded", summary: "Done" } });
+  assert.equal(Object.hasOwn(body.thread, "approvalCodes"), false);
+  assert.equal(Object.hasOwn((await f.call("GET/settings")).body, "weixinApprovals"), false);
+  const help = await f.action("send_message", { text: "/help" });
+  assert.doesNotMatch(help.data.reply.content, /\/approvals|\/approve|\/reject/);
+});

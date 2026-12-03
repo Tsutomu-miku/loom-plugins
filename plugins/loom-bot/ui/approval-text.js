@@ -5,16 +5,15 @@ export function approvalText(text) {
     .trim();
 }
 
-export function weixinText(text, footer = "") {
+export function weixinText(text) {
   let fenced = false;
   const body = approvalText(text).split(/\r?\n/).map(line => {
     if (/^\s*\x60{3}/.test(line)) { fenced = !fenced; return line; }
     return fenced ? line : line.replace(/^\s*#{1,6}\s+/, "").replace(/\*\*|__+/g, "").replaceAll("_", "＿");
   }).join("\n");
-  const remaining = Math.max(0, 4000 - footer.length - (footer && body ? 2 : 0));
-  let bounded = body.slice(0, remaining).trimEnd();
+  let bounded = body.slice(0, 4000).trimEnd();
   if ((bounded.match(/^\s*\x60{3}/gm)?.length ?? 0) % 2 !== 0) {
     bounded = bounded.slice(0, bounded.lastIndexOf("\x60\x60\x60")).trimEnd();
   }
-  return [bounded, footer].filter(Boolean).join("\n\n");
+  return bounded;
 }

@@ -120,8 +120,8 @@
   gap: 8px;
   margin-top: 12px;
   padding: 10px 12px;
-  border: 1px solid var(--border-strong);
-  border-inline-start: 3px solid var(--status-warn-fg);
+  border: 1px solid var(--border-subtle);
+  border-inline-start: 2px solid var(--status-warn-fg);
   border-radius: 8px;
   background: var(--bg-surface);
 }
@@ -132,8 +132,9 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.loom-bot-approval ul { display: grid; gap: 4px; margin: 0; padding: 0; }
-.loom-bot-approval li { overflow-wrap: anywhere; }
+.loom-bot-approval ul { display: grid; margin: 0; padding: 0; }
+.loom-bot-approval li { overflow-wrap: anywhere; padding-block: 7px; border-top: 1px solid var(--border-subtle); }
+.loom-bot-approval li:last-child { padding-bottom: 0; }
 .loom-bot-approval li code { color: var(--text-secondary); }
 .loom-bot-approval[data-approval-status="running"] { border-inline-start-color: var(--status-info-fg); }
 .loom-bot-approval[data-approval-status="succeeded"] { border-inline-start-color: var(--status-ok-fg); }
@@ -141,11 +142,16 @@
 .loom-bot-approval[data-approval-status="timed_out"] { border-inline-start-color: var(--status-danger-fg); }
 .loom-bot-approval[data-approval-status="rejected"],
 .loom-bot-approval[data-approval-status="mixed"] { border-inline-start-color: var(--border-strong); }
-.loom-bot-approval-meta { display: inline-flex; align-items: center; gap: 8px; }
+.loom-bot-approval-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
 .loom-bot-approval li small, .loom-bot-action small { display: block; }
 .loom-bot-permissions { grid-column: 1 / -1; }
-.loom-bot-permissions details { margin-top: 8px; }
-.loom-bot-permission-row { gap: 10px; flex-wrap: wrap; }
+.loom-bot-permissions-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; justify-content: space-between; margin-bottom: 8px; }
+.loom-bot-permissions-head h2, .loom-bot-permissions-head p { margin: 0; }
+.loom-bot-permissions-head p { margin-top: 4px; }
+.loom-bot-permission-list .lm-row { padding-block: 10px; }
+.loom-bot-permissions details { padding-block: 8px; border-top: 1px solid var(--border-subtle); }
+.loom-bot-permission-row { align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+.loom-bot-permission-row .lm-check { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .loom-bot-action { min-width: 0; overflow-wrap: anywhere; }
 .loom-bot-action code { display: block; color: var(--text-secondary); }
 .loom-bot-composer {

@@ -17,12 +17,11 @@ const words = {
   user: ["你", "You"], web: ["网页", "Web"], weixin: ["微信", "WeChat"], qq: ["QQ", "QQ"],
   tool: ["Loom 调用", "Loom calls"], approval: ["待人工审批", "Pending human approval"], approvals: ["打开审批队列", "Open approvals"],
   copy: ["复制", "Copy"], copied: ["已复制", "Copied"], copyFailed: ["复制失败", "Could not copy"],
-  weixinApproval: ["微信快捷审批", "Weixin approvals"], weixinEnabled: ["已开启", "Enabled"], weixinDisabled: ["已关闭", "Disabled"],
-  weixinSettings: ["管理微信审批", "Manage Weixin approvals"],
   actionPermissions: ["动作与审批权限", "Action and approval permissions"],
   savePermissions: ["保存动作权限", "Save action permissions"],
   trustAction: ["信任 Loom Bot 免审批直接执行", "Trust Loom Bot to run without approval"],
-  needsApproval: ["需要审批", "Requires approval"], writes: ["写入动作", "Write actions"], reads: ["只读动作", "Read actions"],
+  writes: ["写入动作", "Write actions"], reads: ["只读动作", "Read actions"],
+  trustedCount: ["已放权 {count} / {total} 项需审批动作", "{count} of {total} approval actions trusted"],
   selectAll: ["全选", "Select all"], clearAll: ["全不选", "Clear selection"],
   noConfirmActions: ["当前没有需要审批的动作。", "No actions currently require approval."],
   invalid_auto_approvals: ["请选择当前可用的审批动作（最多 100 项）。", "Select up to 100 available approval actions."],
@@ -187,35 +186,24 @@ export function mount(container, sdk) {
       [id, phase[previous[id]?.status] > phase[state.status] ? previous[id] : state]));
   }
   function approvalCard(items) {
-    const pending = items.filter(tool => runState(tool) === "pending_approval");
-    const copyCommands = new Map();
-    for (const tool of pending) {
-      const item = thread.approvalCodes?.[tool.runId];
-      if (!item) continue;
-      const group = copyCommands.get(item.code) ?? { numbers: [], pendingCount: item.pendingCount };
-      group.numbers.push(item.number);
-      copyCommands.set(item.code, group);
-    }
-    const copyButtons = [...copyCommands].map(([code, { numbers, pendingCount }]) => {
-      // On a shared batch, copy an item-scoped command for this card.
-      const command = "/approve " + code + (numbers.length < pendingCount ? " " + numbers.sort((a, b) => a - b).join(" ") : "");
-      return btn(t("copy") + " " + command, 'data-copy-approval="' + escape(command) + '" aria-live="polite"', "lm-btn-sm");
-    });
     const statuses = items.map(tool => runState(tool));
-    const status = pending.length ? "pending_approval" : statuses.some(ongoingApproval) ? "running" :
+    const pending = statuses.includes("pending_approval");
+    const status = pending ? "pending_approval" : statuses.some(ongoingApproval) ? "running" :
       statuses.every(value => value === statuses[0]) ? statuses[0] : "mixed";
     const label = value => ({ pending_approval: "approval", queued: "approvedRunning", running: "approvedRunning",
       succeeded: "approvedSucceeded", mixed: "approvalsHeading" })[value] ?? value;
+    const tone = value => ({ pending_approval: "is-warn", queued: "is-info", running: "is-info",
+      succeeded: "is-ok", failed: "is-danger", timed_out: "is-danger" })[value] ?? "";
     return '<section class="loom-bot-approval" data-approval-status="' + escape(status) + '"><header><strong>' + h(label(status)) + ' · ' +
-      items.length + '</strong>' + (pending.length ? '<a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a>' : "") +
+      items.length + '</strong>' + (pending ? '<a class="lm-btn lm-btn-sm" href="/approvals">' + h("approvals") + '</a>' : "") +
       '</header><ul>' + items.map((tool, index) => {
         const value = statuses[index], summary = thread.approvalStates?.[tool.runId]?.summary;
         return '<li><div><span>' + escape(tool.actionLabel ?? tool.action ?? tool.tool) + '</span>' +
           (summary ? '<small class="lm-help">' + escape(summary) + '</small>' : '') + '</div><span class="loom-bot-approval-meta">' +
-          (!pending.length || value !== "pending_approval" ? '<span class="lm-badge">' + h(label(value)) + '</span>' : "") +
-          (value === "pending_approval" ? '<code>…' + escape(tool.runId.slice(-8)) + '</code>' :
+          '<span class="lm-badge ' + tone(value) + '">' + h(label(value)) + '</span>' +
+          (ongoingApproval(value) ? '<code>…' + escape(tool.runId.slice(-8)) + '</code>' :
             '<a href="/runs/' + encodeURIComponent(tool.runId) + '">' + h("openRun") + '</a>') + '</span></li>';
-      }).join("") + '</ul>' + (copyButtons.length ? '<div class="lm-actions">' + copyButtons.join("") + '</div>' : "") + '</section>';
+      }).join("") + '</ul></section>';
   }
   function renderMessage(record) {
     const pending = approvalItems(record);
@@ -234,12 +222,11 @@ export function mount(container, sdk) {
       (record.error_code ? '<div class="lm-banner is-error" role="status">' + engineFailure(record.error_code) + '</div>' : "") +
       (pending.length ? '<div data-approval-message="' + escape(record.seq) + '">' + approvalCard(pending) + '</div>' : "") + tools + '</article>';
   }
-  function bindCopyButtons(root) {
-    for (const button of root.querySelectorAll("[data-copy-code], [data-copy-approval]")) button.onclick = async () => {
-      const command = button.dataset.copyApproval;
-      const success = await copyText(command ?? button.parentElement.querySelector("code").textContent);
+  function bindCopyButtons() {
+    for (const button of container.querySelectorAll("[data-copy-code]")) button.onclick = async () => {
+      const success = await copyText(button.parentElement.querySelector("code").textContent);
       button.textContent = t(success ? "copied" : "copyFailed");
-      setTimeout(() => { button.textContent = t("copy") + (command ? " " + command : ""); }, 1800);
+      setTimeout(() => { button.textContent = t("copy"); }, 1800);
     };
   }
   function scheduleApprovalRefresh() {
@@ -254,15 +241,13 @@ export function mount(container, sdk) {
         const data = await query(sessionPath(id) + "/approval-states");
         if (sdk.signal.aborted || view !== "chat" || active !== id || thread?.session.id !== id) return;
         const approvalStates = mergeApprovalStates(thread.approvalStates, data.approvalStates);
-        if (JSON.stringify([approvalStates, data.approvalCodes]) === JSON.stringify([thread.approvalStates, thread.approvalCodes])) return;
+        if (JSON.stringify(approvalStates) === JSON.stringify(thread.approvalStates)) return;
         thread.approvalStates = approvalStates;
-        thread.approvalCodes = data.approvalCodes;
         const messages = new Map(thread.messages.map(message => [String(message.seq), message]));
         for (const card of container.querySelectorAll("[data-approval-message]")) {
           const record = messages.get(card.dataset.approvalMessage);
           if (!record) continue;
           card.innerHTML = approvalCard(approvalItems(record));
-          bindCopyButtons(card);
         }
       } catch { /* Continue refreshing while an approval is active. */ }
       finally { checkingApprovals = false; scheduleApprovalRefresh(); }
@@ -309,21 +294,23 @@ export function mount(container, sdk) {
       escape(action.fqn) + '</code>' + (action.description ? '<small class="lm-help">' + escape(action.description) + '</small>' : "") + '</div>';
     const confirm = rows("confirm");
     const selected = new Set(data.autoApproveActions ?? []);
-    return '<section class="lm-card loom-bot-permissions"><header class="lm-card-head"><h2>' + h("actionPermissions") +
-      '</h2></header>' + (settingsData.catalogError ? '<p class="lm-banner is-warn">' + h(settingsData.catalogError) + '</p>' :
-      '<div class="lm-card-head"><h3>' + h("needsApproval") + ' · ' + confirm.length + '</h3>' +
-      (confirm.length ? '<div class="lm-actions">' + btn("selectAll", "data-trust-all", "lm-btn-sm") +
-        btn("clearAll", "data-trust-none", "lm-btn-sm") + '</div>' : "") + '</div>' +
-      (confirm.length ? confirm.map(action => '<div class="lm-row loom-bot-permission-row">' + description(action) +
+    const summary = t("trustedCount").replace("{count}", confirm.filter(action => selected.has(action.fqn)).length)
+      .replace("{total}", confirm.length);
+    return '<section class="lm-card loom-bot-permissions"><header class="loom-bot-permissions-head"><div><h2>' + h("actionPermissions") +
+      '</h2>' + (!settingsData.catalogError ? '<p class="lm-help">' + escape(summary) + '</p>' : "") + '</div>' +
+      (!settingsData.catalogError && confirm.length ? '<div class="lm-actions">' + btn("selectAll", "data-trust-all", "lm-btn-sm") +
+        btn("clearAll", "data-trust-none", "lm-btn-sm") + btn("savePermissions", "data-save-permissions", "lm-btn-sm lm-btn-primary") +
+        '</div>' : "") + '</header>' +
+      (settingsData.catalogError ? '<p class="lm-banner is-warn">' + h(settingsData.catalogError) + '</p>' :
+      (confirm.length ? '<div class="loom-bot-permission-list">' + confirm.map(action => '<div class="lm-row loom-bot-permission-row">' + description(action) +
         '<label class="lm-check"><input type="checkbox" name="autoApproveAction" value="' + escape(action.fqn) + '"' +
-        checked(selected.has(action.fqn)) + '> ' + h("trustAction") + '</label></div>').join("") :
+        checked(selected.has(action.fqn)) + '> ' + h("trustAction") + '</label></div>').join("") + '</div>' :
         '<p class="lm-empty">' + h("noConfirmActions") + '</p>') +
       [["write", "writes"], ["read", "reads"]].map(([risk, label]) => {
         const matching = rows(risk);
         return '<details><summary>' + h(label) + ' · ' + matching.length + '</summary>' +
           matching.map(action => '<div class="lm-row">' + description(action) + '</div>').join("") + '</details>';
-      }).join("") + '<div class="lm-actions">' +
-      btn("savePermissions", "data-save-permissions", "lm-btn-primary") + '</div>') + '</section>';
+      }).join("")) + '</section>';
   }
   function settingsPanel() {
     if (!settingsData) return '<p class="lm-empty">…</p>';
@@ -332,20 +319,14 @@ export function mount(container, sdk) {
       '</h2></div><textarea class="lm-textarea loom-bot-wide" aria-label="' + h("soul") + '" name="soul" maxlength="6000" rows="7">' +
       escape(data.soul || settingsData.defaultSoul[sdk.locale]) + '</textarea><div class="lm-actions loom-bot-form-actions"><button class="lm-btn lm-btn-primary">' + h("save") +
       '</button>' + btn("reset", "data-reset") + '</div></form><section class="lm-card"><div class="lm-card-head"><h2>' + h("commands") +
-      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help",
-        "/approvals", "/approve", "/reject"]
+      '</h2></div><div class="lm-actions">' + ["/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help"]
         .map(command => '<code class="lm-badge">' + escape(command) + '</code>').join("") + '</div></section>';
     const toggle = (name, label, state) => '<label class="lm-check"><input type="checkbox" name="' + name + '"' + checked(state) + '> ' + h(label) + '</label>';
     const channelPath = channel => /^[-a-z0-9]+$/.test(channel.pluginId) ? "/p/" + channel.pluginId : "/p/channels";
     const channelInfo = channel => {
       const details = channel.diagnostics ?? {};
       const items = ["received", "denied", "reply", "engineError", "sendError", "memoryError"].filter(key => details[key]);
-      const approval = settingsData.weixinApprovals;
-      const enabled = approval?.channelReady && approval.channelId === channel.id;
       return '<p class="lm-help">' + h(channel.receiveEnabled ? "receiveActive" : "receiveOff") + '</p>' +
-        (channel.platform === "weixin" ? '<p class="lm-help">' + h("weixinApproval") + ' · ' +
-          h(enabled ? "weixinEnabled" : "weixinDisabled") + ' <a href="/p/notification-center?tab=rules#weixin-approvals">' +
-          h("weixinSettings") + '</a></p>' : "") +
         (!channel.receiveEnabled ? '<div class="lm-banner is-warn"><a href="' + channelPath(channel) + '">' + h("openChannels") + '</a></div>' : "") +
         (items.length ? '<dl class="loom-bot-diagnostics">' + items.map(key => '<div><dt>' + h(key) +
           (key === "denied" ? ' · ' + escape(details.rejected) : "") + '</dt><dd>' +
@@ -459,7 +440,7 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => loadChat(button.dataset.session).catch(error);
-    bindCopyButtons(container);
+    bindCopyButtons();
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
     bind("[data-retry-chat]", () => loadChat());
     bind("[data-archive]", () => send("/new"));
