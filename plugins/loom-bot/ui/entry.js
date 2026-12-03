@@ -26,6 +26,8 @@ const words = {
   trustedCount: ["已放权 {count} / {total} 项需审批动作", "{count} of {total} approval actions trusted"],
   selectAll: ["全选", "Select all"], clearAll: ["全不选", "Clear selection"],
   noConfirmActions: ["当前没有需要审批的动作。", "No actions currently require approval."],
+  policyLocked: ["系统锁定 · 不可免审", "System locked · always requires approval"],
+  locked_auto_approval: ["系统锁定的动作必须逐次审批。", "System-locked actions always require approval."],
   invalid_auto_approvals: ["请选择当前可用的审批动作（最多 100 项）。", "Select up to 100 available approval actions."],
   approvedRunning: ["已批准 · 运行中", "Approved · Running"], approvedSucceeded: ["已通过 · 已成功", "Approved · Succeeded"],
   approvalsHeading: ["审批结果", "Approval results"], openRun: ["查看运行", "View run"],
@@ -320,24 +322,27 @@ export function mount(container, sdk) {
     const actions = new Map();
     for (const tool of settingsData.capabilities)
       for (const action of tool.actions ?? []) {
-        if (!actions.has(action.fqn) || action.risk === "confirm") actions.set(action.fqn, action);
+        if (!actions.has(action.fqn) || (action.risk === "confirm" && !actions.get(action.fqn).confirmAlways)) actions.set(action.fqn, action);
       }
     const rows = risk => [...actions.values()].filter(action => action.risk === risk);
     const description = action => '<div class="loom-bot-action"><strong>' + escape(action.name) + '</strong><code>' +
       escape(action.fqn) + '</code>' + (action.description ? '<small class="lm-help">' + escape(action.description) + '</small>' : "") + '</div>';
     const confirm = rows("confirm");
     const selected = new Set(data.autoApproveActions ?? []);
-    const summary = t("trustedCount").replace("{count}", confirm.filter(action => selected.has(action.fqn)).length)
-      .replace("{total}", confirm.length);
+    const selectable = confirm.filter(action => !action.confirmAlways);
+    const summary = t("trustedCount").replace("{count}", selectable.filter(action => selected.has(action.fqn)).length)
+      .replace("{total}", selectable.length);
     return '<section class="lm-card loom-bot-permissions"><header class="loom-bot-permissions-head"><div><h2>' + h("actionPermissions") +
       '</h2>' + (!settingsData.catalogError ? '<p class="lm-help">' + escape(summary) + '</p>' : "") + '</div>' +
-      (!settingsData.catalogError && confirm.length ? '<div class="lm-actions">' + btn("selectAll", "data-trust-all", "lm-btn-sm") +
+      (!settingsData.catalogError && selectable.length ? '<div class="lm-actions">' + btn("selectAll", "data-trust-all", "lm-btn-sm") +
         btn("clearAll", "data-trust-none", "lm-btn-sm") + btn("savePermissions", "data-save-permissions", "lm-btn-sm lm-btn-primary") +
         '</div>' : "") + '</header>' +
       (settingsData.catalogError ? '<p class="lm-banner is-warn">' + h(settingsData.catalogError) + '</p>' :
       (confirm.length ? '<div class="loom-bot-permission-list">' + confirm.map(action => '<div class="lm-row loom-bot-permission-row">' + description(action) +
         '<label class="lm-check"><input type="checkbox" name="autoApproveAction" value="' + escape(action.fqn) + '"' +
-        checked(selected.has(action.fqn)) + '> ' + h("trustAction") + '</label></div>').join("") + '</div>' :
+        (action.confirmAlways ? " disabled" : checked(selected.has(action.fqn))) + '> ' +
+        (action.confirmAlways ? '<span class="lm-badge is-warn">' + h("policyLocked") + '</span>' : h("trustAction")) +
+        '</label></div>').join("") + '</div>' :
         '<p class="lm-empty">' + h("noConfirmActions") + '</p>') +
       [["write", "writes"], ["read", "reads"]].map(([risk, label]) => {
         const matching = rows(risk);
@@ -525,7 +530,7 @@ export function mount(container, sdk) {
     }
     const security = container.querySelector("[data-security]");
     if (security) {
-      const trust = [...security.querySelectorAll('input[name="autoApproveAction"]')];
+      const trust = [...security.querySelectorAll('input[name="autoApproveAction"]:enabled')];
       bind("[data-trust-all]", () => { for (const input of trust) input.checked = true; });
       bind("[data-trust-none]", () => { for (const input of trust) input.checked = false; });
       bind("[data-save-permissions]", () => saveSettings({

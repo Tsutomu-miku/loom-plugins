@@ -4,7 +4,7 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 export function mount(container, sdk) {
   const words = (zh, en) => sdk.locale === "en" ? en : zh;
   let engines = [], catalog = new Map(), failure = new Set(), loading = true;
-  let tools = [], toolBusy = false, toolMessage, toolError = false;
+  let tools = [], toolBusy = false, toolMessage, toolError = false, pendingApproval = false;
   const query = path => sdk.apiFetch(path, { method: "GET" });
   const update = (path, body) => sdk.apiFetch(path, { method: "POST", body });
   async function readTools() {
@@ -17,12 +17,13 @@ export function mount(container, sdk) {
     if (row && !window.confirm(operation === "upgrade" ?
       words("验证后将为 Loom 切换到 " + row.name + " " + version + "，继续？", "Verify and switch Loom to " + row.name + " " + version + "?") :
       words("将 Loom 恢复到 " + row.name + " " + version + "，继续？", "Restore " + row.name + " " + version + " for Loom?"))) return;
-    toolBusy = true; toolError = false; toolMessage = undefined; render();
+    toolBusy = true; toolError = false; toolMessage = undefined; pendingApproval = false; render();
     try {
       if (row) {
-        await update("toolchain/" + row.id + "/" + operation, { confirmed: true, version });
-        await Promise.all([readTools(), refresh(true)]);
-        toolMessage = words("版本已验证并切换。", "Version verified and selected.");
+        const run = await sdk.invokeAction("ai-engines.toolchain_" + operation, { tool: row.id, version });
+        if (run.status !== "pending_approval") throw new Error("toolchain_confirmation_required");
+        pendingApproval = true;
+        toolMessage = words("工具链变更已提交审批。", "Toolchain change submitted for approval.");
       } else tools = (await update("toolchain/check", {})).tools;
     } catch (error) {
       toolError = true;
@@ -37,7 +38,8 @@ export function mount(container, sdk) {
       '<p class="lm-help">' + words("更新经代理下载并校验。Codex 和 DSH 在 Loom 内切换，agy 管理用户入口。",
         "Releases are verified through the configured proxy. Codex and DSH switch inside Loom. Antigravity uses the managed user entry.") + '</p>' +
       (toolBusy ? '<p class="lm-banner is-info" role="status">' + words("正在处理工具版本…", "Processing tool versions…") + '</p>' : "") +
-      (toolMessage ? '<p class="lm-banner is-' + (toolError ? "error" : "ok") + '" role="status">' + escape(toolMessage) + '</p>' : "") +
+      (toolMessage ? '<p class="lm-banner is-' + (toolError ? "error" : "info") + '" role="status">' + escape(toolMessage) +
+        (pendingApproval ? ' <a href="/approvals">' + words("打开审批队列", "Open approvals") + '</a>' : "") + '</p>' : "") +
       '<div class="lm-list">' + tools.map(row => '<div class="lm-row"><div class="lm-row-main"><strong>' +
         escape(row.name) + '</strong><p class="lm-help">' + words("当前 ", "Installed ") +
         escape(row.installed ?? "—") + ' · ' + words("上游 ", "Upstream ") + escape(row.latest ?? "—") +

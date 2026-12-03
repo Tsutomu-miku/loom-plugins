@@ -1,6 +1,7 @@
 import { canvas, miniFlow, replaySteps } from "./canvas.js";
 import { editInspector, parseOperand, runInspector } from "./inspector.js";
 import { setSchemaValue } from "./schema-form.js";
+import { scheduleForm } from "./schedules.js";
 import { active, blank, elapsed, escape, fields, json, readJson, triggerSummary, typeDefaults, view } from "./view.js";
 
 export function mount(container, sdk) {
@@ -39,7 +40,7 @@ export function mount(container, sdk) {
         attributes("open") + '><span class="wf-card-title"><strong>' + title + '</strong><span class="wf-tags">' +
         ui.badge(workflow.enabled ? "enabled" : "disabled") + '<span class="lm-tag">' + workflow.stepCount + " " + ui.t("steps") +
         "</span></span></span>" + (workflow.description ? '<span class="wf-card-description">' + escape(workflow.description) + "</span>" : "") +
-        '</button><div class="wf-card-flow">' + miniFlow(workflow.stepPreviews ?? [], actions, ui, triggerSummary(workflow.triggers, ui)) +
+        '</button><div class="wf-card-flow">' + miniFlow(workflow.stepPreviews ?? [], actions, ui, triggerSummary(workflow.triggers, ui, workflow.schedules)) +
         '<div class="wf-last"><span>' + ui.t("previous") + "</span>" + lastRun(workflow.lastRun) + "</div></div>" +
         '<footer class="lm-actions">' + ui.button("open", attributes("open"), "lm-btn-primary") +
         ui.button("replay", attributes("history")) + ui.button("trial", attributes("trial")) +
@@ -83,7 +84,7 @@ export function mount(container, sdk) {
     const scroll = panel.scrollTop;
     panel.innerHTML = canvas(selectedSteps(), actions, ui, {
       selected: workspace.selected, replay: workspace.mode === "replay", insertion: workspace.insertion, run: workspace.run,
-      triggers: triggerSummary(workspace.draft.triggers, ui),
+      triggers: triggerSummary(workspace.draft.triggers, ui, workspace.original?.schedules),
     });
     panel.scrollTop = scroll;
   }
@@ -104,7 +105,7 @@ export function mount(container, sdk) {
     body.innerHTML = workspace.mode === "replay"
       ? runInspector(workspace.run, selected, actions, ui, selected && workspace.draft.steps.some(step => step.id === selected.id))
       : editInspector(workspace.draft, workspace.selected, actions, contracts.get(actionKey(node)), workspace.recent, ui,
-        (name, value) => workspace.invalid.get(node)?.get(name) ?? json(value), Boolean(saved()), triggerSources);
+        (name, value) => workspace.invalid.get(node)?.get(name) ?? json(value), workspace.original, triggerSources);
     for (const detail of panel.querySelectorAll("details"))
       if (details.has(detail.querySelector("summary")?.textContent)) detail.open = true;
   }
@@ -236,9 +237,49 @@ export function mount(container, sdk) {
     const form = element.querySelector("form");
     form.onsubmit = event => { event.preventDefault(); void handle(() => operation(form), element); };
   }
-  function showSchedule(id) {
-    dialog("schedule", '<p>' + ui.t("scheduleHelp") + "</p><pre>" + escape(json({ workflowId: id })) + "</pre>",
-      '<a class="lm-btn lm-btn-primary" href="/p/scheduler">' + ui.t("workflowLink") + "</a>");
+  async function openSchedules(id) {
+    if (!id) return;
+    if (id !== saved()) stage(await api("/workflows/" + encodeURIComponent(id)));
+    else if (workspace.mode !== "edit") switchMode("edit");
+    selectNode(-1);
+    root.querySelector("[data-schedules] h3")?.focus();
+  }
+  const schedulePath = (session, job) => "/workflows/" + encodeURIComponent(session.original.id) +
+    "/schedules" + (job ? "/" + encodeURIComponent(job.id) : "");
+  async function refreshSchedules(session) {
+    const { schedules, schedulerAvailable } = await api("/workflows/" + encodeURIComponent(session.original.id));
+    if (workspace === session) {
+      Object.assign(session.original, { schedules, schedulerAvailable });
+      draw({ history: false });
+    }
+    await refresh();
+  }
+  function editSchedule(job) {
+    const session = workspace;
+    const element = dialog(job ? "edit" : "addSchedule", scheduleForm(session.original, job, ui), submit("save"));
+    const form = element.querySelector("form");
+    const preset = form.elements.namedItem("preset"), cron = form.elements.namedItem("cron");
+    preset.onchange = () => { if (preset.value) cron.value = preset.value; else cron.focus(); };
+    cron.oninput = () => { preset.value = ""; };
+    onSubmit(element, async form => {
+      const fields = new FormData(form);
+      const body = { name: fields.get("name"), cron: fields.get("cron"), timezone: fields.get("timezone"), enabled: fields.has("enabled") };
+      const source = fields.get("scheduleInputs");
+      if (source.trim()) body.inputs = readJson(source);
+      await api(schedulePath(session, job), job ? "PUT" : "POST", body);
+      await refreshSchedules(session);
+      element.close();
+    });
+  }
+  function deleteSchedule(job) {
+    const session = workspace;
+    const element = dialog("delete", '<p>' + escape(ui.t("removeSchedule")) + '</p><strong>' +
+      escape(job.name) + '</strong>', submit("delete"));
+    onSubmit(element, async () => {
+      await api(schedulePath(session, job), "DELETE");
+      await refreshSchedules(session);
+      element.close();
+    });
   }
   async function showTemplates() {
     const { templates } = await api("/templates");
@@ -458,6 +499,18 @@ export function mount(container, sdk) {
     const { command, node, plus, index, insert, order } = button.dataset;
     const id = button.closest("[data-workflow]")?.dataset.workflow ?? saved();
     if (workspace) {
+      const scheduleId = button.dataset.scheduleEdit ?? button.dataset.scheduleDelete ?? button.dataset.scheduleToggle;
+      if (workspace.mode === "edit" && (scheduleId || button.hasAttribute("data-schedule-add"))) {
+        const session = workspace;
+        const job = session.original?.schedules?.find(item => item.id === scheduleId);
+        if (scheduleId && !job) return;
+        if (button.dataset.scheduleToggle) return void handle(async () => {
+          await api(schedulePath(session, job) + "/toggle", "PATCH", { enabled: !job.enabled });
+          await refreshSchedules(session);
+        });
+        if (button.dataset.scheduleDelete) return deleteSchedule(job);
+        return editSchedule(job);
+      }
       if (workspace.mode === "edit" && button.hasAttribute("data-add-trigger")) {
         workspace.draft.triggers.push({ type: "event", event: "core.run.failed", enabled: true, cooldownSeconds: 60 });
         return draw();
@@ -506,7 +559,7 @@ export function mount(container, sdk) {
       if (command === "edit" || command === "replay") switchMode(command);
       if (command === "source") showSource();
       if (command === "save") await saveDraft();
-      if (command === "schedule") showSchedule(id);
+      if (command === "schedule") await openSchedules(id);
       if (command === "delete") showDelete(id);
       if (command === "run" || command === "trial") await showRun(id, command === "trial");
     });

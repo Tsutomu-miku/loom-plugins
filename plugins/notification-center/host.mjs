@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { installWeixinApprovals } from "./weixin-approvals.mjs";
 import { installWebhooks } from "./webhooks.mjs";
 import { noticeContext } from "./context.mjs";
+import { deliveryDedup } from "./delivery-dedup.mjs";
 
 const defaults = {
   runFailed: true, approvalRequested: true, desktop: false, quietStart: "", quietEnd: "", cooldown: 60, rules: [],
@@ -96,7 +97,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
       items: unread.slice(0, 2).map(notice => ({ label: notice.title })),
     };
   } });
-  const inflight = new Set();
+  const dedup = deliveryDedup(ctx.kv, now);
   let closed = false;
   ctx.onDispose(() => { closed = true; });
 
@@ -137,29 +138,24 @@ export function installNotificationCenter(ctx, now = Date.now) {
     if ((row.level !== "error" && quiet(policy, new Date(createdAt))) ||
         (policy.legacyBoardMuted && input.topic?.startsWith("task.") && !input.channels)) selected.clear();
 
-    const previous = info();
-    const outgoing = configured.filter(channel => selected.has(channel.id) && !(skipWeixin && channel.platform === "weixin")).filter(channel => {
-      if (!row.dedupKey || !policy.cooldown) return true;
-      const key = JSON.stringify([row.dedupKey, channel.id]);
-      return !inflight.has(key) && !previous.some(item => item.dedupKey === row.dedupKey &&
-        item.createdAt > createdAt - policy.cooldown * 1000 &&
-        item.deliveries.some(delivery => delivery.channelId === channel.id && (delivery.ok || delivery.pending)));
-    });
-    row.deliveries = outgoing.map(channel => ({ channelId: channel.id, type: channel.platform, name: channel.name, pending: true }));
+    const { channels: outgoing, skipped } = dedup.claim(row, configured.filter(channel =>
+      selected.has(channel.id) && !(skipWeixin && channel.platform === "weixin")), policy.cooldown);
+    const receiptFor = channel => ({ channelId: channel.id, type: channel.platform, name: channel.name });
+    const capacity = skipped.map(channel => ({ ...receiptFor(channel), ok: false, error: "delivery_dedup_capacity" }));
+    row.deliveries = [...capacity, ...outgoing.map(channel => ({ ...receiptFor(channel), pending: true }))];
     ctx.kv.set(keyOf(row), row);
     for (const { key } of rows().slice(maxItems)) ctx.kv.delete(key);
 
     const delivered = await Promise.all(outgoing.map(async channel => {
-      const lock = row.dedupKey && JSON.stringify([row.dedupKey, channel.id]);
-      if (lock && policy.cooldown) inflight.add(lock);
       let result;
       try {
         result = await ctx.channels.send(channel.id, { title: row.title, text: row.body, url: row.url });
       } catch {
         result = { ok: false, error: "channel_send_failed", latencyMs: 0 };
-      } finally { if (lock) inflight.delete(lock); }
-      const receipt = { channelId: channel.id, type: channel.platform, name: channel.name, ...result };
+      }
+      const receipt = { ...receiptFor(channel), ...result };
       if (!closed) {
+        if (result.ok) dedup.delivered(row, channel.id, policy.cooldown);
         const current = ctx.kv.get(keyOf(row));
         if (current) {
           current.deliveries = current.deliveries.map(item => item.channelId === channel.id ? receipt : item);
@@ -168,7 +164,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
       }
       return receipt;
     }));
-    return { ok: delivered.every(item => item.ok), delivered, id };
+    return { ok: !capacity.length && delivered.every(item => item.ok), delivered: [...delivered, ...capacity], id };
   }
 
   const hooks = installWebhooks(ctx, { now, notify, allowedUrl, validCategory });
@@ -192,6 +188,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
   }
 
   ctx.onActivate(() => {
+    dedup.migrate(info(), settings().cooldown);
     for (const { key, value } of rows()) {
       if (!value.deliveries.some(delivery => delivery.pending)) continue;
       value.deliveries = value.deliveries.map(item => item.pending ? {

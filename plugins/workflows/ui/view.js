@@ -9,8 +9,11 @@ export const operators = ["eq", "neq", "gt", "gte", "lt", "lte", "contains", "ex
 export const unary = new Set(["exists", "truthy", "falsy"]);
 export const fields = ["name", "description", "enabled", "inputsSchema", "steps", "triggers"];
 export const blank = { name: "", description: "", enabled: false, inputsSchema: { type: "object", additionalProperties: false }, steps: [], triggers: [] };
-export const triggerSummary = (rules, ui) => [...new Set((rules ?? []).filter(rule => rule.enabled !== false)
-  .map(rule => ui.t(rule.type === "webhook" ? "webhook" : rule.event)))].join(" · ");
+export const triggerSummary = (rules, ui, schedules) => [...new Set([
+  ...(schedules?.length ? [ui.t("scheduleTitle")] : []),
+  ...(rules ?? []).filter(rule => rule.enabled !== false)
+    .map(rule => ui.t(rule.type === "webhook" ? "webhook" : rule.event)),
+])].join(" · ");
 export const typeDefaults = {
   action: { fqn: "", nodeId: "local", input: {}, timeoutSeconds: 90 },
   condition: { op: "exists", left: "", onFalse: "stop_ok" },

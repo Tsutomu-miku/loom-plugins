@@ -260,6 +260,7 @@ export function apply(ctx) {
       name: title,
       description,
       risk: "confirm",
+      confirm_always: true,
       timeout_seconds: 3600,
       input_schema: update
         ? {
