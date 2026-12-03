@@ -43,6 +43,7 @@ function fixture(t) {
   const send = (text, extra, source = "channels") => events.get("channel.message.received")({ source, payload: event(text, extra) });
   const mode = routes.get("PUT /weixin-approvals");
   const switchOn = enabled => mode.handler({ body: { enabled, channelId: channel.id } });
+  const status = () => routes.get("GET /weixin-approvals").handler({}).body;
   const advance = async ms => { now += ms; activate(); await new Promise(resolve => setTimeout(resolve, 30)); };
   function add(actor, { emit = true, input } = {}) {
     const run = { run_id: "run_" + randomUUID(), actor, action: "connectors.moviepilot_add_download", input };
@@ -50,22 +51,21 @@ function fixture(t) {
     if (emit) prepare(run);
     return run.run_id;
   }
-  return { sent, decisions, pending, add, send, event, switchOn, advance, service, channel, kv, mode,
+  return { sent, decisions, pending, add, send, event, switchOn, status, advance, service, channel, kv, mode,
     changeRecipient(id) { recipient = id; } };
 }
 const codeIn = text => text.match(/\/approve (\d{4})/)?.[1];
 
 test("explicit slash commands list existing and expired approvals, select items, and leave ordinary messages alone", async t => {
   const f = fixture(t);
+  assert.deepEqual(Object.keys(f.service), ["canAuthorize"]);
   const old = f.add("human", { emit: false });
   assert.equal(f.mode.auth, "admin");
   await f.send("/approvals");
   assert.match(f.sent.at(-1).text, /未在此私聊启用/);
   assert.equal(f.switchOn(true).body.channelReady, true);
   const before = f.sent.length;
-  for (const phrase of ["同意", "审批通过", "全部拒绝", "approve ABCDEFGH"])
-    assert.equal(f.service.willHandle(f.event(phrase)), false);
-  await f.send("同意");
+  for (const phrase of ["同意", "审批通过", "全部拒绝", "approve ABCDEFGH"]) await f.send(phrase);
   await f.send("/approvals", { senderId: "other", conversationId: "other" });
   await f.send("/approvals", { isDefaultConversation: false });
   await f.send("/approvals", {}, "other-plugin");
@@ -75,14 +75,13 @@ test("explicit slash commands list existing and expired approvals, select items,
   const first = codeIn(f.sent.at(-1).text);
   assert.match(f.sent.at(-1).text, /添加 MoviePilot 下载/);
   assert.match(f.sent.at(-1).text, new RegExp("\\n/reject " + first + "\\n"));
-  assert.equal(f.service.activeCodes([old])[old].code, first);
+  assert.ok(first);
   await f.advance(10 * 60_000 + 1);
   await f.send("/approve " + first);
   assert.match(f.sent.at(-1).text, /没有匹配的有效批次/);
   await f.send("/approvals");
   const renewed = codeIn(f.sent.at(-1).text);
   assert.match(renewed, /^\d{4}$/);
-  assert.equal(f.service.activeCodes([old])[old].code, renewed);
   await f.send("/approve");
   assert.deepEqual(f.decisions, [{ ids: [old], approve: true }]);
   assert.match(f.sent.at(-1).text, /已通过 1 项：1\. 已成功/);
@@ -94,7 +93,7 @@ test("legacy bindings preserve the pinned user, sources share one short batch, a
   const f = fixture(t);
   const route = createHash("sha256").update(JSON.stringify([f.channel.id, "bound", "bound"])).digest("hex");
   f.kv.set("weixin-approval:binding", { channelId: f.channel.id, generation: "legacy", route, createdAt: Date.now() });
-  assert.equal(f.service.status().channelReady, true);
+  assert.equal(f.status().channelReady, true);
   const source = "agent:plugin:loom-bot";
   const first = [f.add(source, { input: { title: "示例资料" } }), f.add("schedule", { input: { title: "https://nas/?token=private" } }), f.add(source)];
   await f.advance(1400);
@@ -126,8 +125,8 @@ test("legacy bindings preserve the pinned user, sources share one short batch, a
   await f.advance(1500);
 
   f.changeRecipient("someone-else");
-  assert.equal(f.service.status().enabled, true);
-  assert.equal(f.service.status().channelReady, false);
+  assert.equal(f.status().enabled, true);
+  assert.equal(f.status().channelReady, false);
   await f.send("/approve");
   assert.equal(f.pending.has(late), true);
   assert.equal(f.switchOn(false).body.enabled, false);

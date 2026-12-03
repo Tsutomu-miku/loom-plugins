@@ -18,7 +18,7 @@ const copy = {
   desktopGranted:["浏览器已授权。","Browser permission granted."],
   desktopDenied:["请在浏览器的站点设置中允许通知。","Allow notifications in browser site settings."],
   runFailed:["接收运行失败通知","Record failed runs"],
-  approvalRequested:["接收待审批通知","Record approval requests"],
+  approvalRequested:["在网页收件箱记录待审批提醒","Record approval requests in the web inbox"],
   external:["外部渠道触发","External delivery"],
   noChannels:["目前没有可用的外部渠道。网页收件箱和铃铛可直接使用。","No external channels yet. The web inbox and bell are ready to use."],
   manage:["打开插件管理","Manage plugins"], add:["添加规则","Add rule"], remove:["移除规则","Remove rule"],
@@ -26,15 +26,22 @@ const copy = {
   inactive:["渠道已停用或卸载","Channel disabled or removed"],
   choose:["投递到","Deliver to"], quietStart:["静默开始","Quiet hours start"],
   quietEnd:["静默结束","Quiet hours end"], quietZone:["静默时区","Quiet hours time zone"], dedup:["外部投递去重（秒）","External deduplication (seconds)"],
-  quietHelp:["静默时段内只发送错误通知到外部渠道。收件箱继续记录所有通知。","During quiet hours, only errors reach external channels. The inbox continues to record every notification."],
+  quietSettings:["静默与去重","Quiet hours and deduplication"],
+  quietHelp:["静默时段只投递错误级别的普通通知。收件箱和微信远程审批照常工作。","During quiet hours, only errors are routed as regular notifications. The inbox and remote Weixin approvals continue to work."],
   save:["保存规则","Save rules"], saved:["规则已保存","Rules saved"], settingsFailure:["无法保存规则，请检查输入。","Could not save rules. Check your inputs."],
-  media:["影音","Media"], weixinApproval:["微信快捷审批","Weixin approvals"],
-  weixinEnable:["开启微信审批","Enable Weixin approvals"], weixinDisable:["关闭微信审批","Disable Weixin approvals"],
-  weixinEnabled:["已开启","Enabled"], weixinDisabled:["已关闭","Disabled"],
+  media:["影音","Media"], weixinApproval:["审批队列 · 微信远程审批","Approval queue · Remote Weixin approvals"],
+  weixinEnable:["开启","Enable"], weixinDisable:["关闭","Disable"],
+  weixinEnableLabel:["开启微信远程审批","Enable remote Weixin approvals"], weixinDisableLabel:["关闭微信远程审批","Disable remote Weixin approvals"],
+  weixinEnabled:["已开启","Enabled"], weixinDisabled:["未开启","Off"],
+  weixinSaving:["正在保存…","Saving…"],
+  weixinUpdateFailure:["无法保存微信远程审批设置，请重试。","Could not save remote Weixin approvals. Try again."],
+  weixinReadFailure:["无法读取微信远程审批状态。","Could not load remote Weixin approval status."],
   weixinChannel:["个人微信渠道","Personal Weixin channel"],
   weixinChanged:["请重新选择就绪的个人微信渠道并开启。","Select a ready personal Weixin channel and enable approvals again."],
-  weixinBatchHelp:["已开启，可在微信发送 /approvals 随时查看，并用 /approve 或 /reject 审批。",
-    "Enabled. Send /approvals in Weixin to see the queue, then use /approve or /reject."],
+  weixinApprovalHelp:["审批队列收到新请求时，自动向所选微信私聊推送独立审批消息，内含可复制的命令。",
+    "New requests in the approval queue send a separate message to the selected Weixin chat with commands ready to copy."],
+  weixinListCommand:["查看队列","View queue"], weixinApproveCommand:["通过","Approve"], weixinRejectCommand:["拒绝","Reject"],
+  weixinCode:["码","code"],
   weixinMissing:["请先在通信渠道扫码登录微信并开启接收。","Sign in to Weixin by QR code in Channels and enable receiving."],
   weixinUnsupported:["当前 Loom 内核尚未启用微信审批。","This Loom version does not support Weixin approvals."],
 };
@@ -178,7 +185,7 @@ export function mountPage(container,sdk) {
   container.append(root);
   let tab=globalThis.location?.search && new URLSearchParams(location.search).get("tab")==="rules"?"rules":"inbox";
   let state="unread", category="", level="", inbox, preferences, draft, error="", loading=false, requestVersion=0;
-  let approvalStatus, approvalBusy=false;
+  let approvalStatus, approvalChannel, approvalError="", approvalReadFailed=false, approvalBusy=false;
   let disposeHooks;
   const expanded=new Set();
   const channels=()=>preferences?.channels.filter(channel=>channel.capabilities.send)??[];
@@ -220,16 +227,47 @@ export function mountPage(container,sdk) {
          <div>${group.items.map(itemRow).join("")}</div></details>`).join("")||
       `<p class="lm-empty">${escape(t(loading?"load":"empty"))}</p>`}</section>`;
   }
+  function approvalMarkup(){
+    const ready=approvalStatus?.channelReady, enabled=approvalStatus?.enabled;
+    const available=approvalStatus?.channels ?? [];
+    const channel=available.find(item=>item.id===approvalChannel)?.id ??
+      available.find(item=>item.id===approvalStatus?.channelId)?.id ?? available[0]?.id;
+    const hint=approvalStatus&&!ready && (!approvalStatus.supported?"weixinUnsupported":
+      !available.length?"weixinMissing":enabled?"weixinChanged":"");
+    const control = (key, action, variant) => button(t(key),
+      `data-weixin-${action} aria-label="${escape(t(key+"Label"))}" ${approvalBusy?"disabled":""}`,variant);
+    return `<section class="lm-card nc-approval" aria-labelledby="weixin-approvals" aria-busy="${approvalBusy}">
+      <header class="nc-approval-head">
+        <div class="nc-approval-title"><h2 id="weixin-approvals">${escape(t("weixinApproval"))}</h2>
+          <span role="status">${approvalStatus ? badge(t(approvalBusy?"weixinSaving":ready?"weixinEnabled":"weixinDisabled"),ready&&!approvalBusy?"is-ok":"") : ""}</span></div>
+        ${available.length||enabled ? `<div class="nc-approval-controls">
+          ${available.length ? `<select data-weixin-channel class="lm-select" aria-label="${escape(t("weixinChannel"))}" ${ready||approvalBusy?"disabled":""}>
+            ${available.map(item=>`<option value="${escape(item.id)}" ${item.id===channel?"selected":""}>${escape(item.name)}</option>`).join("")}</select>` : ""}
+          ${!ready&&available.length ? control("weixinEnable","enable","lm-btn-primary") : ""}
+          ${enabled ? control("weixinDisable","disable","") : ""}</div>` : ""}
+      </header>
+      <p class="lm-help nc-approval-help">${escape(t("weixinApprovalHelp"))}</p>
+      ${ready ? `<ul class="nc-approval-commands">${[["/approvals","weixinListCommand"],
+        ["/approve <"+t("weixinCode")+">","weixinApproveCommand"],["/reject <"+t("weixinCode")+">","weixinRejectCommand"]]
+        .map(([command,label])=>`<li><code>${escape(command)}</code><span>${escape(t(label))}</span></li>`).join("")}</ul>` : ""}
+      ${hint ? `<p class="lm-help">${escape(t(hint))}</p>` : ""}
+      ${approvalError ? `<p class="lm-banner is-error" role="alert">${escape(t(approvalError))}</p>` : ""}
+      ${approvalReadFailed ? `<div class="lm-banner is-warn nc-approval-feedback" role="alert">${escape(t("weixinReadFailure"))} ${button(t("retry"),"data-retry","lm-btn-sm")}</div>` :
+        !approvalStatus ? `<p class="lm-help" role="status">${escape(t("load"))}</p>` : ""}
+    </section>`;
+  }
   function prefsMarkup(){
-    if(!draft)return `<p class="lm-empty">${escape(t("load"))}</p>`;
+    return `<div class="nc-preferences">${approvalMarkup()}${draft ? rulesMarkup() : `<p class="lm-empty">${escape(t("load"))}</p>`}</div>`;
+  }
+  function rulesMarkup(){
     const discovered=channels();
     const names=new Map(discovered.map(channel=>[channel.id,channel]));
     const available=discovered.map(channel=>`<span title="${escape(channel.pluginId)}">${badge(channel.name+" · "+t(channel.status),channel.status==="ready"?"is-ok":"")}</span>`).join("");
     return `<form data-settings class="nc-rules">
       <section class="lm-card"><h2 class="lm-card-head">${escape(t("webSettings"))}</h2>
-      <div class="lm-check-row">${["desktop","runFailed","approvalRequested"].map(key=>check(key,draft[key],`data-pref="${key}"`)).join("")}
-       ${button(t("permission"),`data-permission ${!globalThis.isSecureContext||!globalThis.Notification?"disabled":""}`,"lm-btn-sm")}</div>
-      <p class="lm-help" data-desktop-help>${escape(t(globalThis.Notification?.permission==="granted"?"desktopGranted":"desktopHttps"))}</p></section>
+      <div class="nc-web-options">${["desktop","runFailed","approvalRequested"].map(key=>check(key,draft[key],`data-pref="${key}"`)).join("")}</div>
+      <div class="nc-web-footer"><p class="lm-help" data-desktop-help>${escape(t(globalThis.Notification?.permission==="granted"?"desktopGranted":"desktopHttps"))}</p>
+      ${button(t("permission"),`data-permission ${!globalThis.isSecureContext||!globalThis.Notification?"disabled":""}`,"lm-btn-sm")}</div></section>
       <section class="lm-card"><h2 class="lm-card-head">${escape(t("external"))}</h2>
       ${available?`<div class="lm-actions nc-discovered">${available}</div>`:
        `<p class="lm-empty">${escape(t("noChannels"))}</p>${button(t("manage"),"data-manage","lm-btn-sm")}`}
@@ -243,21 +281,14 @@ export function mountPage(container,sdk) {
          ${button(t("remove"),"data-remove-rule","lm-btn-danger lm-btn-sm")}</div>`;
       }).join("")}
       <div class="nc-prefs-foot">${button(t("add"),`data-add-rule ${draft.rules.length>=32?"disabled":""}`,"lm-btn-sm")}</div></section>
-      <section class="lm-card"><div class="lm-actions nc-time">
+      <section class="lm-card"><h2 class="lm-card-head">${escape(t("quietSettings"))}</h2><div class="nc-time">
       ${["quietStart","quietEnd"].map(key=>`<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>
       <input class="lm-input" type="time" data-pref="${key}" value="${escape(draft[key])}"></label>`).join("")}
       ${select("quietZone","quiet-zone",[...new Set([localZone,draft.quietZone,"UTC"])],draft.quietZone)}
       <label class="lm-field"><span class="lm-label">${escape(t("dedup"))}</span>
       <input class="lm-input" type="number" data-pref="cooldown" min="0" max="3600" value="${draft.cooldown}" required></label></div>
       <p class="lm-help">${escape(t("quietHelp"))}</p></section>
-      <div class="lm-actions"><button class="lm-btn lm-btn-primary" type="submit">${escape(t("save"))}</button></div></form>` + (approvalStatus ? `<section class="lm-card">
-      <header class="lm-card-head" id="weixin-approvals"><h2>${escape(t("weixinApproval"))}</h2>${badge(t(approvalStatus.channelReady?"weixinEnabled":"weixinDisabled"),approvalStatus.channelReady?"is-ok":"")}</header>
-      ${approvalStatus.channelReady ? `<p class="lm-help">${escape(t("weixinBatchHelp"))}</p>` : approvalStatus.enabled ? `<p class="lm-help">${escape(t("weixinChanged"))}</p>` : ""}
-      ${approvalStatus.channels.length ? `<div class="lm-actions"><select data-weixin-channel class="lm-select" aria-label="${escape(t("weixinChannel"))}" ${approvalStatus.channelReady||approvalBusy?"disabled":""}>
-        ${approvalStatus.channels.map(channel=>`<option value="${escape(channel.id)}" ${channel.id===approvalStatus.channelId?"selected":""}>${escape(channel.name)}</option>`).join("")}</select>
-        ${!approvalStatus.channelReady ? button(t("weixinEnable"),`data-weixin-enable ${approvalBusy?"disabled":""}`,"lm-btn-primary") : ""}</div>`
-        : `<p class="lm-help">${escape(t(approvalStatus.supported?"weixinMissing":"weixinUnsupported"))}</p>`}
-      ${approvalStatus.enabled ? button(t("weixinDisable"),`data-weixin-disable ${approvalBusy?"disabled":""}`) : ""}</section>` : "");
+      <div class="lm-actions nc-save-rules"><button class="lm-btn lm-btn-primary" type="submit">${escape(t("save"))}</button></div></form>`;
   }
   function render(){
     if(sdk.signal.aborted)return;
@@ -276,7 +307,7 @@ export function mountPage(container,sdk) {
     }
   }
   async function refresh({ force=false }={}) {
-    if (sdk.signal.aborted || tab==="hooks" || (loading&&!force)) return;
+    if (sdk.signal.aborted || tab==="hooks" || (loading&&!force) || tab==="rules"&&approvalBusy) return;
     const current=++requestVersion, view=tab;
     loading=true;
     try{
@@ -287,8 +318,10 @@ export function mountPage(container,sdk) {
       } else {
         const [next,approval]=await Promise.all([request(sdk,"preferences"),request(sdk,"weixin-approvals").catch(()=>undefined)]);
         if(current!==requestVersion||sdk.signal.aborted)return;
-        const unchanged=preferences&&JSON.stringify(preferences.channels)===JSON.stringify(next.channels)&&JSON.stringify(approvalStatus)===JSON.stringify(approval);
-        approvalStatus=approval;
+        const unchanged=preferences&&JSON.stringify(preferences.channels)===JSON.stringify(next.channels)&&
+          JSON.stringify(approvalStatus)===JSON.stringify(approval)&&!approvalReadFailed;
+        approvalReadFailed=!approval;
+        if(approval)approvalStatus=approval;
         preferences=next;
         draft??={ ...structuredClone(next.settings), quietZone: next.settings.quietZone ?? (next.settings.quietStart && next.settings.quietEnd ? "UTC" : localZone) };
         if(unchanged&&!force&&!error)return;
@@ -320,10 +353,10 @@ export function mountPage(container,sdk) {
     else if("retry" in action)void refresh({force:true});
     else if(("weixinEnable" in action||"weixinDisable" in action)&&!approvalBusy) {
       const enabled="weixinEnable" in action, channelId=root.querySelector("[data-weixin-channel]")?.value;
-      approvalBusy=true;render();
+      requestVersion++;loading=false;approvalBusy=true;approvalError="";render();
       void request(sdk,"weixin-approvals","PUT",{enabled,channelId})
-        .then(result=>{approvalStatus=result;return refresh({force:true});})
-        .catch(()=>{error="failure";}).finally(()=>{approvalBusy=false;render();});
+        .then(result=>{approvalStatus=result;approvalChannel=result.channelId??channelId;approvalReadFailed=false;})
+        .catch(()=>{approvalError="weixinUpdateFailure";}).finally(()=>{approvalBusy=false;if(tab==="rules")render();});
     }
     else if("test" in action)void mutate(node,"test","POST",{});
     else if("readAll" in action)void mutate(node,"read-all","POST",{});
@@ -364,6 +397,7 @@ export function mountPage(container,sdk) {
   root.oninput=editDraft;
   root.onchange=event=>{
     const {name,value}=event.target;
+    if(event.target.matches("[data-weixin-channel]"))approvalChannel=value;
     if(tab==="rules"){editDraft(event);return;}
     if(name==="category")category=value;
     else if(name==="level")level=value;
