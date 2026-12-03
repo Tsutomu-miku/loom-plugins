@@ -170,11 +170,16 @@ test("a locked history database leaves the event loop available and persists aft
 
 test("default RAID alerts only track data arrays and the disks action reports the current snapshot", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
-  const routes = new Map(), actions = new Map(), kv = new Map(), notices = [];
+  const routes = new Map(), actions = new Map(), kv = new Map(), notices = [], events = [];
   let start, stop, ts = 250000, healthy = true;
   const nasDisk = { name: "sda", media: "hdd", sizeBytes: 4000000000000 };
   apply({ kv, dataDir: "/unused", summaries: { async collect() { return []; } },
-    getService: () => ({ async send(notice) { notices.push(notice); return { ok: true }; } }),
+    events: { async emit(topic, data) { events.push({ topic, data }); } },
+    getService: name => name === "notify" ? { async send(notice) { notices.push(notice); return { ok: true }; } }
+      : name === "host-diagnostics" ? { async captureSnapshot({ scope } = {}) {
+        const disks = [{ name: "sda", temperatureC: 32 }];
+        return scope === "disks" ? { disks } : { disks, topProcesses: [{ name: "fixture" }] };
+      } } : undefined,
     onActivate(fn) { start = fn; }, onDispose(fn) { stop = fn; },
     registerAction(action) { actions.set(action.id, action); },
     registerRoute(route) { routes.set(route.method + " " + route.path, route.handler); },
@@ -189,7 +194,7 @@ test("default RAID alerts only track data arrays and the disks action reports th
   } } });
   async function tick(milliseconds) {
     t.mock.timers.tick(milliseconds);
-    await Promise.resolve();
+    await new Promise(setImmediate);
   }
   start();
   try {
@@ -204,11 +209,14 @@ test("default RAID alerts only track data arrays and the disks action reports th
     assert.equal(notices[0].level, "error");
     assert.equal(notices[0].groupKey, "nas-dashboard:raid:md0");
     assert.match(notices[0].body, /3\/4 \[UUU_\]/);
+    assert.equal(notices[0].context.topProcesses[0].name, "fixture");
+    assert.equal(events[0].topic, "nas.alert.triggered");
+    assert.deepEqual(events[0].data.context, notices[0].context);
     assert.equal((await routes.get("GET /status")({})).body.raidDegraded, true);
     const action = actions.get("disks");
     assert.equal(action.risk, "read");
     const result = action.handler().data;
-    assert.deepEqual(result.disks, [nasDisk]);
+    assert.deepEqual(result.disks, [{ ...nasDisk, temperatureC: 32 }]);
     assert.equal(result.summary.dataArraysHealthy, 0);
     assert.equal(result.summary.totalIops, 3);
     ts += 10000; await tick(10000);
