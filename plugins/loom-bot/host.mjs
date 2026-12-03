@@ -15,6 +15,8 @@ const approvalsHelp = "/approvals · /approve · /reject";
 const safeCode = (value, fallback) => typeof value === "string" && /^[a-z][a-z0-9_]{1,70}$/.test(value) ? value : fallback;
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const idList = value => Array.isArray(value) ? [...new Set(value.filter(id => typeof id === "string" && /^[\w:@.+-]{1,160}$/.test(id)))].slice(0, 100) : [];
+const actionFqn = /^[a-z][a-z0-9-]{1,48}\.[a-z][a-z0-9_-]{1,48}$/;
+const approvalRunId = /^run_[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const scrub = value => String(value ?? "").replace(/\bloom_mcp_[a-f0-9]{64}\b/g, "[REDACTED]");
 const trimmed = (value, limit) => typeof value === "string" ? scrub(value).trim().slice(0, limit) : "";
 const iso = () => new Date().toISOString();
@@ -110,6 +112,7 @@ export function installBot(ctx) {
     return {
       engine, model: savedModel ?? (typeof legacyModel === "string" ? legacyModel : ""), locale: locales(saved.locale),
       autoRemember: saved.autoRemember ?? true, mcpAllowWrite: saved.mcpAllowWrite ?? ctx.config?.mcpAllowWrite ?? true,
+      autoApproveActions: idList(saved.autoApproveActions).filter(id => actionFqn.test(id)),
       soul: saved.soul === defaultSoul("en") ? "" : saved.soul ?? "", enabledChannels: saved.enabledChannels ?? [], allowedSenders: saved.allowedSenders ?? [],
       allowDefault: saved.allowDefault ?? [],
     };
@@ -151,6 +154,17 @@ export function installBot(ctx) {
     for (const key of ["enabledChannels", "allowedSenders", "allowDefault"]) {
       if (Array.isArray(input?.[key])) next[key] = idList(input[key]);
     }
+    if (Object.hasOwn(input ?? {}, "autoApproveActions")) {
+      const selected = input.autoApproveActions;
+      if (!Array.isArray(selected) || selected.length > 100 ||
+        selected.some(fqn => typeof fqn !== "string" || !actionFqn.test(fqn))) throw new BotError("invalid_auto_approvals");
+      if (selected.length) {
+        const available = (await capabilityCatalog(next)).flatMap(tool => tool.actions);
+        const confirmable = new Set(available.filter(action => action.risk === "confirm").map(action => action.fqn));
+        if (selected.some(fqn => !confirmable.has(fqn))) throw new BotError("invalid_auto_approvals");
+      }
+      next.autoApproveActions = [...new Set(selected)];
+    }
     ctx.kv.set("settings", next);
     const updatedSessions = applyToExisting === "none" ? 0 : chat().resetOverrides(applyToExisting);
     return { settings: next, updatedSessions };
@@ -168,11 +182,21 @@ export function installBot(ctx) {
     const config = settings();
     return { sessions: chat().list().map(session => publicSession(session, config)), defaults: { engine: config.engine, model: config.model } };
   }
+  function approvalSnapshot(messages) {
+    const runIds = [...new Set(messages.flatMap(message => pendingApprovals(message.tools).map(tool => tool.runId)))];
+    const approvalCodes = runIds.length ? weixinApprovals()?.activeCodes?.(runIds) : undefined;
+    const approvalStates = {};
+    for (const id of runIds) {
+      try {
+        const run = ctx.runs?.get(id);
+        if (run) approvalStates[id] = { status: run.status, summary: trimmed(run.result?.summary, 240) || undefined };
+      } catch { /* History can outlive a run or its read scope. */ }
+    }
+    return { approvalStates, approvalCodes: approvalCodes ?? {} };
+  }
   function readThread(session) {
     const messages = chat().messages(session.id);
-    const runIds = messages.flatMap(message => pendingApprovals(message.tools).map(tool => tool.runId));
-    const approvalCodes = runIds.length ? weixinApprovals()?.activeCodes?.(runIds) : undefined;
-    return { session, messages, busy: queues.has(session.id), ...(approvalCodes && { approvalCodes }) };
+    return { session, messages, busy: queues.has(session.id), ...approvalSnapshot(messages) };
   }
   function sessionsPage({ query }) {
     const data = listedSessions();
@@ -261,6 +285,13 @@ export function installBot(ctx) {
       return await response.json();
     } finally { bridge.dispose(); }
   }
+  async function capabilityCatalog(config) {
+    return (await catalog(config)).map(tool => ({
+      id: tool.id, name: tool.name, count: tool.actions.length,
+      actions: tool.actions.map(action => ({ fqn: action.fqn ?? tool.id + "." + action.id,
+        name: action.name ?? action.id, risk: action.risk, description: action.description ?? "" })),
+    }));
+  }
 
   async function command(session, user, config) {
     const [key, ...values] = user.content.split(/\s+/);
@@ -326,7 +357,7 @@ export function installBot(ctx) {
       "Never claim an action succeeded unless its result confirms it. Do not attempt to bypass approvals.",
     ];
     if (inbound?.platform === "weixin") instructions.push(weixinApprovals()?.enabledFor?.(inbound)
-      ? "Weixin approval is enabled for this chat. The user can send /approvals to list pending actions, then use /approve <batch code> or /reject <batch code>."
+      ? "Loom automatically sends a separate Weixin approval notification with copyable /approve and /reject commands when an action needs approval. In your reply, briefly describe what is waiting for confirmation in Chinese. Do not direct the user to the queue or suggest sending /approvals for new requests."
       : "Weixin approval is disabled for this chat. Direct the user to the Loom approval queue. The admin can enable Weixin approval in Notification Center.");
     const service = memory();
     let previous = "", recalled = "";
@@ -425,7 +456,9 @@ export function installBot(ctx) {
             session.last_model = usedModel;
             chat().update(session);
           }
-          const bridge = registered.supportsMcp ? ctx.createMcpBridge({ allowWrite: config.mcpAllowWrite }) : undefined;
+          const bridge = registered.supportsMcp ? ctx.createMcpBridge({
+            allowWrite: config.mcpAllowWrite, autoApproveActions: config.autoApproveActions,
+          }) : undefined;
           try {
             outcome = await ctx.engines.run(registered.id, {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
@@ -448,9 +481,9 @@ export function installBot(ctx) {
           tools = await approvalLabels(tools, config);
           approvals = pendingApprovals(tools);
           result = approvalText(result);
-          if (!result && !inbound) result = localized(session.locale, "请确认下方的待审批操作。", "Review the pending actions below.");
-          if (inbound?.platform === "weixin") footer = approvalFooter(approvals, inbound);
-          else if (inbound) footer = localized(session.locale, "请在 Loom「审批队列」确认待审批操作。",
+          if (!result) result = localized(session.locale, "已提交待确认的操作。", "The actions are waiting for approval.");
+          if (inbound && !weixinApprovals()?.enabledFor?.(inbound))
+            footer = localized(session.locale, "请在 Loom「审批队列」确认待审批操作。",
             "Review pending actions in the Loom approval queue.");
         }
         const idleExpired = idle.signal.aborted && signal.reason === idle.signal.reason;
@@ -475,7 +508,7 @@ export function installBot(ctx) {
   }
 
   function pendingApprovals(tools) {
-    return [...new Map(tools.filter(tool => tool.status === "pending_approval" && typeof tool.runId === "string")
+    return [...new Map(tools.filter(tool => tool.status === "pending_approval" && typeof tool.runId === "string" && approvalRunId.test(tool.runId))
       .map(tool => [tool.runId, tool])).values()];
   }
 
@@ -486,26 +519,6 @@ export function installBot(ctx) {
       return tools.map(tool => tool.status === "pending_approval" && names.has(tool.action) ?
         { ...tool, actionLabel: names.get(tool.action) } : tool);
     } catch { return tools; }
-  }
-
-  function approvalFooter(approvals, inbound) {
-    const service = weixinApprovals();
-    const summary = count => "【待审批 · " + count + " 项】";
-    const web = "请打开 Loom「审批队列」确认。";
-    if (!service?.enabledFor?.(inbound))
-      return summary(approvals.length) + "当前未开启微信快捷审批。" + web +
-        "在「通知中心 → 路由与规则 → 微信快捷审批」开启后，可发送 /approvals 查看。";
-    const claim = service.claimForRuns(approvals.map(item => item.runId), inbound);
-    const sections = claim.batches.map(service.formatBatch);
-    if (sections.join("\n\n").length > 3800) {
-      // Preserve both commands for each batch when a long list exceeds the reply budget.
-      sections.length = 0;
-      sections.push(summary(approvals.length) + "本轮分为 " + claim.batches.length + " 个批次，发送 /approvals 可查看完整编号清单。",
-        ...claim.batches.map(batch => service.formatCommands(batch.code)));
-    }
-    const remaining = approvals.length - claim.covered.length;
-    if (remaining > 0) sections.push(summary(remaining) + web);
-    return sections.join("\n\n");
   }
 
   function create(title, config, message) {
@@ -606,6 +619,7 @@ export function installBot(ctx) {
       catch { throw new BotError("engine_models_unavailable", 502); }
     }],
     ["GET", "/sessions/:id", ({ params }) => readThread(publicSession(sessionFor(params.id)))],
+    ["GET", "/sessions/:id/approval-states", ({ params }) => approvalSnapshot(chat().messages(sessionFor(params.id).id))],
     ["DELETE", "/sessions/:id", ({ params }) => {
       const session = sessionFor(params.id);
       if (queues.has(session.id)) throw new BotError("session_busy", 409);
@@ -627,7 +641,7 @@ export function installBot(ctx) {
       }));
       let capabilities = [], catalogError;
       try {
-        capabilities = (await catalog(config)).map(tool => ({ id: tool.id, name: tool.name, count: tool.actions.length }));
+        capabilities = await capabilityCatalog(config);
       } catch { catalogError = "catalog_unavailable"; }
       return { settings: config, defaultSoul: { en: defaultSoul("en"), "zh-CN": defaultSoul("zh-CN") },
         engines: ctx.engines.list(), channels, capabilities, catalogError, weixinApprovals: weixinApprovals()?.status() };

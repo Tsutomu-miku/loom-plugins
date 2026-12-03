@@ -61,11 +61,11 @@ export function apply(ctx) {
       (input, trigger) => briefRun(workflows.start(input.workflowId, input.inputs ?? {}, {
         trigger: trigger === "schedule" ? "schedule" : "agent",
       }))],
-    ["save", "保存工作流草稿", "confirm",
+    ["save", "保存工作流草稿", "write",
       schema({ workflowId: id, expectedRevision: str, definition: definitionSchema }, ["definition"]),
       input => {
         const row = workflows.save(input.definition, input.workflowId, input.expectedRevision);
-        return { id: row.id, revision: row.revision, enabled: row.enabled };
+        return { id: row.id, workflowId: row.id, revision: row.revision, enabled: row.enabled };
       }],
   ];
   for (const [id, name, risk, input_schema, handle] of actions) ctx.registerAction({
