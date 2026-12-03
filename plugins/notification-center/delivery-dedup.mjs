@@ -31,7 +31,7 @@ export function deliveryDedup(kv, now) {
       }
     }
   }
-  function claim(notice, channels, cooldown) {
+  function claim(notice, channels, cooldown, lease = Math.max(sendingLease, cooldown * 1000)) {
     if (!notice.dedupKey || !cooldown || !channels.length) return { channels, skipped: [] };
     const at = now(), active = reservations(at), claimed = [], skipped = [];
     for (const channel of channels) {
@@ -41,18 +41,34 @@ export function deliveryDedup(kv, now) {
         skipped.push(channel);
         continue;
       }
-      const record = { id: notice.id, until: at + Math.max(sendingLease, cooldown * 1000) };
+      const record = { id: notice.id, until: at + lease };
       kv.set(key, record);
       active.set(key, record);
       claimed.push(channel);
     }
     return { channels: claimed, skipped };
   }
-  function delivered(notice, channel, cooldown) {
+  function delivered(notice, channel, cooldown, entries, settled = notice) {
     if (!notice.dedupKey || !cooldown) return;
     const key = keyFor(notice.dedupKey, channel);
-    if (kv.get(key)?.id === notice.id)
-      kv.set(key, { id: notice.id, until: now() + cooldown * 1000 });
+    if (kv.get(key)?.id !== notice.id) return;
+    const target = keyFor(settled.dedupKey, channel);
+    kv.set(target, { id: settled.id, until: now() + cooldown * 1000, ...(entries && { channel, entries }) });
+    if (target !== key) kv.delete(key);
   }
-  return { claim, delivered, migrate };
+  function release(notice, channel) {
+    const key = keyFor(notice.dedupKey, channel);
+    if (kv.get(key)?.id === notice.id) kv.delete(key);
+  }
+  function settledEntries() {
+    const sent = new Map();
+    const at = now();
+    for (const { value } of kv.list(prefix)) if (value.until > at && value.entries) {
+      const entries = sent.get(value.channel) ?? new Set();
+      for (const id of value.entries) entries.add(id);
+      sent.set(value.channel, entries);
+    }
+    return sent;
+  }
+  return { claim, delivered, migrate, release, settledEntries };
 }

@@ -4,5 +4,7 @@
   "工作台": "Workspace",
   "网页收件箱、顶栏未读提醒与分类路由。": "Web inbox, unread notifications, and category routing.",
   "发送通知": "Send notification",
-  "读取通知": "List notifications"
+  "读取通知": "List notifications",
+  "发送通知汇总": "Send notification digest",
+  "预览或投递尚未发送的渠道汇总": "Preview or deliver queued channel digests"
 }

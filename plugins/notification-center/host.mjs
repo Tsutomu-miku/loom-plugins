@@ -3,9 +3,12 @@ import { installWeixinApprovals } from "./weixin-approvals.mjs";
 import { installWebhooks } from "./webhooks.mjs";
 import { noticeContext } from "./context.mjs";
 import { deliveryDedup } from "./delivery-dedup.mjs";
+import { addMute, triageNotice } from "./triage.mjs";
+import { createDigest } from "./digest.mjs";
+import { digestSchedule } from "./digest-schedule.mjs";
 
 const defaults = {
-  runFailed: true, approvalRequested: true, desktop: false, quietStart: "", quietEnd: "", cooldown: 60, rules: [],
+  runFailed: true, approvalRequested: true, desktop: false, quietStart: "", quietEnd: "", cooldown: 60, rules: [], mutes: [],
 };
 const levels = ["info", "warn", "error"];
 const entryPrefix = "notice:";
@@ -39,7 +42,7 @@ export function messageCategory(message) {
 export function groupNotices(notices) {
   const groups = [], latest = new Map();
   for (const notice of notices) {
-    const key = notice.groupKey && JSON.stringify([notice.category, notice.groupKey]);
+    const key = notice.groupKey && JSON.stringify([notice.triage, notice.category, notice.groupKey]);
     const previous = key && latest.get(key);
     if (previous && previous.newest.createdAt - notice.createdAt <= groupWindow) {
       previous.items.push(notice);
@@ -73,23 +76,30 @@ function parseSettings(input) {
   values.cooldown = input.cooldown;
   values.rules = input.rules.map(rule => {
     if (!isObject(rule) || (rule.category !== "*" && !validCategory(rule.category)) || !levels.includes(rule.minimum) ||
-      !Array.isArray(rule.channels) || rule.channels.length > 90 || !rule.channels.every(validChannel)) throw new Error("invalid_rules");
-    return { category: rule.category, minimum: rule.minimum, channels: [...new Set(rule.channels)] };
+      !Array.isArray(rule.channels) || rule.channels.length > 90 || !rule.channels.every(validChannel) ||
+      (rule.mode !== undefined && !["instant", "digest"].includes(rule.mode))) throw new Error("invalid_rules");
+    return { category: rule.category, minimum: rule.minimum, channels: [...new Set(rule.channels)],
+      ...(rule.mode && { mode: rule.mode }) };
   });
   return values;
 }
 
-export function installNotificationCenter(ctx, now = Date.now) {
+export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
   const weixinApprovals = installWeixinApprovals(ctx, now);
   const settings = () => ({ ...defaults, ...ctx.kv.get("settings") });
   const rows = () => ctx.kv.list(entryPrefix).reverse();
   const keyOf = notice => entryPrefix + notice.key;
   const info = () => rows().map(({ value }) => value);
-  const unreadOnly = () => info().filter(item => item.status === "unread");
+  const withTriage = () => {
+    const { mutes } = settings();
+    return info().map(row => ({ ...row, ...triageNotice(row, mutes) }));
+  };
+  const unreadOnly = (items = withTriage()) => items.filter(item => item.status === "unread" && item.triage !== "noise");
+  const setMutes = mutes => ctx.kv.set("settings", { ...settings(), mutes });
   ctx.registerSummary?.({ id: "inbox", order: 20, collect({ locale }) {
     const en = locale === "en";
     const at = now(), today = new Date(at).setHours(0, 0, 0, 0);
-    const notices = info(), unread = notices.filter(item => item.status === "unread");
+    const notices = withTriage(), unread = unreadOnly(notices);
     return { title: en ? "Notification center" : "通知中心", route: "/p/notification-center",
       status: unread.length ? "info" : "ok", updatedAt: new Date(at).toISOString(),
       metrics: [{ label: en ? "Unread" : "未读", value: String(unread.length) },
@@ -98,17 +108,19 @@ export function installNotificationCenter(ctx, now = Date.now) {
     };
   } });
   const dedup = deliveryDedup(ctx.kv, now);
+  const digest = createDigest(ctx, settings, dedup, now, digestOptions);
+  const schedule = digestSchedule(ctx);
   let closed = false;
   ctx.onDispose(() => { closed = true; });
 
   function snapshot(filter = {}) {
-    const all = info();
+    const all = withTriage();
     const view = filter.status ?? "unread";
     const matching = all.filter(item =>
       (view === "all" ? item.status !== "archived" : item.status === view) &&
       (!filter.category || item.category === filter.category) &&
       (!filter.level || item.level === filter.level));
-    return { unread: all.filter(item => item.status === "unread").length,
+    return { unread: unreadOnly(all).length,
       categories: [...new Set([...categories, ...hooks.categories(), ...all.map(item => item.category)])],
       groups: groupNotices(matching),
     };
@@ -126,22 +138,34 @@ export function installNotificationCenter(ctx, now = Date.now) {
     const createdAt = now(), id = randomUUID();
     const context = noticeContext(input.context);
     const row = { id, key: String(createdAt).padStart(13, "0") + ":" + id, title: input.title.trim(), body: input.body,
-      category: messageCategory(input), level: input.level ?? "info", source: input.source || input.topic,
+      category: messageCategory(input), level: input.level ?? "info", topic: input.topic, source: input.source || input.topic,
       url: input.url, groupKey: input.groupKey, dedupKey: input.dedupKey, status: "unread", createdAt, deliveries: [],
       ...(context && { context }),
     };
     const policy = settings();
-    const configured = ctx.channels.list().filter(item => item.capabilities.send);
-    const selected = new Set(input.channels ?? policy.rules
-      .filter(rule => (rule.category === "*" || rule.category === row.category) &&
-        levels.indexOf(row.level) >= levels.indexOf(rule.minimum)).flatMap(rule => rule.channels));
-    if ((row.level !== "error" && quiet(policy, new Date(createdAt))) ||
-        (policy.legacyBoardMuted && input.topic?.startsWith("task.") && !input.channels)) selected.clear();
+    const requested = input.channels && new Set(input.channels);
+    const rules = policy.rules.filter(rule => (rule.category === "*" || rule.category === row.category) &&
+      levels.indexOf(row.level) >= levels.indexOf(rule.minimum));
+    const silence = row.level !== "error" && quiet(policy, new Date(createdAt));
+    const legacyMute = policy.legacyBoardMuted && input.topic?.startsWith("task.") && !requested;
+    const instant = [], deferred = [];
+    if (triageNotice(row, policy.mutes).triage !== "noise" && !legacyMute) {
+      for (const channel of ctx.channels.list()) {
+        if (!channel.capabilities.send || (skipWeixin && channel.platform === "weixin")) continue;
+        const matched = rules.filter(rule => rule.channels.includes(channel.id));
+        if (requested ? !requested.has(channel.id) : !matched.length) continue;
+        if (!requested && row.level !== "error" && matched.every(rule => rule.mode === "digest")) deferred.push(channel);
+        else if (!silence) instant.push(channel);
+      }
+    }
 
-    const { channels: outgoing, skipped } = dedup.claim(row, configured.filter(channel =>
-      selected.has(channel.id) && !(skipWeixin && channel.platform === "weixin")), policy.cooldown);
+    const { channels: outgoing, skipped } = dedup.claim(row, instant, policy.cooldown);
     const receiptFor = channel => ({ channelId: channel.id, type: channel.platform, name: channel.name });
-    const capacity = skipped.map(channel => ({ ...receiptFor(channel), ok: false, error: "delivery_dedup_capacity" }));
+    const queued = digest.enqueue(row, deferred);
+    const capacity = [
+      ...skipped.map(channel => ({ ...receiptFor(channel), ok: false, error: "delivery_dedup_capacity" })),
+      ...(queued ? [] : deferred.map(channel => ({ ...receiptFor(channel), ok: false, error: "digest_queue_capacity" }))),
+    ];
     row.deliveries = [...capacity, ...outgoing.map(channel => ({ ...receiptFor(channel), pending: true }))];
     ctx.kv.set(keyOf(row), row);
     for (const { key } of rows().slice(maxItems)) ctx.kv.delete(key);
@@ -164,7 +188,8 @@ export function installNotificationCenter(ctx, now = Date.now) {
       }
       return receipt;
     }));
-    return { ok: !capacity.length && delivered.every(item => item.ok), delivered: [...delivered, ...capacity], id };
+    return { ok: !capacity.length && delivered.every(item => item.ok), delivered: [...delivered, ...capacity], id,
+      ...(queued && deferred.length && { deferred: deferred.map(channel => channel.id) }) };
   }
 
   const hooks = installWebhooks(ctx, { now, notify, allowedUrl, validCategory });
@@ -181,8 +206,11 @@ export function installNotificationCenter(ctx, now = Date.now) {
     ctx.registerRoute({ method, path, async handler(request) {
       try { return { body: await handler(request) }; }
       catch (error) {
-        const message = /^(?:invalid_[a-z]+|notice_not_found)$/.test(error.message) ? error.message : "notification_operation_failed";
-        return { status: message === "notice_not_found" ? 404 : message.startsWith("invalid_") ? 422 : 500, body: { error: message } };
+        const message = /^(?:invalid_[a-z]+|notice_not_found|scheduler_unavailable|schedule_busy)$/.test(error.message)
+          ? error.message : "notification_operation_failed";
+        const status = { notice_not_found: 404, scheduler_unavailable: 503, schedule_busy: 409 }[message] ??
+          (message.startsWith("invalid_") ? 422 : 500);
+        return { status, body: { error: message } };
       }
     } });
   }
@@ -206,7 +234,8 @@ export function installNotificationCenter(ctx, now = Date.now) {
     ctx.events.on(event, ({ source, payload }) => {
       if (source !== "core") return;
       const approval = event === "core.approval.requested";
-      const reserved = approval && weixinApprovals.prepare(payload);
+      const muted = triageNotice({ title, category, level, topic: event, source: "Loom" }, settings().mutes).triage === "noise";
+      const reserved = approval && !muted && weixinApprovals.prepare(payload);
       if (!settings()[flag] || /^(notification-center|channels|channel-[^.]+)\./.test(String(payload.action))) return;
       const href = !approval && /^run_[a-f0-9-]{36}$/.test(payload.run_id) ? "/runs/" + payload.run_id : url;
       const context = approval ? undefined : { runId: payload.run_id, action: payload.action,
@@ -220,19 +249,45 @@ export function installNotificationCenter(ctx, now = Date.now) {
   route("GET", "/inbox", ({ query }) => snapshot(query));
   route("GET", "/unread", () => {
     const unread = unreadOnly();
-    return { count: unread.length, items: unread.slice(0, 5), desktop: settings().desktop };
+    const action = unread.filter(item => item.triage === "action");
+    const fyi = unread.filter(item => item.triage === "fyi");
+    return { count: unread.length, needsAction: action.length, critical: action.some(item => item.level === "error"),
+      items: [...action, ...fyi].slice(0, 5), desktop: settings().desktop };
   });
   route("PATCH", "/inbox/:id", ({ params, body }) => {
     if (!["read","archived"].includes(body?.status)) throw new Error("invalid_status");
     if (!state(params.id, body.status)) throw new Error("notice_not_found");
     return { ok: true };
   });
-  route("POST", "/read-all", () => {
-    for (const { key, value } of rows()) if (value.status === "unread") {
+  route("POST", "/read-all", ({ body }) => {
+    if (body?.triage !== undefined && body.triage !== "fyi") throw new Error("invalid_status");
+    const { mutes } = settings();
+    for (const { key, value } of rows()) if (value.status === "unread" &&
+        (!body?.triage || triageNotice(value, mutes).triage === body.triage)) {
       value.status = "read";
       ctx.kv.set(key,value);
     }
     return { ok: true };
+  });
+  route("POST", "/inbox/:id/mute", ({ params }) => {
+    const row = info().find(item => item.id === params.id);
+    if (!row) throw new Error("notice_not_found");
+    setMutes(addMute(settings().mutes, { ...(row.source && { source: row.source }), category: row.category }));
+    return { ok: true };
+  });
+  route("POST", "/mutes", ({ body }) => {
+    setMutes(addMute(settings().mutes, body));
+    return { ok: true };
+  });
+  route("DELETE", "/mutes/:id", ({ params }) => {
+    setMutes(settings().mutes.filter(rule => rule.id !== params.id));
+    return { ok: true };
+  });
+  route("GET", "/digest/schedule", schedule.status);
+  route("PUT", "/digest/schedule", ({ body }) => schedule.save(body));
+  route("POST", "/digest", ({ body, signal }) => {
+    if (!isObject(body)) throw new Error("invalid_digest");
+    return digest.send(body, signal);
   });
   // The sample action is confined to the web inbox, including when delivery rules are configured.
   route("POST", "/test", () => notify({ title: "Loom 测试通知", body: "网页收件箱与顶栏铃铛已就绪。",
@@ -240,6 +295,7 @@ export function installNotificationCenter(ctx, now = Date.now) {
   route("GET", "/preferences", () => ({ settings: settings(), channels: ctx.channels.list(), categories: snapshot().categories }));
   route("PUT", "/preferences", ({ body }) => {
     const updated = parseSettings(body);
+    updated.mutes = settings().mutes;
     if (settings().legacyBoardMuted) updated.legacyBoardMuted = true;
     ctx.kv.set("settings", updated);
     return { ok: true };
@@ -258,6 +314,21 @@ export function installNotificationCenter(ctx, now = Date.now) {
         const data = await notify(input);
         return { ok: data.ok, summary: data.ok ? "notification_saved" : "notification_saved_delivery_failed", data };
       } catch { return { ok: false, summary: "invalid_message" }; }
+    },
+  });
+  ctx.registerAction({
+    id: "send_digest", name: "发送通知汇总", description: "预览或投递尚未发送的渠道汇总", risk: "write",
+    supports_dry_run: true, timeout_seconds: 60,
+    input_schema: { type: "object", additionalProperties: false, properties: {
+      hours: { type: "integer", minimum: 1, maximum: 168, default: 24 },
+      channels: { type: "array", maxItems: 90, items: { type: "string", maxLength: 65 } },
+      dryRun: { type: "boolean" }, useAi: { type: "boolean" },
+    } },
+    async handler({ input, dry_run }, { signal } = {}) {
+      try {
+        const data = await digest.send({ ...input, dryRun: Boolean(dry_run || input.dryRun) }, signal);
+        return { ok: data.ok, summary: data.ok ? "notification_digest" : "digest_delivery_failed", data };
+      } catch { return { ok: false, summary: "invalid_digest" }; }
     },
   });
   ctx.registerAction({

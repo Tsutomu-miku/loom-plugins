@@ -1,7 +1,9 @@
 import { mountWebhooks } from "./webhooks.js";
 import { openInvestigation, snapshotMarkup } from "./snapshot.js";
+import { digestMarkup, muteMarkup, triageCopy } from "./triage-settings.js";
 
 const copy = {
+  ...triageCopy,
   title:["通知中心","Notification center"], inbox:["收件箱","Inbox"], rules:["路由与规则","Routing and rules"],
   bell:["通知","Notifications"], unread:["未读","Unread"], all:["全部","All"], archived:["已归档","Archived"],
   read:["标为已读","Mark read"], readAll:["全部标为已读","Mark all read"], archive:["归档","Archive"],
@@ -109,14 +111,19 @@ export function mountBell(container,sdk) {
   const panel=wrapper.querySelector(".nc-bell-panel");
   let data, expanded=false, failed=false, cursor=Date.now(), loaded=false, busy=false;
   const seen=new Set();
+  function renderCount() {
+    count.hidden=!data?.count;
+    count.textContent=data?.count > 99 ? "99+" : data?.count ?? "";
+    count.classList.toggle("is-critical",Boolean(data?.critical));
+  }
   function render() {
     trigger.setAttribute("aria-label",t("bell") + (data?.count ? " ("+data.count+")" : ""));
     trigger.setAttribute("aria-expanded",String(expanded));
-    count.hidden=!data?.count;
-    count.textContent=data?.count > 99 ? "99+" : data?.count ?? "";
+    renderCount();
     panel.hidden=!expanded;
     if (!expanded) return;
     panel.innerHTML=`<div class="lm-card-head"><h2>${escape(t("bell"))}</h2>
+      ${data?badge(t("action")+" · "+(data.needsAction??0),data.critical?"is-danger":data.needsAction?"is-warn":""):""}
       ${data?.count?button(t("readAll"),"data-read-all","lm-btn-ghost lm-btn-sm"):""}</div>
       ${data?.items?.map(item=>`<article class="lm-row"><div class="lm-row-main">
       ${uri(item.url)?button(item.title,`data-source="${escape(item.id)}"`,"lm-btn-ghost nc-bell-entry"):`<strong>${escape(item.title)}</strong>`}
@@ -146,10 +153,7 @@ export function mountBell(container,sdk) {
       const focused=panel.contains(document.activeElement);
       data=next;
       if(!focused || !expanded || !panel.childElementCount) render();
-      else {
-        count.hidden=!data.count;
-        count.textContent=data.count>99?"99+":data.count;
-      }
+      else renderCount();
     } catch { if(!sdk.signal.aborted){failed=true;render();} }
     finally { busy=false; }
   }
@@ -190,7 +194,8 @@ export function mountPage(container,sdk) {
   let tab=globalThis.location?.search && new URLSearchParams(location.search).get("tab")==="rules"?"rules":"inbox";
   let state="unread", category="", level="", inbox, preferences, draft, error="", loading=false, requestVersion=0;
   let approvalStatus, approvalChannel, approvalError="", approvalReadFailed=false, approvalBusy=false;
-  let disposeHooks;
+  let disposeHooks, showMuted=false;
+  const digestState={useAi:false};
   const expanded=new Set();
   const expandedSnapshots=new Set();
   const channels=()=>preferences?.channels.filter(channel=>channel.capabilities.send)??[];
@@ -216,7 +221,10 @@ export function mountPage(container,sdk) {
       </div><div class="lm-actions">
       ${canInvestigate?button(t("investigate"),"data-investigate","lm-btn-ghost lm-btn-sm"):""}
       ${uri(item.url)?button(t("open"),"data-open","lm-btn-ghost lm-btn-sm"):""}
-      ${item.status==="unread"?button(t("read"),"data-read","lm-btn-sm"):""}
+      ${item.status==="unread"?button(t(item.triage==="action"?"handled":"read"),"data-read","lm-btn-sm"):""}
+      ${item.triage!=="noise"?button(t("muteSimilar"),"data-mute","lm-btn-ghost lm-btn-sm"):
+        item.muteIds?.length===1?button(t("unmute"),`data-unmute="${escape(item.muteIds[0])}"`,"lm-btn-ghost lm-btn-sm"):
+          button(t("manageMutes"),"data-mute-settings","lm-btn-ghost lm-btn-sm")}
       ${item.status!=="archived"?button(t("archive"),"data-archive","lm-btn-ghost lm-btn-sm"):""}
       </div></article>`;
   }
@@ -229,12 +237,26 @@ export function mountPage(container,sdk) {
       ${select("category","category",["",...(inbox?.categories??[])],category,"all")}
       ${select("level","level",["",...levels],level,"all")}
       </div>
-      ${inbox?.groups.map(group=>group.items.length===1?itemRow(group.newest):
+      ${inbox?.groups.length?["action","fyi","noise"].map(triageMarkup).join(""):
+        `<p class="lm-empty">${escape(t(loading?"load":"empty"))}</p>`}</section>`;
+  }
+  function triageMarkup(triage) {
+    const groups=inbox.groups.filter(group=>(group.newest.triage??"fyi")===triage);
+    if(triage==="noise"&&!groups.length)return "";
+    const total=groups.reduce((sum,group)=>sum+group.items.length,0);
+    const rows=groups.map(group=>group.items.length===1?itemRow(group.newest):
         `<details class="nc-group" data-group="${escape(group.id)}" ${expanded.has(group.id)?"open":""}>
          <summary><strong>${escape(group.newest.title)}</strong>${badge("×"+group.items.length,"is-info")}
          <span class="lm-help">${escape(t(group.newest.category))} · ${escape(stamp(sdk,group.newest.createdAt))}</span></summary>
-         <div>${group.items.map(itemRow).join("")}</div></details>`).join("")||
-      `<p class="lm-empty">${escape(t(loading?"load":"empty"))}</p>`}</section>`;
+         <div>${group.items.map(itemRow).join("")}</div></details>`).join("");
+    if(triage==="noise")return `<details class="nc-triage nc-triage-noise" data-muted ${showMuted?"open":""}>
+      <summary class="nc-triage-heading"><strong>${escape(t("noise"))}</strong>${badge(t("folded")+" "+total)}</summary>
+      <div>${rows}</div></details>`;
+    const canRead=triage==="fyi"&&groups.some(group=>group.items.some(item=>item.status==="unread"));
+    return `<section class="nc-triage nc-triage-${triage}"><header class="nc-triage-heading">
+      <h2>${escape(t(triage))}</h2>${badge(total,triage==="action"&&total?"is-warn":"")}
+      ${canRead?button(t("markFyi"),"data-read-fyi","lm-btn-ghost lm-btn-sm"):""}
+      </header>${rows||`<p class="lm-help">${escape(t("empty"))}</p>`}</section>`;
   }
   function approvalMarkup(){
     const ready=approvalStatus?.channelReady, enabled=approvalStatus?.enabled;
@@ -266,7 +288,9 @@ export function mountPage(container,sdk) {
     </section>`;
   }
   function prefsMarkup(){
-    return `<div class="nc-preferences">${approvalMarkup()}${draft ? rulesMarkup() : `<p class="lm-empty">${escape(t("load"))}</p>`}</div>`;
+    const ui={t,escape,button,check};
+    return `<div class="nc-preferences">${approvalMarkup()}${draft ? rulesMarkup()+digestMarkup(digestState,ui)+
+      muteMarkup(preferences?.settings.mutes??[],ui) : `<p class="lm-empty">${escape(t("load"))}</p>`}</div>`;
   }
   function rulesMarkup(){
     const discovered=channels();
@@ -285,6 +309,7 @@ export function mountPage(container,sdk) {
         return `<div class="lm-row nc-rule" data-rule="${index}">
          ${select("category","rule-category",["*",...new Set([...(preferences?.categories??[]),...(inbox?.categories??[]),...(rule.category==="*"?[]:[rule.category])])],rule.category)}
          ${select("minimum","rule-level",levels,rule.minimum)}
+         ${select("mode","rule-mode",["instant","digest"],rule.mode??"instant")}
          <div class="nc-choose"><span class="lm-label">${escape(t("choose"))}</span><div class="lm-check-row">
          ${choices.map(id=>check(names.get(id)?.name??t("inactive")+" · "+id,rule.channels.includes(id),`data-channel="${escape(id)}"`)).join("")}</div></div>
          ${button(t("remove"),"data-remove-rule","lm-btn-danger lm-btn-sm")}</div>`;
@@ -311,12 +336,14 @@ export function mountPage(container,sdk) {
       ${error?`<p role="alert" class="lm-banner is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
       ${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}`;
     if(tab==="hooks")disposeHooks=mountWebhooks(root.querySelector("[data-hooks]"),sdk,signalChanged);
+    const muted=root.querySelector("[data-muted]");
+    if(muted)muted.ontoggle=()=>{showMuted=muted.open;};
     for(const detail of root.querySelectorAll("[data-group]")) {
       detail.ontoggle=()=>{if(detail.open)expanded.add(detail.dataset.group);else expanded.delete(detail.dataset.group);};
     }
   }
   async function refresh({ force=false }={}) {
-    if (sdk.signal.aborted || tab==="hooks" || (loading&&!force) || tab==="rules"&&approvalBusy) return;
+    if (sdk.signal.aborted || tab==="hooks" || (loading&&!force) || tab==="rules"&&(approvalBusy||digestState.busy)) return;
     const current=++requestVersion, view=tab;
     loading=true;
     try{
@@ -325,10 +352,18 @@ export function mountPage(container,sdk) {
         if(current!==requestVersion||sdk.signal.aborted)return;
         inbox=result;
       } else {
-        const [next,approval]=await Promise.all([request(sdk,"preferences"),request(sdk,"weixin-approvals").catch(()=>undefined)]);
+        const [next,approval,schedule]=await Promise.all([
+          request(sdk,"preferences"),request(sdk,"weixin-approvals").catch(()=>undefined),
+          request(sdk,"digest/schedule").catch(()=>undefined),
+        ]);
         if(current!==requestVersion||sdk.signal.aborted)return;
         const unchanged=preferences&&JSON.stringify(preferences.channels)===JSON.stringify(next.channels)&&
-          JSON.stringify(approvalStatus)===JSON.stringify(approval)&&!approvalReadFailed;
+          JSON.stringify(approvalStatus)===JSON.stringify(approval)&&!approvalReadFailed&&
+          JSON.stringify(preferences.settings.mutes)===JSON.stringify(next.settings.mutes)&&
+          JSON.stringify(digestState.schedule)===JSON.stringify(schedule);
+        if(digestState.schedule?.available!==schedule?.available)digestState.scheduleDraft=undefined;
+        digestState.schedule=schedule;
+        digestState.scheduleDraft??=schedule&&{...schedule};
         approvalReadFailed=!approval;
         if(approval)approvalStatus=approval;
         preferences=next;
@@ -349,6 +384,22 @@ export function mountPage(container,sdk) {
     } catch { error="failure";render(); }
     finally { action.disabled=false; }
   }
+  async function updateDigest(kind, body){
+    if(digestState.busy)return;
+    requestVersion++;loading=false;digestState.busy=true;error="";render();
+    try {
+      if(kind==="schedule"){
+        digestState.schedule=await request(sdk,"digest/schedule","PUT",body);
+        digestState.scheduleDraft={...digestState.schedule};
+        sdk.toast(t("scheduleSaved"));
+      } else {
+        const result=await request(sdk,"digest","POST",{dryRun:kind==="preview",useAi:digestState.useAi});
+        digestState.result={...result,kind};
+        if(kind==="send")signalChanged();
+      }
+    } catch {error="failure";}
+    finally {digestState.busy=false;if(tab==="rules")render();}
+  }
   root.onclick=event=>{
     const node=event.target.closest("button");
     if(!node||node.type==="submit")return;
@@ -367,6 +418,13 @@ export function mountPage(container,sdk) {
         .then(result=>{approvalStatus=result;approvalChannel=result.channelId??channelId;approvalReadFailed=false;})
         .catch(()=>{approvalError="weixinUpdateFailure";}).finally(()=>{approvalBusy=false;if(tab==="rules")render();});
     }
+    else if(action.digest)void updateDigest(action.digest);
+    else if(action.unmute)void mutate(node,"mutes/"+action.unmute,"DELETE");
+    else if("muteSettings" in action){
+      tab="rules";render();
+      void refresh({force:true}).then(()=>root.querySelector(".nc-mute-settings")?.scrollIntoView({block:"start"}));
+    }
+    else if("readFyi" in action)void mutate(node,"read-all","POST",{triage:"fyi"});
     else if("test" in action)void mutate(node,"test","POST",{});
     else if("readAll" in action)void mutate(node,"read-all","POST",{});
     else if("permission" in action&&globalThis.isSecureContext&&globalThis.Notification) {
@@ -381,6 +439,7 @@ export function mountPage(container,sdk) {
       const id=node.closest("[data-notice]")?.dataset.notice;
       const item=inbox?.groups.flatMap(group=>group.items).find(notice=>notice.id===id);
       if(!item)return;
+      if("mute" in action)void mutate(node,"inbox/"+id+"/mute","POST",{});
       if("investigate" in action) {
         try { openInvestigation(item); }
         catch { sdk.toast(t("investigationFailed")); }
@@ -406,6 +465,8 @@ export function mountPage(container,sdk) {
   function editDraft(event){
     const node=event.target;
     if(tab!=="rules"||!draft||!node.matches("input,select"))return;
+    if(node.hasAttribute("data-digest-ai"))digestState.useAi=node.checked;
+    if(node.closest("[data-digest-schedule]"))digestState.scheduleDraft[node.name]=node.type==="checkbox"?node.checked:node.value;
     if(node.dataset.pref)draft[node.dataset.pref]=node.type==="checkbox"?node.checked:node.type==="number"?node.valueAsNumber:node.value;
     if(node.name==="quiet-zone")draft.quietZone=node.value;
     const row=node.closest("[data-rule]");
@@ -413,6 +474,7 @@ export function mountPage(container,sdk) {
     const rule=draft.rules[Number(row.dataset.rule)];
     if(node.name==="rule-category")rule.category=node.value;
     if(node.name==="rule-level")rule.minimum=node.value;
+    if(node.name==="rule-mode")rule.mode=node.value;
     if(node.dataset.channel)rule.channels=node.checked?[...new Set([...rule.channels,node.dataset.channel])]:rule.channels.filter(id=>id!==node.dataset.channel);
   }
   root.oninput=editDraft;
@@ -426,9 +488,21 @@ export function mountPage(container,sdk) {
     void refresh({force:true});
   };
   root.onsubmit=event=>{
-    if(!event.target.hasAttribute("data-settings"))return;
+    const form=event.target;
+    if(form.hasAttribute("data-mute-form")){
+      event.preventDefault();
+      void mutate(form.querySelector("[type=submit]"),"mutes","POST",Object.fromEntries(new FormData(form)));
+      return;
+    }
+    if(form.hasAttribute("data-digest-schedule")){
+      event.preventDefault();
+      const {enabled,time,timezone}=digestState.scheduleDraft;
+      void updateDigest("schedule",{enabled,time,timezone});
+      return;
+    }
+    if(!form.hasAttribute("data-settings"))return;
     event.preventDefault();
-    const submit=event.target.querySelector("[type=submit]");
+    const submit=form.querySelector("[type=submit]");
     submit.disabled=true;
     void request(sdk,"preferences","PUT",draft).then(()=>{
       sdk.toast(t("saved"));error="";return refresh({force:true});
