@@ -56,7 +56,7 @@ async function fixture(t) {
     if (runner) await runner.close();
     await rm(dataDir, { recursive: true, force: true });
   });
-  const open = () => { runner = createWorkflows(ctx, { pollMs: 8 }); runner.activate(); return runner; };
+  const open = options => { runner = createWorkflows(ctx, { pollMs: 8, ...options }); runner.activate(); return runner; };
   const close = async () => { const old = runner; runner = undefined; await old.close(); };
   return { ctx, calls, notices, kv, runs, open, close, actionMap, routes, lifecycle };
 }
@@ -69,6 +69,37 @@ async function waitFor(runner, id, expected) {
   }
   assert.equal(runner.getRun(id).status, expected);
 }
+
+test("webhook events are scoped, redacted, persisted and gated by child action approval", async t => {
+  const { calls, open, close } = await fixture(t);
+  let at = 10_000;
+  let runner = open({ now: () => at });
+  const flow = runner.save(workflow([action("read", "sample.read", { item: "{{inputs.body}}" }),
+    action("confirm", "sample.confirm")], {
+    triggers: [{ type: "webhook", hookId: "hook-1", cooldownSeconds: 10,
+      match: { field: "title", mode: "contains", value: "download" } }],
+  }));
+  assert.throws(() => runner.save(workflow([action("read", "sample.read")],
+    { triggers: [{ type: "event", event: "workflows.started" }] })), /invalid_triggers/);
+  const event = { source: "fixture", type: "notification.webhook.received",
+    payload: { hookId: "hook-2", title: "Download", body: "password=abc", secret: "never copied" } };
+  runner.handleEvent(event);
+  assert.equal(runner.recent(flow.id, 1).length, 0);
+  event.payload.hookId = "hook-1";
+  runner.handleEvent(event);
+  runner.handleEvent(event);
+  const [run] = runner.recent(flow.id, 10);
+  assert.equal(run.trigger, "webhook");
+  await waitFor(runner, run.id, "pending_approval");
+  assert.deepEqual(calls[0].input, { item: "[redacted]" });
+  assert.equal(runner.recent(flow.id, 10).length, 1);
+  await close();
+  runner = open({ now: () => at });
+  assert.equal(runner.get(flow.id).triggers[0].hookId, "hook-1");
+  at += 20_000;
+  runner.handleEvent(event);
+  assert.equal(runner.recent(flow.id, 10).length, 1);
+});
 
 test("typed templates, projections, conditions, and bounded redaction", () => {
   const scope = { inputs: { port: 8443 }, steps: { x: { data: { rows: [{ state: "ok" }, { state: "warn" }] } } } };

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { compare, contract, definition, fail, inputsFor, interpolate, object, outputData, redact, risksFor, stepPreview, WorkflowError } from "./model.mjs";
 import { openStore } from "./store.mjs";
+import { eventInputs, matching, parseTriggers } from "./triggers.mjs";
 
 const maxActive = 8;
 const terminal = new Set(["succeeded", "failed", "rejected", "timed_out"]);
@@ -34,7 +35,8 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     if (previous && expectedRevision !== previous.revision) fail("workflow_changed", 409);
     if (!previous && store.count() >= 100) fail("workflow_limit", 409);
     const at = now();
-    const workflow = { ...change, id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? at,
+    const triggers = parseTriggers(draft.triggers ?? previous?.triggers ?? []);
+    const workflow = { ...change, triggers, id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? at,
       updatedAt: at, revision: randomUUID() };
     store.save(workflow);
     return editable(workflow);
@@ -74,14 +76,18 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     finish(run, run.steps.some(step => ["failed", "rejected", "timed_out"].includes(step.status))
       ? "completed_with_errors" : "succeeded");
   }
-  function start(id, input, { trigger = "manual", dryRun = false, confirmation } = {}) {
+  function start(id, input, { trigger = "manual", dryRun = false, confirmation, fromEvent = false } = {}) {
     const workflow = get(id);
     const risks = risksFor(ctx, workflow);
     if (!workflow.enabled && !dryRun) fail("workflow_disabled", 409);
     if (trigger === "manual" && !dryRun && risks.length && confirmation !== workflow.revision)
       fail("confirmation_required", 409);
     if (store.hasActive(id) || store.activeCount() >= maxActive) fail("workflow_busy", 409);
-    const inputs = inputsFor(workflow.inputsSchema, input);
+    const properties = Object.keys(workflow.inputsSchema.properties ?? {});
+    const defaultEventSchema = fromEvent && properties.length === 0 && !workflow.inputsSchema.required?.length;
+    const inputs = defaultEventSchema ? input : inputsFor(workflow.inputsSchema, fromEvent
+      ? Object.fromEntries(properties.filter(key => Object.hasOwn(input, key)).map(key => [key, input[key]]))
+      : input);
     const run = { id: randomUUID(), workflowId: id, workflowName: redact(workflow.name), trigger,
       status: "running", dryRun, startedAt: now(), finishedAt: null, error: null,
       steps: workflow.steps.map(step => ({ ...stepPreview(step), status: "waiting" })),
@@ -91,6 +97,29 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     catch (error) { ctx.kv.delete(key(run.id)); throw error; }
     launch(run);
     return run;
+  }
+
+  function handleEvent(event) {
+    if (!started || closing) return;
+    const input = eventInputs(event, ctx.pluginId ?? "workflows");
+    if (!input) return;
+    for (const workflow of store.list()) {
+      if (!workflow.enabled) continue;
+      const rules = workflow.triggers.filter(rule => matching(rule, event.type, input));
+      if (!rules.length) continue;
+      const at = now();
+      const state = store.triggerState(workflow.id);
+      const cooldown = Math.max(...rules.map(rule => rule.cooldownSeconds)) * 1000;
+      if (at - (state?.started_at ?? -Infinity) < cooldown) {
+        store.skipTrigger(workflow.id, at, "cooldown");
+        continue;
+      }
+      try {
+        start(workflow.id, input, { trigger: rules.some(rule => rule.type === "webhook") ? "webhook" : "event", fromEvent: true });
+      } catch (error) {
+        store.skipTrigger(workflow.id, at, code(error));
+      }
+    }
   }
 
   async function runNotify({ spec, run, inputScope }) {
@@ -104,7 +133,8 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     const delivery = await provider.send({
       title: redact(title).slice(0, 120), body: redact(body).slice(0, 4000),
       level, category: redact(category).slice(0, 64), source: "Workflows",
-      dedupKey: run.id + ":" + spec.id, groupKey: "workflows:" + run.workflowId, url: "/p/workflows",
+      dedupKey: run.id + ":" + spec.id, groupKey: "workflows:" + run.workflowId,
+      url: "/p/workflows?workflow=" + run.workflowId + "&run=" + run.id,
     });
     if (delivery?.ok === false) fail("notification_failed");
     return "succeeded";
@@ -265,6 +295,6 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     return { schema: redact(target.input_schema), examples: redact(target.examples ?? []),
       description: redact(target.description), risk: target.risk };
   }
-  return { get: id => editable(get(id)), getRun, list, safeGet, save, remove, start, preview, activate, close,
+  return { get: id => editable(get(id)), getRun, list, safeGet, save, remove, start, preview, activate, close, handleEvent,
     recent: (id, limit) => store.recent(id, limit), catalog, describe };
 }

@@ -16,10 +16,10 @@ export function formatValue(value, steps, actions, ui) {
   return result + escape(text.slice(index));
 }
 
-export function miniFlow(steps, actions, ui) {
+export function miniFlow(steps, actions, ui, triggers = "") {
   const badge = (type, title) => '<span class="wf-mini-node" data-kind="' + escape(type) + '">' +
     icon(type) + '<span>' + escape(title) + "</span></span>";
-  return '<div class="wf-mini">' + [badge("trigger", ui.t("trigger")),
+  return '<div class="wf-mini">' + [badge("trigger", triggers || ui.t("trigger")),
     ...steps.slice(0, 4).map(step => badge(step.type, stepName(step, actions, ui))),
     ...(steps.length > 4 ? ['<span class="wf-mini-extra">+' + (steps.length - 4) + " " + ui.t("steps") + "</span>"] : []),
   ].join('<span class="wf-mini-arrow" aria-hidden="true">→</span>') + "</div>";
@@ -74,7 +74,7 @@ function node(step, index, steps, actions, ui, options) {
     (status ? ui.badge(status) : risk ? ui.risk(risk) : "") + conditionBadge + meta + "</span></button>";
 }
 
-export function canvas(steps, actions, ui, { selected = -1, replay = false, insertion, run } = {}) {
+export function canvas(steps, actions, ui, { selected = -1, replay = false, insertion, run, triggers } = {}) {
   const next = (index, dim = false) => {
     const menu = insertion === index ? '<div class="wf-insert-menu" role="group" aria-label="' + ui.t("addStep") + '">' +
       [["action", "action"], ["condition", "guard"], ["notify", "sendNotice"]].map(([type, title]) =>
@@ -100,7 +100,7 @@ export function canvas(steps, actions, ui, { selected = -1, replay = false, inse
   return '<div class="wf-chain' + (steps.some(step => step.type === "condition" && step.onFalse) ? " has-branches" : "") +
     '"><div class="wf-node-wrap"><button type="button" class="wf-node wf-bookend" data-kind="trigger" data-node="-1" aria-pressed="' +
     (selected === -1) + '"><span class="wf-node-icon">' + icon("trigger") + '</span><span class="wf-node-copy"><strong>' + ui.t("trigger") +
-    '</strong><span class="wf-node-summary">' + (replay && run ? escape(ui.triggerName(run)) : ui.t("triggerHelp")) + "</span></span></button></div>" +
+    '</strong><span class="wf-node-summary">' + escape(replay && run ? ui.triggerName(run) : triggers || ui.t("triggerHelp")) + "</span></span></button></div>" +
     next(0) + contents + '<div class="wf-node-wrap"><div class="wf-node wf-bookend' + (endDim ? " is-dim" : "") +
     '" data-kind="end"><span class="wf-node-icon">' + icon("end") + "</span><strong>" + ui.t("end") + "</strong></div></div></div>";
 }

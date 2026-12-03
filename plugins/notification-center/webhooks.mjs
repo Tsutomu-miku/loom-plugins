@@ -50,6 +50,9 @@ export function installWebhooks(ctx, { now, notify, allowedUrl, validCategory })
     for (const { secret } of list()) value = value.replaceAll(secret, "[REDACTED]");
     return value;
   };
+  ctx.provideService?.("webhook-directory", {
+    list: () => list().filter(hook => hook.enabled).map(({ id, name }) => ({ id, name: redact(name) })),
+  });
 
   function changes(input, existing = {}) {
     if (!object(input)) return undefined;
@@ -104,6 +107,15 @@ export function installWebhooks(ctx, { now, notify, allowedUrl, validCategory })
       const result = await notify(input);
       if (!result.id) throw new Error("notification unavailable");
       if (!result.ok) status(hook, "delivery_failed");
+      const { title, body: text, level, source, category, url } = input;
+      const scrub = value => redact(value)?.replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, "[redacted]")
+        .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[redacted]@")
+        .replace(/\b(?:token|password|passwd|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+/gi, "[redacted]");
+      await ctx.events?.emit?.("notification.webhook.received", {
+        hookId: hook.id, hookName: scrub(hook.name), category, eventType: scrub(inline(body?.type, 64)),
+        title: scrub(title), body: scrub(text), level, source: scrub(source),
+        ...(url && scrub(url) === url && { url }),
+      });
       return acknowledge(true);
     } catch {
       status(hook, "notification_failed");

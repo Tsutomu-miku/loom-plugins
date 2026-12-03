@@ -1,6 +1,7 @@
 import { fail, object, outputData, redact, stepPreview, WorkflowError } from "./model.mjs";
 import { createWorkflows } from "./runner.mjs";
 import { fromTemplate, templates } from "./templates.mjs";
+import { matchFields, topics } from "./triggers.mjs";
 
 const uuid = "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$";
 const id = { type: "string", pattern: uuid };
@@ -11,6 +12,7 @@ const definitionSchema = schema({
   name: { type: "string", minLength: 1, maxLength: 100 },
   description: { type: "string", maxLength: 1000 }, enabled: { type: "boolean" },
   inputsSchema: { type: "object" }, steps: { type: "array", minItems: 1, maxItems: 24, items: { type: "object" } },
+  triggers: { type: "array", maxItems: 8, items: { type: "object" } },
 }, ["name", "enabled", "steps"]);
 const briefRun = ({ steps, ...run }) => ({ ...run, stepCount: steps.length });
 const recentLimit = input => Number.isInteger(Number(input)) && Number(input) >= 1 && Number(input) <= 50 ? Number(input) : 20;
@@ -40,6 +42,9 @@ export function apply(ctx) {
   route("GET", "/runs", ({ query }) => ({ runs: workflows.recent(query?.workflowId, recentLimit(query?.limit)).map(briefRun) }));
   route("GET", "/runs/:id", ({ params }) => workflows.getRun(params.id));
   route("GET", "/actions", () => ({ actions: workflows.catalog() }));
+  route("GET", "/trigger-sources", () => ({
+    hooks: ctx.getService("webhook-directory")?.list?.() ?? [], matchFields,
+  }));
   route("GET", "/action", ({ query }) => workflows.describe(query));
   route("GET", "/templates", () => ({ templates: templates.map(({ id, name, nameEn, description, descriptionEn, steps }) =>
     ({ id, name, nameEn, description, descriptionEn, stepCount: steps.length,
@@ -96,5 +101,6 @@ export function apply(ctx) {
     };
   } });
   ctx.onActivate(workflows.activate);
+  for (const topic of topics) ctx.events?.on(topic, workflows.handleEvent);
   ctx.onDispose(workflows.close);
 }

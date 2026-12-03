@@ -3,7 +3,7 @@ import test from "node:test";
 import { installNotificationCenter } from "../plugins/notification-center/host.mjs";
 
 test("inbound hooks isolate credentials and scopes, normalize messages and use the existing inbox and Weixin routing", async () => {
-  const kv = new Map(), routes = new Map(), sent = [], registered = new Set();
+  const kv = new Map(), routes = new Map(), sent = [], registered = new Set(), events = [];
   let now = 1_800_000_000_000;
   const channel = { id: "weixin:fixture", platform: "weixin", name: "Weixin", capabilities: { send: true } };
   kv.set("settings", { rules: [{ category: "media", minimum: "info", channels: [channel.id] }] });
@@ -14,7 +14,8 @@ test("inbound hooks isolate credentials and scopes, normalize messages and use t
     channels: { list: () => [channel], send: async (id, message) => { sent.push({ id, message }); return { ok: true }; } },
     registerRoute: route => routes.set(route.method + " " + route.path, route),
     registerSecret: secret => { registered.add(secret); return () => registered.delete(secret); },
-    registerAction() {}, provideService() {}, onActivate() {}, onDispose() {}, events: { on() {} },
+    registerAction() {}, provideService() {}, onActivate() {}, onDispose() {},
+    events: { on() {}, emit: (topic, context) => events.push({ topic, context }) },
   }, () => now);
   const route = (key, opts = {}) => routes.get(key).handler({ params: {}, query: {}, ...opts });
   const add = routes.get("POST /hooks");
@@ -38,6 +39,11 @@ test("inbound hooks isolate credentials and scopes, normalize messages and use t
   assert.deepEqual((await receive({ type: "system.event" })).body, { accepted: false });
   assert.equal((await receive(payload)).status, 202);
   assert.equal((await receive(payload)).status, 202);
+  assert.equal(events.length, 2);
+  assert.deepEqual(events[0], { topic: "notification.webhook.received", context: {
+    hookId: hook.id, hookName: "Media", category: "media", eventType: "notice.message",
+    title: "New movie", body: "Hello\n[REDACTED]", level: "warn", source: "MoviePilot", url: "https://media.example/",
+  } });
   assert.equal(sent.length, 1);
   assert.deepEqual(sent[0], { id: channel.id, message: { title: "New movie", text: "Hello\n[REDACTED]", url: "https://media.example/" } });
   assert.equal((await route("GET /inbox")).body.groups[0].newest.level, "warn");

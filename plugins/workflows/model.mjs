@@ -199,7 +199,7 @@ export function contract(ctx, step) {
 }
 
 export function definition(ctx, body) {
-  if (!object(body) || bytes(body) > limits.json || !keys(body, ["name", "description", "enabled", "inputsSchema", "steps"]))
+  if (!object(body) || bytes(body) > limits.json || !keys(body, ["name", "description", "enabled", "inputsSchema", "steps", "triggers"]))
     fail("invalid_workflow");
   const name = trim(body.name, 100), description = trim(body.description ?? "", 1000);
   if (!name || (body.description !== undefined && typeof body.description !== "string") ||
