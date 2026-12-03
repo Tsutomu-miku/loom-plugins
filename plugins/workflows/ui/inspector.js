@@ -52,7 +52,30 @@ function variables(draft, index, actions, recent, ui) {
     '</div><p class="lm-help">' + escape(ui.t("templateSyntax")) + "</p></details>";
 }
 
-export function editInspector(draft, index, actions, contract, recent, ui, buffered, persisted) {
+function triggerEditor(rules = [], { hooks = [], matchFields = {} }, ui) {
+  const { t, input, select, button, options } = ui;
+  const hookTopic = "notification.webhook.received";
+  return '<section class="wf-trigger-editor"><h3>' + t("triggerSources") + '</h3>' +
+    '<datalist id="wf-webhook-options">' + options(hooks.map(hook => [hook.id, hook.name])) + '</datalist>' +
+    rules.map((rule, index) => {
+      const topic = rule.type === "webhook" ? hookTopic : rule.event;
+      const attr = 'data-trigger-index="' + index + '" ';
+      return '<div class="wf-trigger-rule"><div class="wf-trigger-row"><label class="lm-check"><input type="checkbox" name="enabled" ' +
+        attr + (rule.enabled !== false ? " checked" : "") + '>' + t("enabled") + '</label>' +
+        button("delete", 'data-remove-trigger="' + index + '"', "lm-btn-ghost") + "</div>" +
+        select("trigger", "type", [["event", t("event")], ["webhook", t("webhook")]], rule.type, attr) +
+        (rule.type === "webhook" ? input("hookId", "hookId", rule.hookId, attr + ' list="wf-webhook-options" maxlength="80"')
+          : select("eventName", "event", Object.keys(matchFields).map(event => [event, t(event)]), rule.event, attr)) +
+        input("cooldown", "cooldownSeconds", rule.cooldownSeconds ?? 60, attr + 'type="number" min="10" max="86400"') +
+        '<div class="wf-trigger-row">' +
+        select("filterField", "matchField", (matchFields[topic] ?? ["text"]).map(field => [field, t(field)]),
+          rule.match?.field ?? "text", attr) +
+        select("filterMode", "matchMode", [["contains", t("contains")], ["equals", t("eq")]], rule.match?.mode ?? "contains", attr) +
+        "</div>" + input("filterValue", "matchValue", rule.match?.value, attr + 'maxlength="160"') + "</div>";
+    }).join("") + button("addTrigger", "data-add-trigger" + (rules.length >= 8 ? " disabled" : "")) + "</section>";
+}
+
+export function editInspector(draft, index, actions, contract, recent, ui, buffered, persisted, triggerSources = {}) {
   const { t, input, area, select, button } = ui;
   const group = markup => '<details class="wf-advanced"><summary>' + t("advanced") + "</summary><div>" + markup + "</div></details>";
   if (index === -1) {
@@ -60,6 +83,7 @@ export function editInspector(draft, index, actions, contract, recent, ui, buffe
       area("description", "description", draft.description, 3, "maxlength=1000") +
       '<label class="lm-check"><input type="checkbox" name="enabled"' + (draft.enabled ? " checked" : "") + '>' + t("enabled") + "</label>" +
       button("schedule", 'data-command="schedule"' + (persisted ? "" : " disabled")) +
+      triggerEditor(draft.triggers, triggerSources, ui) +
       group(area("inputsSchema", "inputsSchema", buffered("inputsSchema", draft.inputsSchema), 6)) + "</div>";
   }
   const step = draft.steps[index];

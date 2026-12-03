@@ -94,6 +94,10 @@ button.wf-var { cursor: pointer; }
 .wf-inspector-fields .lm-field { min-width: 0; }
 .wf-inspector-fields :is(.lm-input, .lm-select), .wf-dialog .lm-input { min-width: 0; max-width: 100%; }
 .wf-inspector-fields [aria-invalid="true"] { border-color: var(--status-danger); }
+.wf-trigger-editor, .wf-trigger-rule { display: grid; gap: 8px; }
+.wf-trigger-rule { border-top: 1px solid var(--border-subtle); padding-block: 8px; }
+.wf-trigger-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.wf-trigger-row .lm-field { flex: 1; }
 .wf-inspector-order { margin-bottom: 12px; }
 .wf-advanced, .wf-variables { border-top: 1px solid var(--border-subtle); padding-block: 8px 0; }
 .wf-advanced summary, .wf-variables summary { color: var(--text-secondary); cursor: pointer; }

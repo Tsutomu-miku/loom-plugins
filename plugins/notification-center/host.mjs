@@ -208,8 +208,9 @@ export function installNotificationCenter(ctx, now = Date.now) {
       const approval = event === "core.approval.requested";
       const reserved = approval && weixinApprovals.prepare(payload);
       if (!settings()[flag] || /^(notification-center|channels|channel-[^.]+)\./.test(String(payload.action))) return;
+      const href = !approval && /^run_[a-f0-9-]{36}$/.test(payload.run_id) ? "/runs/" + payload.run_id : url;
       return notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
-        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url },
+        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url: href },
       { skipWeixin: reserved });
     });
   }

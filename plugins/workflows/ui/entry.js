@@ -1,7 +1,7 @@
 import { canvas, miniFlow, replaySteps } from "./canvas.js";
 import { editInspector, parseOperand, runInspector } from "./inspector.js";
 import { setSchemaValue } from "./schema-form.js";
-import { active, blank, elapsed, escape, fields, json, readJson, typeDefaults, view } from "./view.js";
+import { active, blank, elapsed, escape, fields, json, readJson, triggerSummary, typeDefaults, view } from "./view.js";
 
 export function mount(container, sdk) {
   const root = document.createElement("section");
@@ -13,7 +13,7 @@ export function mount(container, sdk) {
   container.append(root);
 
   const api = (path, method = "GET", body) => sdk.apiFetch(path, { method, body });
-  const editable = workflow => Object.fromEntries(fields.map(key => [key, structuredClone(workflow[key])]));
+  const editable = workflow => Object.fromEntries(fields.map(key => [key, structuredClone(workflow[key] ?? blank[key])]));
   const attributes = command => 'data-command="' + command + '"';
   const saved = () => workspace?.original?.id;
   const dirty = () => workspace && (!workspace.original || workspace.invalid.size ||
@@ -21,6 +21,7 @@ export function mount(container, sdk) {
   const selectedSteps = () => workspace?.mode === "replay" && workspace.run
     ? replaySteps(workspace.run, workspace.draft.steps) : workspace?.draft.steps ?? [];
   let ui = view(sdk.locale), workflows, actions = [], workspace, modal, busy = false;
+  let triggerSources = {};
   let error = "", listLoading = false, navigation = 0, disposed = false, lastVariableField;
   const contracts = new Map();
 
@@ -38,7 +39,7 @@ export function mount(container, sdk) {
         attributes("open") + '><span class="wf-card-title"><strong>' + title + '</strong><span class="wf-tags">' +
         ui.badge(workflow.enabled ? "enabled" : "disabled") + '<span class="lm-tag">' + workflow.stepCount + " " + ui.t("steps") +
         "</span></span></span>" + (workflow.description ? '<span class="wf-card-description">' + escape(workflow.description) + "</span>" : "") +
-        '</button><div class="wf-card-flow">' + miniFlow(workflow.stepPreviews ?? [], actions, ui) +
+        '</button><div class="wf-card-flow">' + miniFlow(workflow.stepPreviews ?? [], actions, ui, triggerSummary(workflow.triggers, ui)) +
         '<div class="wf-last"><span>' + ui.t("previous") + "</span>" + lastRun(workflow.lastRun) + "</div></div>" +
         '<footer class="lm-actions">' + ui.button("open", attributes("open"), "lm-btn-primary") +
         ui.button("replay", attributes("history")) + ui.button("trial", attributes("trial")) +
@@ -82,6 +83,7 @@ export function mount(container, sdk) {
     const scroll = panel.scrollTop;
     panel.innerHTML = canvas(selectedSteps(), actions, ui, {
       selected: workspace.selected, replay: workspace.mode === "replay", insertion: workspace.insertion, run: workspace.run,
+      triggers: triggerSummary(workspace.draft.triggers, ui),
     });
     panel.scrollTop = scroll;
   }
@@ -102,7 +104,7 @@ export function mount(container, sdk) {
     body.innerHTML = workspace.mode === "replay"
       ? runInspector(workspace.run, selected, actions, ui, selected && workspace.draft.steps.some(step => step.id === selected.id))
       : editInspector(workspace.draft, workspace.selected, actions, contracts.get(actionKey(node)), workspace.recent, ui,
-        (name, value) => workspace.invalid.get(node)?.get(name) ?? json(value), Boolean(saved()));
+        (name, value) => workspace.invalid.get(node)?.get(name) ?? json(value), Boolean(saved()), triggerSources);
     for (const detail of panel.querySelectorAll("details"))
       if (details.has(detail.querySelector("summary")?.textContent)) detail.open = true;
   }
@@ -157,6 +159,7 @@ export function mount(container, sdk) {
       if (!chosen) { if (session.mode === "replay") draw(); return; }
       const result = await api("/runs/" + encodeURIComponent(chosen));
       if (!current()) return;
+      if (result.workflowId !== session.original.id) throw new Error("run_not_found");
       if (chosen === runs[0]?.id) session.recent = result;
       if (session.mode === "replay") {
         const prior = selectedSteps()[session.selected]?.id;
@@ -259,8 +262,9 @@ export function mount(container, sdk) {
     onSubmit(element, async form => {
       const draft = readJson(form.elements.namedItem("definition").value);
       if (!draft || typeof draft.name !== "string" || !Array.isArray(draft.steps) ||
+        (draft.triggers !== undefined && (!Array.isArray(draft.triggers) || draft.triggers.some(rule => !rule || typeof rule !== "object"))) ||
         draft.steps.some(step => !Object.hasOwn(typeDefaults, step?.type))) throw new Error("invalid_workflow");
-      workspace.draft = draft;
+      workspace.draft = { triggers: [], ...draft };
       workspace.invalid.clear();
       workspace.selected = -1;
       workspace.mode = "edit";
@@ -332,7 +336,27 @@ export function mount(container, sdk) {
   function editField(input) {
     if (!workspace || workspace.mode !== "edit" || input.matches("[data-run-choice]")) return;
     const node = draftNode();
-    if (input.hasAttribute("data-enabled")) workspace.draft.enabled = input.checked;
+    if (input.hasAttribute("data-trigger-index")) {
+      const rules = workspace.draft.triggers, index = Number(input.dataset.triggerIndex), rule = rules[index];
+      const name = input.name;
+      if (name === "type") {
+        delete rule.match;
+        delete rule.hookId;
+        delete rule.event;
+        rule.type = input.value;
+        if (rule.type === "webhook") rule.hookId = triggerSources.hooks?.[0]?.id ?? "";
+        else rule.event = "core.run.failed";
+      } else if (name === "event") {
+        rule.event = input.value;
+        delete rule.match;
+      } else if (name.startsWith("match")) {
+        const card = input.closest(".wf-trigger-rule");
+        const value = card.querySelector('[name="matchValue"]').value;
+        rule.match = value.trim() ? { value, field: card.querySelector('[name="matchField"]').value,
+          mode: card.querySelector('[name="matchMode"]').value } : undefined;
+      } else rule[name] = name === "cooldownSeconds" ? Number(input.value)
+        : input.type === "checkbox" ? input.checked : input.value;
+    } else if (input.hasAttribute("data-enabled")) workspace.draft.enabled = input.checked;
     else if (input.hasAttribute("data-schema-field")) {
       const schema = contracts.get(actionKey(node))?.schema;
       if (schema) {
@@ -424,7 +448,7 @@ export function mount(container, sdk) {
     if (input.matches("[data-run-choice]")) void readRuns(workspace, input.value);
     else if (input.matches("[data-inspector] select")) {
       editField(input);
-      if (input.name === "target" || input.name === "op") drawInspector();
+      if (["target", "op", "type", "event"].includes(input.name)) drawInspector();
       if (input.name === "target") void readContract();
     } else if (input.name === "input" && !input.hasAttribute("aria-invalid")) drawInspector();
   };
@@ -434,6 +458,14 @@ export function mount(container, sdk) {
     const { command, node, plus, index, insert, order } = button.dataset;
     const id = button.closest("[data-workflow]")?.dataset.workflow ?? saved();
     if (workspace) {
+      if (workspace.mode === "edit" && button.hasAttribute("data-add-trigger")) {
+        workspace.draft.triggers.push({ type: "event", event: "core.run.failed", enabled: true, cooldownSeconds: 60 });
+        return draw();
+      }
+      if (workspace.mode === "edit" && button.hasAttribute("data-remove-trigger")) {
+        workspace.draft.triggers.splice(Number(button.dataset.removeTrigger), 1);
+        return draw();
+      }
       if (node !== undefined) return selectNode(Number(node));
       if (plus !== undefined) {
         workspace.insertion = workspace.insertion === Number(plus) ? undefined : Number(plus);
@@ -487,7 +519,13 @@ export function mount(container, sdk) {
     if (!workspace && workflows?.some(workflow => active.has(workflow.lastRun?.status))) void refresh().catch(() => {});
   }, 1500);
   draw();
-  void Promise.all([refresh(), api("/actions").then(result => { actions = result.actions; draw(); }).catch(() => {})])
+  const params = new URLSearchParams(globalThis.location?.search), deepLink = params.get("workflow");
+  const token = navigation;
+  const openReplay = /^[a-f0-9-]{36}$/.test(deepLink ?? "") ? api("/workflows/" + deepLink).then(definition => {
+    if (!disposed && token === navigation && !workspace) stage(definition, "replay", params.get("run") || undefined);
+  }) : undefined;
+  void Promise.all([refresh(), openReplay, api("/actions").then(result => { actions = result.actions; draw(); }).catch(() => {}),
+    api("/trigger-sources").then(result => { triggerSources = result; if (workspace && !root.contains(document.activeElement)) drawInspector(); }).catch(() => {})])
     .catch(failure => { error = ui.message(failure); draw(); });
   return () => {
     disposed = true;

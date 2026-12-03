@@ -77,6 +77,8 @@ export function apply(ctx, {
   let historyFault = false, sampling = false;
   const delivered = Object.assign(Object.create(null), ctx.kv.get("alert-last-sent"));
   const tracker = createAlertTracker(delivered, now);
+  const emitted = Object.assign(Object.create(null), ctx.kv.get("alert-last-emitted") ?? delivered);
+  const eventTracker = createAlertTracker(emitted, now);
   let watchedArrays = new Set();
   const notify = () => ctx.getService("notify");
 
@@ -95,15 +97,18 @@ export function apply(ctx, {
   async function observe(key, condition, title, body, severity = "warn") {
     const provider = notify();
     const enabled = severity === "error" ? settings.alerts.raid : settings.alerts.enabled;
-    if (!enabled || !provider || stop.signal.aborted) return;
+    if (!enabled || stop.signal.aborted) return;
     const groupKey = "nas-dashboard:" + (key.length <= 110 ? key : createHash("sha256").update(key).digest("hex"));
-    try {
-      if (await tracker.observe(key, condition, () => provider.send({
-        title, body, category: "ops", level: severity, groupKey, url: route,
-      })) && !stop.signal.aborted) ctx.kv.set("alert-last-sent", delivered);
-    } catch {
-      // Delivery can be retried after the next sample without marking it sent.
+    const alert = { title, body, category: "ops", level: severity, groupKey, source: "NAS", url: route };
+    async function deliver(target, stateKey, state, send) {
+      if (await target.observe(key, condition, send) && !stop.signal.aborted) ctx.kv.set(stateKey, state);
     }
+    const deliveries = [deliver(eventTracker, "alert-last-emitted", emitted, async () => {
+      await ctx.events?.emit?.("nas.alert.triggered", { ...alert, key });
+      return { ok: true };
+    })];
+    if (provider) deliveries.push(deliver(tracker, "alert-last-sent", delivered, () => provider.send(alert)));
+    await Promise.allSettled(deliveries);
   }
   async function sample() {
     if (sampling || stop.signal.aborted) return;
@@ -131,7 +136,10 @@ export function apply(ctx, {
     for (const volume of snapshot.volumes) check("disk:" + volume.path, "disk", volume.pct, volume.label || volume.path);
     const arrays = (snapshot.arrays ?? []).filter(array => array.role === "data");
     const visible = new Set(arrays.map(array => array.name));
-    for (const name of watchedArrays) if (!visible.has(name)) void tracker.observe("raid:" + name, false);
+    for (const name of watchedArrays) if (!visible.has(name)) {
+      void tracker.observe("raid:" + name, false);
+      void eventTracker.observe("raid:" + name, false);
+    }
     watchedArrays = visible;
     for (const array of arrays) void observe("raid:" + array.name, isDataRaidDegraded(array),
       settings.node + " · 数据 RAID 降级",
@@ -284,6 +292,7 @@ export function apply(ctx, {
     generation++;
     serviceStates.clear();
     tracker.reset();
+    eventTracker.reset();
     void Promise.resolve(previousStates).then(() => {
       if (!stop.signal.aborted) return refreshServices();
     });

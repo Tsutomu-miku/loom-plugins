@@ -7,8 +7,10 @@ export const json = value => JSON.stringify(value, null, 2) ?? "";
 export const active = new Set(["running", "pending_approval", "submitting"]);
 export const operators = ["eq", "neq", "gt", "gte", "lt", "lte", "contains", "exists", "truthy", "falsy"];
 export const unary = new Set(["exists", "truthy", "falsy"]);
-export const fields = ["name", "description", "enabled", "inputsSchema", "steps"];
-export const blank = { name: "", description: "", enabled: false, inputsSchema: { type: "object", additionalProperties: false }, steps: [] };
+export const fields = ["name", "description", "enabled", "inputsSchema", "steps", "triggers"];
+export const blank = { name: "", description: "", enabled: false, inputsSchema: { type: "object", additionalProperties: false }, steps: [], triggers: [] };
+export const triggerSummary = (rules, ui) => [...new Set((rules ?? []).filter(rule => rule.enabled !== false)
+  .map(rule => ui.t(rule.type === "webhook" ? "webhook" : rule.event)))].join(" · ");
 export const typeDefaults = {
   action: { fqn: "", nodeId: "local", input: {}, timeoutSeconds: 90 },
   condition: { op: "exists", left: "", onFalse: "stop_ok" },

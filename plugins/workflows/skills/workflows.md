@@ -11,3 +11,17 @@ Use `workflows.save` with `{definition}` and write access, or include `workflowI
 - Use `onError: "continue"` for recoverable failures. A step with an uncertain submission or a child still running after its deadline stops the workflow, so a retry cannot silently duplicate a side effect.
 
 Only `{{inputs.name}}` and `{{steps.stepId.data.field}}` are supported. A full expression retains the value's type. A path through an array can project a field from its rows. Supported pipes are `gb`, `pct`, `len`, `join` and `default`, with optional arguments such as `join: / ` or `default:none`. Run output is redacted and bounded. Templates start disabled. The manual read-only trial runs read actions and skips mutations and notifications.
+# Event and webhook triggers
+
+Definitions can include up to eight optional `triggers`. An event rule uses
+`{ "type": "event", "event": "core.run.failed" }`. Other supported topics are
+`nas.alert.triggered` and `notification.webhook.received`. A webhook rule uses
+`{ "type": "webhook", "hookId": "<id>" }`. Use the non-secret hook ID.
+
+Rules are enabled by default and accept `cooldownSeconds` from 10 to 86400
+(default 60). An optional `match` contains `field`, `mode` (`contains` or
+`equals`), and `value`. The `text` field searches the event's title/body or failure
+summary. For example, `{"field":"eventType","mode":"equals","value":"download"}`.
+Matching events supply allowlisted, redacted fields as workflow inputs. Declared
+input schemas receive only declared fields. Active runs and the workflow cooldown
+suppress duplicate starts. Confirm actions still require Loom approval.

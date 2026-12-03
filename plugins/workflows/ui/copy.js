@@ -1,4 +1,12 @@
 export const words = {
+  triggerSources: ["自动触发源", "Automatic triggers"], addTrigger: ["添加触发源", "Add trigger"],
+  event: ["事件触发", "Event trigger"], webhook: ["Webhook", "Webhook"], eventName: ["事件", "Event"],
+  hookId: ["Webhook ID", "Webhook ID"], cooldown: ["冷却时间（秒）", "Cooldown (seconds)"],
+  filterField: ["筛选字段", "Match field"], filterMode: ["匹配方式", "Match mode"],
+  filterValue: ["匹配内容（可选）", "Match value (optional)"], text: ["标题或正文", "Title or body"],
+  "core.run.failed": ["运行失败", "Run failed"], "nas.alert.triggered": ["NAS 告警", "NAS alert"],
+  "notification.webhook.received": ["收到入站 Webhook", "Inbound webhook received"],
+  invalid_triggers: ["请检查触发源、筛选字段和冷却时间。", "Check the trigger source, match field, and cooldown."],
   title: ["工作流", "Workflows"], add: ["新建工作流", "New workflow"], templates: ["从模板导入", "Import template"],
   reload: ["刷新", "Refresh"], run: ["立即运行", "Run now"], trial: ["只读试跑", "Read-only trial"],
   schedule: ["设为定时", "Schedule"], history: ["运行记录", "Run history"], edit: ["编辑", "Edit"], delete: ["删除", "Delete"],

@@ -37,8 +37,6 @@ export function openStore(dataDir) {
     CREATE INDEX IF NOT EXISTS workflow_history ON workflow_runs(workflow_id, started_at DESC);
   `);
   const query = sql => db.prepare(sql);
-  const get = query("SELECT * FROM workflows WHERE id = ?");
-  const all = query("SELECT * FROM workflows ORDER BY created_at DESC, name");
   const save = query(`INSERT INTO workflows VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, enabled=excluded.enabled,
       inputs_schema=excluded.inputs_schema, steps_json=excluded.steps_json,
@@ -58,12 +56,36 @@ export function openStore(dataDir) {
   const count = query("SELECT COUNT(*) AS n FROM workflow_runs WHERE status IN " + live);
   const countWorkflows = query("SELECT COUNT(*) AS n FROM workflows");
   const hasActive = query("SELECT 1 AS active FROM workflow_runs WHERE workflow_id = ? AND status IN " + live);
+  db.exec(`CREATE TABLE IF NOT EXISTS workflow_triggers (
+    workflow_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, started_at INTEGER, skipped_at INTEGER, skip_reason TEXT
+  )`);
+  const rules = query("SELECT * FROM workflow_triggers WHERE workflow_id = ?");
+  const saveRules = query(`INSERT INTO workflow_triggers(workflow_id, rules_json) VALUES (?, ?)
+    ON CONFLICT(workflow_id) DO UPDATE SET rules_json = excluded.rules_json`);
+  const deleteRules = query("DELETE FROM workflow_triggers WHERE workflow_id = ?");
+  const started = query("UPDATE workflow_triggers SET started_at = ? WHERE workflow_id = ?");
+  const skipped = query("UPDATE workflow_triggers SET skipped_at = ?, skip_reason = ? WHERE workflow_id = ?");
+  const withRules = row => row && { ...workflow(row), triggers: JSON.parse(row.rules_json ?? "[]") };
+  const joined = "SELECT w.*, t.rules_json FROM workflows w LEFT JOIN workflow_triggers t ON w.id=t.workflow_id";
+  const getWithRules = query(joined + " WHERE w.id = ?");
+  const allWithRules = query(joined + " ORDER BY w.created_at DESC, w.name");
+  function transaction(work) {
+    db.exec("BEGIN");
+    try { work(); db.exec("COMMIT"); }
+    catch (error) { db.exec("ROLLBACK"); throw error; }
+  }
   return {
-    get: id => workflow(get.get(id)),
-    list: () => all.all().map(workflow),
-    save: value => save.run(value.id, value.name, value.description, Number(value.enabled),
-      JSON.stringify(value.inputsSchema), JSON.stringify(value.steps), value.createdAt, value.updatedAt, value.revision),
-    remove: id => deleteWorkflow.run(id),
+    get: id => withRules(getWithRules.get(id)),
+    list: () => allWithRules.all().map(withRules),
+    save: value => transaction(() => {
+      save.run(value.id, value.name, value.description, Number(value.enabled),
+        JSON.stringify(value.inputsSchema), JSON.stringify(value.steps), value.createdAt, value.updatedAt, value.revision);
+      if (value.triggers.length) saveRules.run(value.id, JSON.stringify(value.triggers));
+      else deleteRules.run(value.id);
+    }),
+    remove: id => transaction(() => { deleteRules.run(id); deleteWorkflow.run(id); }),
+    triggerState: id => rules.get(id),
+    skipTrigger: (id, at, reason) => skipped.run(at, reason, id),
     count: () => countWorkflows.get().n,
     run: id => job(oneRun.get(id)),
     recent: (id, limit = 20) => (id ? byWorkflow.all(id, limit) : recent.all(limit)).map(job),
@@ -76,9 +98,12 @@ export function openStore(dataDir) {
         finishedAt: row.finished_at, dryRun: Boolean(row.dry_run) };
     },
     write(run, isNew = false) {
-      write.run(run.id, run.workflowId, run.workflowName, run.trigger, run.status, Number(run.dryRun),
-        run.startedAt, run.finishedAt, JSON.stringify(run.steps), run.error);
-      if (isNew || run.finishedAt !== null) trim.run();
+      transaction(() => {
+        write.run(run.id, run.workflowId, run.workflowName, run.trigger, run.status, Number(run.dryRun),
+          run.startedAt, run.finishedAt, JSON.stringify(run.steps), run.error);
+        if (isNew && ["event", "webhook"].includes(run.trigger)) started.run(run.startedAt, run.workflowId);
+        if (isNew || run.finishedAt !== null) trim.run();
+      });
     },
     close: () => db.close(),
   };
