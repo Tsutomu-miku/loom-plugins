@@ -18,12 +18,52 @@ const actions = [
   ["delete", "直接删除路径", "confirm", "DELETE", "", { path: text(), recursive: bool, expectedInode: { type: "string", pattern: "^\\d{1,30}$" } }, ["path"]],
 ];
 const schema = (properties, required) => ({ type: "object", properties, required, additionalProperties: false });
-const failure = error => ({ ok: false, summary: /^[a-z_]+$/.test(error?.message) ? error.message : "host_operation_failed" });
+const errorCode = error => /^[a-z_]+$/.test(error?.message) ? error.message : "host_operation_failed";
+const failure = error => ({ ok: false, summary: errorCode(error) });
 
 const settingsKey = "settings";
 const plain = value => value && typeof value === "object" && !Array.isArray(value);
 const publicSettings = ({ agent_token, ...value }) => ({...value, hasAgentToken:Boolean(agent_token)});
-const errorCode = error => failure(error).summary;
+
+async function deletePaths(files, stages, roots, signal, name) {
+  const paths = stages.map(([, path]) => path);
+  const recursive = stages[0][2] === "recursive";
+  const targets = [];
+  for (const path of paths) {
+    try {
+      signal.throwIfAborted();
+      if (roots.includes(path)) throw Error("file_root_protected");
+      if (recursive && paths.some(other => other.startsWith(path + "/"))) throw Error("overlapping_delete_paths");
+      const { inode } = await files("GET", "stat", { path }, signal);
+      if (typeof inode !== "string" || !/^\d+$/.test(inode)) throw Error("file_stat_unavailable");
+      targets.push({ path, recursive, expectedInode: inode });
+    } catch (error) {
+      return { ...failure(error), data: { path, deletedCount: 0 } };
+    }
+  }
+  if (targets.length === 1) {
+    signal.throwIfAborted();
+    const data = await files("DELETE", "", targets[0], signal);
+    return { ok: true, summary: name, data };
+  }
+  const results = [];
+  for (const [index, target] of targets.entries()) {
+    if (signal.aborted) {
+      results.push(...targets.slice(index).map(({ path }) => ({ path, status: "skipped" })));
+      break;
+    }
+    try {
+      await files("DELETE", "", target, signal);
+      results.push({ path: target.path, status: "deleted" });
+    } catch (error) {
+      results.push({ path: target.path, status: "failed", error: errorCode(error) });
+    }
+  }
+  const deletedCount = results.filter(item => item.status === "deleted").length;
+  const ok = deletedCount === targets.length;
+  return { ok, summary: ok ? "已删除 " + deletedCount + " 项" : deletedCount ? "file_delete_partial" : "file_delete_failed",
+    data: { deletedCount, results } };
+}
 
 function checked(body, prior) {
   if(!plain(body))throw new Error("invalid_settings");
@@ -92,7 +132,7 @@ export function apply(ctx) {
   for (const [id,name,risk,timeout_seconds,description] of [
     ["host_read","只读检查主机","read",30,"检查主机与开放目录，例如 ls -la /path | head -n 5、du -sh /path、ps、dmesg、cat /etc/os-release 和 docker logs。"],
     ["host_exec","执行主机运维任务","write",120,"创建开放目录内的目录（mkdir [-p] /path）、执行 sync 或管理已配置的服务。写文件请用 write_text。"],
-    ["host_destructive","执行需确认的主机任务","confirm",120,"删除开放目录内的文件，或对已配置服务执行 systemctl stop/disable。"],
+    ["host_destructive","执行需确认的主机任务","confirm",120,"用 rm [-r] -- 后接开放目录内的一至多个绝对路径批量删除，或对已配置服务执行 systemctl stop/disable。"],
   ]) ctx.registerAction({
     id,name,risk,description,timeout_seconds,input_schema:schema({ command: text(1200) },["command"]),
     async handler({ input }, { signal }) {
@@ -103,8 +143,7 @@ export function apply(ctx) {
         const runSignal=signal?AbortSignal.any([signal,deadline]):deadline;
         const [op,path,recursive]=stages[0];
         if(op==="@delete"){
-          const data=await request("DELETE","",{path,recursive:Boolean(recursive)},runSignal);
-          return {ok:true,summary:name,data};
+          return await deletePaths(fileBackend(ctx,config).files,stages,config.directories.map(row=>row.path),runSignal,name);
         }
         if(op==="@mkdir"){
           const data=await request("POST","mkdir",{path,recursive:Boolean(recursive)},runSignal);

@@ -80,6 +80,43 @@ test("authenticated native files stay inside the mount and retain hard-link iden
   assert.equal(await readFile(outside,"utf8"),"unreachable");
   await writeFile(join(work,"binary.dat"),Buffer.from([1,0,3]));
   assert.equal((await call("/files/read",{path:join(work,"binary.dat")})).status,422);
+
+  const actions = new Map();
+  apply({ config: { fileMode:"agent", agent_url:origin.slice(0,-3), agent_token:token, directories:[{path:media}] },
+    kv:new Map(), registerRoute() {}, registerAction(action) { actions.set(action.id,action); } });
+  const destructive = actions.get("host_destructive");
+  const batch = command => destructive.handler({input:{command}},{});
+  assert.equal(destructive.risk,"confirm");
+  const files = Array.from({length:15},(_,i)=>join(media,"样本 "+i+".txt"));
+  await Promise.all(files.map(path=>writeFile(path,"fixture")));
+  const input = paths=>"rm -- "+paths.map(path=>JSON.stringify(path)).join(" ");
+  for (const [path,error] of [[media,"file_root_protected"],[outside,"file_path_forbidden"],
+    [join(media,"missing.txt"),"file_not_found"]]) {
+    const refused=await batch(input([files[0],path]));
+    assert.equal(refused.summary,error);
+    assert.equal(refused.data.deletedCount,0);
+    assert.equal(await readFile(files[0],"utf8"),"fixture");
+  }
+  const deleted=await batch(input(files));
+  assert.equal(deleted.ok,true,deleted.summary);
+  assert.equal(deleted.data.deletedCount,15);
+  assert.deepEqual(deleted.data.results,files.map(path=>({path,status:"deleted"})));
+  await Promise.all(files.map(path=>assert.rejects(readFile(path),{code:"ENOENT"})));
+  const directory=join(media,"nonempty");
+  await mkdir(directory);
+  await writeFile(join(directory,"child.txt"),"fixture");
+  assert.equal((await batch("rm -r -- "+JSON.stringify(directory)+" "+JSON.stringify(join(directory,"child.txt")))).summary,
+    "overlapping_delete_paths");
+  const later=join(media,"ordinary.txt");
+  await writeFile(later,"fixture");
+  const mixed=await batch(input([directory,later]));
+  assert.equal(mixed.ok,false);
+  assert.equal(mixed.summary,"file_delete_partial");
+  assert.deepEqual(mixed.data,{deletedCount:1,results:[
+    {path:directory,status:"failed",error:"directory_not_empty"},{path:later,status:"deleted"},
+  ]});
+  assert.equal(await readFile(join(directory,"child.txt"),"utf8"),"fixture");
+  await assert.rejects(readFile(later),{code:"ENOENT"});
 });
 
 
@@ -96,6 +133,12 @@ test("safe read pipelines and normal host maintenance work on local and SSH", as
   assert.deepEqual(planHostCommand("systemctl restart demo.service","write",{services:["demo.service"]}),[["systemctl","restart","demo.service"]]);
   assert.throws(()=>planHostCommand("systemctl restart demo.service","write"),/unsupported/);
   assert.deepEqual(planHostCommand("rm -- /media/clip","confirm"),[["@delete","/media/clip"]]);
+  assert.deepEqual(planHostCommand("rm -r -- '/media/clip one' '/media/clip two'","confirm"),
+    [["@delete","/media/clip one","recursive"],["@delete","/media/clip two","recursive"]]);
+  for (const risk of ["read","write"]) assert.throws(()=>planHostCommand("rm -- /media/clip /media/other",risk),/unsupported/);
+  for (const command of ["rm -- /media/clip | head","rm -- /media/clip relative","rm -- /media/clip; rm -- /media/other",
+    "rm -- "+Array.from({length:33},(_,i)=>"/d/"+i).join(" ")])
+    assert.throws(()=>planHostCommand(command,"confirm"),/unsupported/);
   for(const commandMode of ["local","ssh"]){
     const config={commandMode,sshTarget:"dev@host"};
     const output=await executeHostCommand(planHostCommand("ps | grep -E 'PID|worker' | head -n 3","read"),config);
