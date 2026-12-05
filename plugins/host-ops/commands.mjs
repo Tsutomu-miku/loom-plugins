@@ -5,7 +5,7 @@ const sshTarget = /^(?:[a-zA-Z0-9_][a-zA-Z0-9_.-]*@)?(?:[a-zA-Z0-9][a-zA-Z0-9_.-
 const service = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,100}$/;
 const coreService = /^(?:loom|nas-hub|docker|containerd|sshd?|network(?:ing|manager)?|systemd(?:[-.]|$)|init|firewall|ufw|nftables|nashub|podman)(?:[.@-]|$)/i;
 const container = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const safeReadPaths = /^(?:\/proc\/(?:mdstat|loadavg|meminfo|uptime|cpuinfo)|\/sys\/class\/(?:thermal\/thermal_zone\d+\/(?:type|temp)|hwmon\/hwmon\d+\/(?:name|(?:temp|fan)\d+_input)))$/;
+const safeReadPaths = /^(?:\/etc\/os-release|\/proc\/(?:mdstat|loadavg|meminfo|uptime|cpuinfo)|\/sys\/class\/(?:thermal\/thermal_zone\d+\/(?:type|temp)|hwmon\/hwmon\d+\/(?:name|(?:temp|fan)\d+_input)))$/;
 const redact = value => String(value ?? "")
   .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
   .replace(/-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)/g, "[REDACTED]")
@@ -18,7 +18,7 @@ const redact = value => String(value ?? "")
 export const redactHostOutput = redact;
 export const validSshTarget = value => typeof value === "string" && value.length <= 200 && sshTarget.test(value);
 export const validBinary = value => typeof value === "string" && value.length < 512 &&
-  (value === "docker" || isAbsolute(value) && /^\/[\w./+-]+$/.test(value) && !value.split("/").includes(".."));
+  (value === "docker" || isAbsolute(value) && /^\/[\w ./+-]+$/.test(value) && !value.split("/").includes(".."));
 export const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const rejected = () => { throw new Error("host_command_unsupported"); };
 
@@ -79,14 +79,27 @@ function readStage([name,...args], later, docker) {
     case "uname": if (exactly(args,"","-s","-r","-sr","-rs","-m","-a")) return [name,...args]; break;
     case "free": if (exactly(args,"","-h","-m","-k")) return [name,...args]; break;
     case "df": if (exactly(args,"","-h","-hT","-T","-P")) return [name,...args]; break;
-    case "ps": if (exactly(args,"","-e","-A","-eo "+psColumns,"-o "+psColumns)) return ["ps","-o",psColumns]; break;
+    case "ps":
+      if (exactly(args,"","-e","-A")) return ["ps","-o",psColumns];
+      if (args.length === 2 && ["-o", "-eo"].includes(args[0]) &&
+          /^(?:pid|ppid|comm|stat|user|pcpu|pmem|rss|vsz|time)(?:,(?:pid|ppid|comm|stat|user|pcpu|pmem|rss|vsz|time))*$/.test(args[1]))
+        return ["ps",...args];
+      break;
+    case "dmesg": if (!args.length) return [name]; break;
     case "ports": case "netstat": if (exactly(args,"","-tuln")) return ["netstat","-tuln"]; break;
     case "ss": if (exactly(args,"","-tuln","-lnt","-tun")) return ["ss",args[0] ?? "-tuln"]; break;
     case "temperature": if (!args.length) return ["@temperature"]; break;
     case "cat": if (args.length && args.every(path=>safeReadPaths.test(path))) return ["cat",...args]; break;
     case "du":
       if (args.length === 1 && isAbsolute(args[0])) return ["@disk_usage",args[0]];
+      if (args.length === 2 && ["-sh","-hs"].includes(args[0]) && isAbsolute(args[1])) return ["@disk_summary",args[1]];
       break;
+    case "ls": {
+      const path = isAbsolute(args.at(-1) ?? "") ? args.pop() : null;
+      if (args.every(arg => /^-[alh]+$/.test(arg))) return ["@list_dir",path,args.join("").includes("l") ? "long" : "",
+        args.join("").includes("a") ? "all" : ""];
+      break;
+    }
     case "docker": {
       const [action,...flags]=args;
       if (action==="ps" && exactly(flags,"","-a","--all")) return [docker,"ps",...flags,"--format","{{.Names}}\t{{.Status}}"];
@@ -109,6 +122,9 @@ export function planHostCommand(input, risk, config = {}) {
   const [name,...args] = stages[0];
   if (stages.length === 1) {
     if (name === "sync" && !args.length && risk === "write") return [["sync"]];
+    if (name === "mkdir" && risk === "write" &&
+        (args.length === 1 || args.length === 2 && args[0] === "-p") && isAbsolute(args.at(-1)))
+      return [["@mkdir",args.at(-1),...(args[0] === "-p" ? ["recursive"] : [])]];
     const [verb,target] = args;
     if (name === "systemctl" && args.length === 2 && service.test(target ?? "") && !coreService.test(target) &&
         (config.services ?? []).includes(target) && (risk === "write" && ["start","restart","reload","try-restart"].includes(verb) ||
@@ -152,10 +168,10 @@ const commandText = stage => stage[0] === "@temperature" ? "("+temperature+")" :
 async function localShell(script, signal) {
   return startProcess("/bin/sh",["-c",script],{signal,stdin:""}).result;
 }
-async function localPipeline(stages,signal) {
+async function localPipeline(stages,signal,stdin="") {
   const active = stages.map(([file,...args],index)=>startProcess(file==="@temperature"?"/bin/sh":file,
     file==="@temperature"?["-c",temperature]:args,{signal,piped:index<stages.length-1}));
-  active[0].child.stdin.end();
+  active[0].child.stdin.end(stdin);
   for(let i=1;i<active.length;i++)active[i-1].child.stdout.pipe(active[i].child.stdin);
   const results=await Promise.all(active.map(item=>item.result));
   const last=results.at(-1);
@@ -169,10 +185,13 @@ export async function commandProbe(settings,signal) {
   const [hostname,system,binary] = result.stdout.trim().split(/\r?\n/);
   return {ready:result.ok&&Boolean(hostname&&system), hostname:hostname?.slice(0,128), system:system?.slice(0,128), docker:binary?.slice(0,512)};
 }
-export async function executeHostCommand(stages,settings,signal) {
-  const result = settings.commandMode === "ssh"
-    ? await runSsh(settings.sshTarget,stages.map(commandText).join(" | "),{signal,stdin:""})
-    : await localPipeline(stages,signal);
+export function commandOutput(result) {
   const output=Buffer.from(redact([result.stdout,result.stderr].filter(Boolean).join("\n")));
   return {ok:result.ok,output:output.subarray(0,32768).toString("utf8"),truncated:result.clipped||output.length>32768};
+}
+export async function executeHostCommand(stages,settings,signal,stdin) {
+  const result = !stages.length ? {ok:true,stdout:stdin} : settings.commandMode === "ssh" && stdin === undefined
+    ? await runSsh(settings.sshTarget,stages.map(commandText).join(" | "),{signal,stdin:""})
+    : await localPipeline(stages,signal,stdin);
+  return commandOutput(result);
 }

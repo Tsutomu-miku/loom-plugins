@@ -141,25 +141,27 @@ test("a concurrent reload cannot deliver the same queued notices with a differen
   assert.doesNotMatch(world.messages[1].text, /Daily report/);
 });
 
-test("opt-in AI receives counts only and gracefully falls back on timeout or missing engine", async t => {
+test("opt-in AI receives redacted titles and categories, accepts punctuation and falls back", async t => {
   const dataDir = await mkdtemp(join(tmpdir(), "notification-digest-"));
   t.after(() => rm(dataDir, { recursive: true, force: true }));
   let invocation, ready = true, timeout = false;
   const engines = { list: () => ready ? [{ id: "mock", status: "ready" }] : [], run: (id, request) => {
     invocation = { id, ...request };
-    return timeout ? delay(30).then(() => ({ ok: true, text: "迟到的模型摘要" })) : { ok: true, text: "请先查看需要处理的通知。" };
+    return timeout ? delay(30).then(() => ({ ok: true, text: "迟到的模型摘要" })) : { ok: true, text: "今日汇总：检查备份/更新。" };
   } };
   const app = fixture({ engines, dataDir, aiTimeoutMs: 5 }).boot();
   const settings = (await app.call("GET /preferences")).body.settings;
   await app.call("PUT /preferences", { ...settings, rules: [rule("digest", channelIds[0])] });
-  await app.notify(info);
+  await app.notify({ ...info, title:"Daily report token=hidden-fixture" });
   const preview = async useAi => (await app.call("POST /digest", { dryRun: true, useAi })).body.deliveries[0].text;
   const original = await preview(false);
   assert.equal(invocation, undefined);
-  assert.match(await preview(true), /请先查看需要处理的通知/);
+  assert.match(await preview(true), /今日汇总：检查备份\/更新/);
   assert.equal(invocation.sandbox, "read-only");
   assert.equal(invocation.mcpServers, undefined);
-  assert.doesNotMatch(invocation.prompt, /Untrusted body|Daily report|NAS/);
+  assert.match(invocation.prompt, /Daily report \[已隐藏\]/);
+  assert.match(invocation.prompt, /"categories"/);
+  assert.doesNotMatch(invocation.prompt, /Untrusted body|hidden-fixture/);
   timeout = true;
   assert.equal(await preview(true), original);
   assert.equal(invocation.signal.aborted, true);

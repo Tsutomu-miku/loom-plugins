@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { access, readFile, realpath, stat } from "node:fs/promises";
+import { access, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, normalize, sep } from "node:path";
-import { runSsh } from "./commands.mjs";
+import { remoteFile } from "./ssh-files.mjs";
 import { createFiles } from "./generated-files.mjs";
 
 const within = (root, path) => path === root || path.startsWith(root + sep);
@@ -67,32 +67,6 @@ const rootsFor = (roots,input) => {
   if (!required.length || !required.every(path=>pathOk(path)&&roots.some(root=>within(root,path)))) err("file_path_forbidden");
   return [...new Set(required.map(path=>roots.find(root=>within(root,path))))];
 };
-const packedSource = new URL("./generated-files.mjs",import.meta.url);
-let packed;
-async function remoteFile(target,input,signal) {
-  packed ??= readFile(packedSource,"utf8");
-  const program=await packed;
-  const code=program+`
-const request = ${JSON.stringify(input)};
-const accessible = async path => { try { return (await (await import("node:fs/promises")).stat(path)).isDirectory(); } catch { return false; } };
-try {
-  if(request.probe) {
-    const paths = await Promise.all(request.roots.map(async path => [path,await accessible(path)]));
-    process.stdout.write(JSON.stringify({ data:Object.fromEntries(paths) }));
-  } else {
-    const module = await createFiles(request.roots);
-    const data = await module.request(request.method,request.path,new URLSearchParams(request.input),request.input);
-    process.stdout.write(JSON.stringify({ data }));
-  }
-} catch(error) { process.stdout.write(JSON.stringify({ error:error.code ?? "remote_files_failed" })); }`;
-  const result=await runSsh(target,"node --input-type=module -",{stdin:code,signal,cap:2_200_000});
-  if(!result.ok)err("ssh_node_unavailable");
-  let body;
-  try {body=JSON.parse(result.stdout);} catch{return err("remote_files_failed");}
-  if(body.error)err(/^[a-z_]+$/.test(body.error)?body.error:"remote_files_failed");
-  return body.data;
-}
-
 export function fileBackend(ctx,settings) {
   const { fileMode,sshTarget,directories }=settings;
   const roots=directories.map(row=>row.path);
@@ -114,9 +88,9 @@ export function fileBackend(ctx,settings) {
         }))};
     }
     if(fileMode==="ssh"){
-      const found=await remoteFile(sshTarget,{probe:true,roots},signal).catch(()=>undefined);
+      const found=await remoteFile(sshTarget,"probe",{},roots,signal).catch(()=>undefined);
       return {available:Boolean(found),directories:directories.map(row=>({...row,ready:found?.[row.path]===true,
-        reason:found?.[row.path]===true?undefined:found?"not_accessible":"ssh_node_unavailable"}))};
+        reason:found?.[row.path]===true?undefined:found?"not_accessible":"ssh_files_unavailable"}))};
     }
     return {available:true,directories:await Promise.all(directories.map(async row=>{
       const ready=await accessible(row.path) && !localForbidden().some(path=>within(path,row.path));
@@ -132,7 +106,7 @@ export function fileBackend(ctx,settings) {
       if(!agent)err("host_agent_unavailable");
       return agent.files(method,operation,input,signal);
     }
-    if(fileMode==="ssh") return remoteFile(sshTarget,{roots:selected,method,path,input},signal);
+    if(fileMode==="ssh") return remoteFile(sshTarget,operation || "delete",input,selected,signal);
     const denied=localForbidden();
     for (const root of selected) {
       let actual;

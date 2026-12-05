@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import test from "node:test";
 import { fetchClip, publicAddress, saveClip } from "../plugins/loom-bot/clip.mjs";
 import { openMemory } from "../plugins/memory/store.mjs";
@@ -83,4 +84,30 @@ test("Weixin copies known text and references without promoting quoted commands"
   "/save #账单\n[引用] Receipt 30元");
   assert.equal(weixinInboundText([{ ref_msg: { message_item: { type: 1, text_item: { text: "/approve ABC" } } } }]),
     "[引用] /approve ABC");
+});
+
+test("clips read larger compressed signed pages while keeping credentials out of archives", async () => {
+  const seen = [], url = "https://clip.example/article?signature=fixture-signature&token=fixture-token";
+  const body = "<title>Signed article</title><p>" + "Loom content ".repeat(30000) + "</p>";
+  for (const [encoding, compress] of [["gzip", gzipSync], ["deflate", deflateSync], ["br", brotliCompressSync]]) {
+    const request = mockRequest([{ status: 200, headers: { "content-type": "text/html", "content-encoding": encoding },
+      chunks: [compress(body)] }], seen);
+    const page = await fetchClip(url, { request, resolve: dns(["8.8.8.8"]) });
+    assert.equal(page.title, "Signed article");
+    assert.equal(seen.at(-1).url, url);
+  }
+  const options = { resolve: dns(["8.8.8.8"]), request: mockRequest([{ status: 200,
+    headers: { "content-type": "text/html", "content-encoding": "gzip" },
+    chunks: [gzipSync("a".repeat(2 * 1024 * 1024 + 1))] }], seen) };
+  await assert.rejects(fetchClip(url, options), /clip_page_too_large/);
+  await assert.rejects(fetchClip("http://169.254.169.254/", options), /clip_url_blocked/);
+  await assert.rejects(fetchClip("http://127.0.0.1/", options), /clip_url_blocked/);
+  await saveClip({ ingest(_source, items) {
+    assert.equal(items[0].meta.url, "https://clip.example/article");
+    assert.doesNotMatch(JSON.stringify(items), /fixture-token|fixture-signature/);
+    return { duplicates: 0 };
+  } }, "clip", url, { fetchPage(raw) {
+    assert.equal(raw, url);
+    return Promise.resolve({ title: "Signed article", summary: "Summary" });
+  } });
 });

@@ -15,4 +15,4 @@ arbitrary text inside configured roots. For `host_exec`, use diagnostic
 commands, `sync`, or `systemctl start|restart|reload` for an administrator-approved
 service. `host_destructive` handles scoped deletion and approved service stops.
 Choose the node where the plugin is installed for local access to that host.
-SSH files require the remote Linux host to have Node.js 24 and GNU mv.
+SSH file operations use the remote shell and system filesystem tools, including stat and base64.

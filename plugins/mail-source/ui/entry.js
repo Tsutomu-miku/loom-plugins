@@ -25,7 +25,6 @@ const words = {
   mail_invalid_account: ["请检查邮箱配置与同步范围。", "Check the account settings and sync range."],
   mail_invalid_password: ["请填写有效的邮箱授权码或密码。", "Enter a valid app password or password."],
   mail_invalid_proxy: ["请填写不含路径或凭据的 HTTP(S) 代理地址。", "Enter an HTTP(S) proxy without a path or credentials."],
-  mail_notice_filter_required: ["开启通知前，请指定分类或关键词。", "Choose a category or keyword before forwarding notifications."],
   mail_credentials_unavailable: ["无法读取此邮箱的加密凭据。", "The encrypted account credentials are unavailable."],
   mail_proxy_failed: ["无法通过指定代理建立连接。", "Could not connect through the configured proxy."],
   mail_login_failed: ["邮箱拒绝登录，请检查用户名和授权码。", "The mailbox rejected the username or password."],

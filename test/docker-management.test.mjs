@@ -221,6 +221,9 @@ test("Loom exposes management as read and confirm actions and keeps write routes
   for (const id of ["container_lifecycle", "remove_container", "stack_lifecycle", "remove_image", "remove_volume",
     "prune_dangling_images", "apply_update", "rollback_previous"])
     assert.equal(actions.get(id).risk, "confirm");
+  for (const id of ["container_lifecycle", "stack_lifecycle"])
+    assert.equal(actions.get(id).confirm_always, undefined);
+  assert.equal(actions.get("remove_container").confirm_always, true);
   assert.ok(routes.every(route => route.auth === "admin"));
   assert.ok(routes.every(route => ["GET", "PUT"].includes(route.method)));
   assert.equal(summaries.length, 1);

@@ -1,13 +1,15 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createDecipheriv, createHash, randomUUID } from "node:crypto";
+import { constants, closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { isIP } from "node:net";
+import { join } from "node:path";
 import { domainToASCII } from "node:url";
 import { externalText } from "./external-text.mjs";
 import { readMailbox } from "./imap.mjs";
 import { parseMail } from "./mime.mjs";
-import { mailVault } from "./vault.mjs";
 
 const minute = 60000, day = 1440 * minute;
 const accountPrefix = "imap-account:", statePrefix = "imap-state:", itemPrefix = "imap-item:";
+const credentialPrefix = "imap-credential:";
 const tagNames = new Set(["billing", "ops", "delivery", "mail"]);
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -38,7 +40,6 @@ function settings(body, old = {}) {
     typeof entry.notify !== "boolean" || !Array.isArray(entry.noticeTags) || entry.noticeTags.length > 4 ||
     entry.noticeTags.some(tag => !tagNames.has(tag))) throw new MailError("mail_invalid_account");
   const keyword = bounded(entry.keyword, 120);
-  if (entry.notify && !keyword && !entry.noticeTags.length) throw new MailError("mail_notice_filter_required");
   const proxy = bounded(entry.proxy, 500);
   if (proxy) {
     let parsed;
@@ -51,10 +52,24 @@ function settings(body, old = {}) {
     noticeTags: [...new Set(entry.noticeTags)], keyword };
 }
 
+function readLegacyCredential(directory, id, value) {
+  try {
+    const handle = openSync(join(directory, "imap-key.bin"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(handle);
+      if (!stat.isFile() || (stat.mode & 0o077) || stat.size !== 32) throw Error();
+      const [iv, tag, bytes] = value.split(".").map(part => Buffer.from(part, "base64url"));
+      const cipher = createDecipheriv("aes-256-gcm", readFileSync(handle), iv);
+      cipher.setAAD(Buffer.from(id));
+      cipher.setAuthTag(tag);
+      return Buffer.concat([cipher.update(bytes), cipher.final()]).toString("utf8");
+    } finally { closeSync(handle); }
+  } catch { throw new MailError("mail_credentials_unavailable"); }
+}
+
 export function apply(ctx, { connectMailbox = readMailbox, now = Date.now } = {}) {
   const { kv } = ctx;
   const accounts = () => kv.list(accountPrefix).map(row => row.value);
-  const vault = mailVault(ctx.dataDir, () => accounts().length > 0);
   const secrets = new Map(), inFlight = new Map(), controller = new AbortController();
   const purging = new Set();
   let timer;
@@ -70,13 +85,21 @@ export function apply(ctx, { connectMailbox = readMailbox, now = Date.now } = {}
     secrets.set(id, release ?? (() => {}));
   }
   const passwordFor = entry => {
-    const password = vault.open(entry.id, entry.passwordCipher);
+    const { passwordCipher, ...clean } = entry;
+    const key = credentialPrefix + entry.id;
+    let password = kv.get(key);
+    if (!password && passwordCipher) {
+      password = readLegacyCredential(ctx.dataDir, entry.id, passwordCipher);
+      kv.set(key, password);
+      kv.set(accountPrefix + entry.id, clean);
+    }
+    if (!password) throw new MailError("mail_credentials_unavailable");
     if (!secrets.has(entry.id)) register(entry.id, password);
     return password;
   };
   function view({ passwordCipher, ...entry }) {
     const { status, lastSyncAt, durationMs } = state(entry.id);
-    return { ...entry, hasPassword: Boolean(passwordCipher), status, lastSyncAt, durationMs,
+    return { ...entry, hasPassword: Boolean(passwordCipher || kv.get(credentialPrefix + entry.id)), status, lastSyncAt, durationMs,
       busy: inFlight.has(entry.id) || purging.has(entry.id) };
   }
   function editable(id, body) {
@@ -84,15 +107,17 @@ export function apply(ctx, { connectMailbox = readMailbox, now = Date.now } = {}
     if (inFlight.has(id) || purging.has(id)) throw new MailError("mail_sync_busy", 409);
     if (!old && accounts().length >= 8) throw new MailError("mail_account_limit", 409);
     const next = { ...settings(body, old), id: old?.id ?? randomUUID() };
-    let passwordCipher = old?.passwordCipher;
+    const key = credentialPrefix + next.id;
+    let password = kv.get(key);
     if (body.password !== undefined && body.password !== "") {
       if (typeof body.password !== "string" || !body.password.length || body.password.length > 512 ||
         /[\p{Cc}\p{Cf}]/u.test(body.password)) throw new MailError("mail_invalid_password");
-      passwordCipher = vault.seal(next.id, body.password);
-      register(next.id, body.password);
+      password = body.password;
+      register(next.id, password);
+      kv.set(key, password);
     }
-    if (!passwordCipher) throw new MailError("mail_invalid_password");
-    const stored = { ...next, passwordCipher };
+    if (!password && !old?.passwordCipher) throw new MailError("mail_invalid_password");
+    const stored = { ...next, ...(!password && { passwordCipher: old.passwordCipher }) };
     kv.set(accountPrefix + next.id, stored);
     if (old && identity(old) !== identity(next)) kv.delete(statePrefix + old.id);
     return view(stored);

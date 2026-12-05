@@ -3,7 +3,7 @@ import { createServer, setGlobalProxyFromEnv } from "node:http";
 import { networkInterfaces } from "node:os";
 import { setImmediate as flush } from "node:timers/promises";
 import test from "node:test";
-import { addressAllowed, checkPath, ConnectorError, createClient, redactor, urlFor } from "../plugins/connectors/client.mjs";
+import { addressAllowed, checkPath, checkPublicTarget, ConnectorError, createClient, redactor, urlFor } from "../plugins/connectors/client.mjs";
 import { cleanRecord } from "../plugins/connectors/records.mjs";
 import { apply } from "../plugins/connectors/host.mjs";
 
@@ -97,6 +97,26 @@ test("URL, DNS, redirects, response bounds and credential redaction are enforced
   const scrub = redactor(["phrase+fixture"]);
   const clean = scrub({ token: "never-log", text: "Bearer volatile phrase%2Bfixture", shadow: "phrase+fixture" });
   assert.doesNotMatch(JSON.stringify(clean), /never-log|volatile|phrase/);
+});
+
+test("administrators can configure a loopback connector without allowing loopback in external inputs", async t => {
+  for (const url of ["http://127.0.0.1:8096", "http://localhost:3000", "http://[::1]:8096"])
+    assert.equal(urlFor(url).href, url + "/");
+  const local = createServer((_req, res) => res.end('{"connected":true}'));
+  await new Promise(resolve => local.listen(0, "127.0.0.1", resolve));
+  t.after(() => { local.closeAllConnections(); local.close(); });
+  const port = local.address().port;
+  for (const host of ["127.0.0.1", "localhost"]) {
+    const client = createClient({ baseUrl: "http://" + host + ":" + port, useProxy: true }, { env: {} });
+    t.after(() => client.close());
+    assert.deepEqual((await client.request("/health")).body, { connected: true });
+  }
+  const alias = createClient({ baseUrl: "http://untrusted.test" }, {
+    resolve: async () => [{ address: "127.0.0.1", family: 4 }],
+  });
+  t.after(() => alias.close());
+  await assert.rejects(alias.request("/health"), { code: "blocked_address" });
+  await assert.rejects(checkPublicTarget("http://127.0.0.1/"), { code: "blocked_address" });
 });
 
 test("qBittorrent renews its SID once and sends only approved control/add requests", async t => {
