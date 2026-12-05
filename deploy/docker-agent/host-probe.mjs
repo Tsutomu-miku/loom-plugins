@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
-import { readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { open, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -30,6 +30,41 @@ export function processStat(value) {
     state: item[3], ticks, start };
 }
 
+export function processContainer(cgroup) {
+  for (const line of cgroup.split("\n")) {
+    const match = /(?:^|\/)(?:docker\/([a-f0-9]{64})|docker-([a-f0-9]{64})\.scope)(?:\/|$)/.exec(line.split(":").slice(2).join(":"));
+    if (match) return match[1] ?? match[2];
+  }
+  return null;
+}
+
+export function commandSummary(raw) {
+  const [program, ...args] = raw.split("\0");
+  if (!program || !/^[a-z0-9_.+-]+$/i.test(basename(program))) return null;
+  // Command-line arguments may contain credentials even without a recognizable
+  // flag. Keep the program and ordinary option names, never their values.
+  const flags = args.flatMap(arg => /^--[a-z][a-z0-9-]{0,24}$/i.test(arg) &&
+    !/token|secret|password|passwd|cookie|credential|auth|private|key|login/i.test(arg) ? [arg] : []);
+  return safeLog([basename(program), ...flags].join(" "), []).slice(0, 120);
+}
+
+async function processMetadata(proc, item) {
+  const base = join(proc, String(item.pid));
+  const cgroup = await text(join(base, "cgroup"));
+  let cmdSummary = null;
+  try {
+    const file = await open(join(base, "cmdline"), "r");
+    try {
+      const buffer = Buffer.alloc(2048);
+      const { bytesRead } = await file.read(buffer);
+      cmdSummary = commandSummary(buffer.toString("utf8", 0, bytesRead));
+    } finally { await file.close(); }
+  } catch { /* Processes can exit or hide their command line between samples. */ }
+  if (processStat(await text(join(base, "stat")))?.start !== item.start)
+    return { containerId: null, cmdSummary: null };
+  return { containerId: processContainer(cgroup), cmdSummary };
+}
+
 async function captureProcesses(proc) {
   const cpu = (await text(join(proc, "stat"))).split("\n", 1)[0].trim().split(/\s+/);
   const ticks = cpu[0] === "cpu" ? cpu.slice(1, 9).reduce((sum, part) => sum + Number(part), 0) : 0;
@@ -55,11 +90,12 @@ async function topProcesses(proc, wait) {
       ? Math.round(Math.max(0, Math.min(100, 100 * (item.ticks - before.ticks) / total)) * 10) / 10 : null;
     const status = await text(join(proc, String(item.pid), "status"));
     const rss = /^VmRSS:\s*(\d+)\s*kB/m.exec(status);
-    ranked.push({ pid: item.pid, name: item.name, state: item.state, cpuPct, memBytes: rss ? Number(rss[1]) * 1024 : 0 });
+    ranked.push({ pid: item.pid, name: item.name, start: item.start, state: item.state, cpuPct, memBytes: rss ? Number(rss[1]) * 1024 : 0 });
   }
   const cpu = [...ranked].sort((a, b) => (b.cpuPct ?? 0) - (a.cpuPct ?? 0) || b.memBytes - a.memBytes);
   const memory = [...ranked].sort((a, b) => b.memBytes - a.memBytes);
-  return [...new Map([...cpu.slice(0, 4), ...memory.slice(0, 4), ...cpu].map(item => [item.pid, item])).values()].slice(0, 8);
+  const top = [...new Map([...cpu.slice(0, 4), ...memory.slice(0, 4), ...cpu].map(item => [item.pid, item])).values()].slice(0, 8);
+  return Promise.all(top.map(async ({ start, ...item }) => ({ ...item, ...await processMetadata(proc, { ...item, start }) })));
 }
 
 export function raidStatus(mdstat) {
