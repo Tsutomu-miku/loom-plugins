@@ -125,8 +125,9 @@ export function apply(ctx, { connectMailbox = readMailbox, now = Date.now } = {}
   const recent = entry => kv.list(itemsAt(entry.id)).map(row => row.value).filter(row =>
     Date.parse(row.occurredAt) >= now() - entry.retentionDays * day).sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   function trim(entry) {
-    const keep = new Set(recent(entry).slice(0, 100).map(row => row.dedupKey));
-    for (const row of kv.list(itemsAt(entry.id))) if (!keep.has(row.value.dedupKey)) kv.delete(row.key);
+    const cutoff = now() - entry.retentionDays * day;
+    for (const row of kv.list(itemsAt(entry.id)))
+      if (Date.parse(row.value.occurredAt) < cutoff) kv.delete(row.key);
   }
   function query(input) {
     if (input.accountId) account(input.accountId);
@@ -135,11 +136,19 @@ export function apply(ctx, { connectMailbox = readMailbox, now = Date.now } = {}
     const sender = (typeof input.sender === "string" ? input.sender : "").slice(0, 160).toLowerCase();
     const tags = Array.isArray(input.tags) ? input.tags.slice(0, 4) : [];
     const limit = Math.max(1, Math.min(100, Number(input.limit) || 50));
-    return { items: scope.flatMap(recent).filter(row =>
+    const offset = Math.max(0, Number(input.offset) || 0);
+    const matches = scope.flatMap(recent).filter(row =>
       (!q || (row.title + "\n" + row.content).toLowerCase().includes(q)) &&
       (!sender || row.sender.toLowerCase().includes(sender)) && tags.every(tag => row.tags.includes(tag)))
-      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
-      .slice(0, limit).map(({ archived, ...row }) => row) };
+      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || a.dedupKey.localeCompare(b.dedupKey));
+    const items = [];
+    let bytes = 0;
+    for (const { archived, ...row } of matches.slice(offset, offset + limit)) {
+      bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (bytes > 240 * 1024) break;
+      items.push(row);
+    }
+    return { items, nextOffset: offset + items.length < matches.length ? offset + items.length : null };
   }
   async function publish(entry, row) {
     if (controller.signal.aborted) return;
@@ -256,13 +265,15 @@ export function apply(ctx, { connectMailbox = readMailbox, now = Date.now } = {}
   route("GET", "/messages", ({ query: filters = {} }) =>
     query({ ...filters, tags: typeof filters.tags === "string" ? filters.tags.split(",").filter(Boolean) : [] }));
   const scope = { accountId: { type: "string", pattern: uuid.source } };
-  const listFields = { ...scope, limit: { type: "integer", minimum: 1, maximum: 100 } };
+  const listFields = { ...scope, limit: { type: "integer", minimum: 1, maximum: 100 },
+    offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } };
   const searchFields = { ...listFields, q: { type: "string", maxLength: 280 }, sender: { type: "string", maxLength: 160 },
     tags: { type: "array", maxItems: 4, items: { enum: [...tagNames] } } };
   for (const [id, name, fields, required, run] of [
     ["list", "查看最近邮件摘要", listFields, [], query], ["search", "检索邮件摘要", searchFields, [], query],
     ["sync", "同步只读邮件摘要", scope, ["accountId"], (input, signal) => sync(input.accountId, signal)],
-  ]) ctx.registerAction({ id, name, description: name, risk: "read", timeout_seconds: id === "sync" ? 120 : 10,
+  ]) ctx.registerAction({ id, name, description: id === "sync" ? name : name + "。以 nextOffset 继续读取。",
+    risk: "read", timeout_seconds: id === "sync" ? 120 : 10,
     input_schema: { type: "object", additionalProperties: false, properties: fields, required },
     async handler({ input }, { signal } = {}) {
       try { return { ok: true, summary: name, data: await run(input, signal) }; }

@@ -14,6 +14,7 @@ const copy = {
   failure:["无法读取通知，请重试。","Could not load notifications. Try again."],
   empty:["没有符合条件的通知","No matching notifications"], noUnread:["没有未读通知","No unread notifications"],
   category:["分类","Category"], level:["级别","Level"], minimum:["最低级别","Minimum level"],
+  previousPage:["上一页","Previous page"], nextPage:["下一页","Next page"],
   ops:["运维","Operations"], ai:["AI 协作","AI collaboration"], billing:["账单订阅","Billing"],
   approval:["审批","Approvals"], system:["系统","System"], info:["信息","Info"], warn:["警告","Warning"], error:["错误","Error"],
   delivery:["投递回执","Delivery receipts"], sent:["已送达","Delivered"], failed:["失败","Failed"], pending:["投递中","Pending"],
@@ -193,6 +194,7 @@ export function mountPage(container,sdk) {
   container.append(root);
   let tab=globalThis.location?.search && new URLSearchParams(location.search).get("tab")==="rules"?"rules":"inbox";
   let state="unread", category="", level="", inbox, preferences, draft, error="", loading=false, requestVersion=0;
+  let offsets=[0];
   let approvalStatus, approvalChannel, approvalError="", approvalReadFailed=false, approvalBusy=false;
   let disposeHooks, showMuted=false;
   const digestState={useAi:false};
@@ -238,7 +240,11 @@ export function mountPage(container,sdk) {
       ${select("level","level",["",...levels],level,"all")}
       </div>
       ${inbox?.groups.length?["action","fyi","noise"].map(triageMarkup).join(""):
-        `<p class="lm-empty">${escape(t(loading?"load":"empty"))}</p>`}</section>`;
+        `<p class="lm-empty">${escape(t(loading?"load":"empty"))}</p>`}
+      <div class="lm-actions">
+      ${offsets.length>1?button(t("previousPage"),"data-page-back","lm-btn-sm"):""}
+      ${inbox?.nextOffset!=null?button(t("nextPage"),"data-page-next","lm-btn-sm"):""}
+      </div></section>`;
   }
   function triageMarkup(triage) {
     const groups=inbox.groups.filter(group=>(group.newest.triage??"fyi")===triage);
@@ -348,7 +354,7 @@ export function mountPage(container,sdk) {
     loading=true;
     try{
       if(view==="inbox") {
-        const result=await request(sdk,"inbox?"+new URLSearchParams({status:state,category,level}));
+        const result=await request(sdk,"inbox?"+new URLSearchParams({status:state,category,level,offset:offsets.at(-1)}));
         if(current!==requestVersion||sdk.signal.aborted)return;
         inbox=result;
       } else {
@@ -408,7 +414,9 @@ export function mountPage(container,sdk) {
       if(tab===action.tab)return;
       requestVersion++;loading=false;tab=action.tab;error="";render();void refresh({force:true});
     }
-    else if(action.state){state=action.state;render();void refresh({force:true});}
+    else if(action.state){state=action.state;offsets=[0];render();void refresh({force:true});}
+    else if("pageBack" in action&&offsets.length>1){offsets.pop();void refresh({force:true});}
+    else if("pageNext" in action&&inbox?.nextOffset!=null&&!loading){offsets.push(inbox.nextOffset);void refresh({force:true});}
     else if("manage" in action)sdk.navigate("/plugins");
     else if("retry" in action)void refresh({force:true});
     else if(("weixinEnable" in action||"weixinDisable" in action)&&!approvalBusy) {
@@ -485,6 +493,7 @@ export function mountPage(container,sdk) {
     if(name==="category")category=value;
     else if(name==="level")level=value;
     else return;
+    offsets=[0];
     void refresh({force:true});
   };
   root.onsubmit=event=>{

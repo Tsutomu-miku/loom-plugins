@@ -5,10 +5,12 @@ const text = (maxLength = 4096) => ({ type: "string", minLength: 1, maxLength })
 const natural = (maximum, minimum = 0) => ({ type: "integer", minimum, maximum });
 const bool = { type: "boolean" };
 const actions = [
-  ["list_dir", "列出目录", "read", "GET", "list", { path: text(), limit: natural(500, 1), offset: natural(20000), sort: { enum: ["name","size","mtime"] } }, ["path"]],
+  ["list_dir", "列出目录，用 nextOffset 续查至 null", "read", "GET", "list", { path: text(),
+    limit: natural(Number.MAX_SAFE_INTEGER, 1), offset: natural(Number.MAX_SAFE_INTEGER), sort: { enum: ["name","size","mtime"] } }, ["path"]],
   ["stat_path", "读取路径元信息", "read", "GET", "stat", { path: text() }, ["path"]],
   ["search_files", "搜索文件", "read", "GET", "search", {
     path: text(), keyword: text(255), suffix: text(64), minSize: natural(Number.MAX_SAFE_INTEGER),
+    kind: { enum: ["file", "dir", "symlink"] }, links: { type: "string", pattern: "^[+-]?\\d{1,15}$" },
     limit: { ...natural(Number.MAX_SAFE_INTEGER, 1), description: "本页期望结果数。默认 50。" },
     offset: { ...natural(Number.MAX_SAFE_INTEGER), description: "续查位置，直接传入上次返回的 nextOffset。" },
   }, ["path"]],
@@ -121,7 +123,7 @@ export function apply(ctx) {
       ? "搜索已开放目录。保持筛选条件不变，用返回的 nextOffset 作为下一次的 offset，直到 nextOffset 为 null。空页也可能需要续查。"
       : name + "，仅限已开放目录。";
     ctx.registerAction({ id, name, risk, description,
-      timeout_seconds: 30, input_schema: schema(properties, required),
+      timeout_seconds: id === "delete" || id === "disk_usage" ? 120 : 30, input_schema: schema(properties, required),
       async handler({ input }, { signal }) {
         try {
           if (id === "move_overwrite") input = { ...input, overwrite: true };
@@ -161,19 +163,35 @@ export function apply(ctx) {
           const data=await request("GET","du",{path},runSignal);
           return {ok:true,summary:name,data};
         }
+        if(op==="@df"){
+          await request("GET","stat",{path},runSignal);
+          const data=await executeHostCommand([["df","-h",path],...stages.slice(1)],config,runSignal);
+          return {ok:data.ok,summary:data.ok?name:"host_command_failed",data};
+        }
+        if(op==="@find"){
+          const [, , kind, links]=stages[0];
+          const result=await request("GET","search",{path,limit:Number.MAX_SAFE_INTEGER,
+            ...(kind&&{kind}),...(links&&{links})},runSignal);
+          const text=result.items.map(item=>item.path.replace(/[\r\n]/g," ")).join("\n");
+          const data=await executeHostCommand(stages.slice(1),config,runSignal,text&&text+"\n");
+          return {ok:data.ok,summary:data.ok?name:"host_command_failed",
+            data:{...data,truncated:Boolean(data.truncated||result.truncated),nextOffset:result.nextOffset}};
+        }
         if(op==="@list_dir" || op==="@disk_summary"){
           const target=path ?? config.directories[0]?.path;
           if (!target) throw new Error("file_root_unavailable");
-          let lines, truncated;
+          let lines, truncated, nextOffset;
           if(op==="@list_dir"){
-            const result=await request("GET","list",{path:target,limit:500},runSignal);
+            const result=await request("GET","list",{path:target,limit:Number.MAX_SAFE_INTEGER},runSignal);
             const includeHidden=stages[0][3]==="all";
             lines=result.items.filter(item=>includeHidden||!item.name.startsWith(".")).map(item=>recursive==="long" ?
               [item.kind,item.mode,item.nlink,item.size,item.mtime,item.name].join("\t") : item.name);
             truncated=result.truncated||result.nextOffset!==null&&result.nextOffset!==undefined;
+            nextOffset=result.nextOffset;
           } else {
             const result=await request("GET","du",{path:target,limit:200},runSignal);
-            const bytes=result.items.reduce((sum,item)=>sum+item.bytes,0);
+            const bytes=result.totalBytes;
+            if (!Number.isFinite(bytes)) throw Error("disk_total_unavailable");
             const units=["B","KiB","MiB","GiB","TiB"];
             const unit=Math.min(units.length-1,Math.floor(Math.log(Math.max(1,bytes))/Math.log(1024)));
             lines=[(bytes/1024**unit).toFixed(unit ? 1 : 0)+" "+units[unit]+"\t"+target];
@@ -181,7 +199,8 @@ export function apply(ctx) {
           }
           const listing=lines.map(line=>line.replace(/[\r\n]/g," ")).join("\n");
           const data=await executeHostCommand(stages.slice(1),config,runSignal,listing&&listing+"\n");
-          return {ok:data.ok,summary:data.ok?name:"host_command_failed",data:{...data,truncated:Boolean(data.truncated||truncated)}};
+          return {ok:data.ok,summary:data.ok?name:"host_command_failed",
+            data:{...data,truncated:Boolean(data.truncated||truncated),...(nextOffset !== undefined && {nextOffset})}};
         }
         const data=await executeHostCommand(stages,config,runSignal);
         return { ok:data.ok, summary:data.ok ? name : "host_command_failed", data };

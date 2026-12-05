@@ -9,7 +9,7 @@ const words = {
   cleared: ["已清空该邮箱的 Loom 归档。", "The account's Loom archive was cleared."],
   clearLocal: ["已清空本地摘要。长期记忆服务不可用。", "Local summaries cleared. The memory service is unavailable."],
   noAccounts: ["添加邮箱后即可同步只读摘要。", "Add an account to sync mail summaries."],
-  noMessages: ["暂无符合条件的邮件。", "No matching messages."],
+  noMessages: ["暂无符合条件的邮件。", "No matching messages."], moreMessages: ["加载更多邮件", "Load more messages"],
   waiting: ["尚未同步", "Never synced"], search: ["搜索", "Search"], keywords: ["主题或正文", "Subject or body"],
   sender: ["发件人", "Sender"], all: ["全部邮箱", "All accounts"], any: ["全部分类", "All categories"],
   billing: ["账单", "Billing"], ops: ["告警与安全", "Operations"], delivery: ["订单与物流", "Delivery"], mail: ["普通", "General"],
@@ -45,7 +45,7 @@ export function mount(container, sdk) {
   stylesheet.rel = "stylesheet";
   stylesheet.href = new URL("./style.css", import.meta.url).href;
   document.head.append(stylesheet);
-  let tab = "messages", accounts = [], rows = [], archiveAvailable = true, message, activeDialog, busy = false, revision = 0;
+  let tab = "messages", accounts = [], rows = [], archiveAvailable = true, message, activeDialog, busy = false, revision = 0, nextOffset;
   let filter = { accountId: "", q: "", sender: "", tags: "" };
   const t = key => words[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
   const call = (path, method = "GET", body) => sdk.apiFetch(path, { method, body });
@@ -75,7 +75,8 @@ export function mount(container, sdk) {
       (rows.length ? rows.map(row => '<details class="mail-message"><summary><div><strong>' + escape(row.title) + '</strong><small>' +
         escape(row.sender) + '</small></div><div class="lm-actions">' + row.tags.map(tag => '<span class="lm-badge">' + escape(t(tag)) + '</span>').join("") +
         '<time>' + escape(stamp(row.occurredAt, sdk.locale)) + '</time></div></summary><p>' + escape(row.content || "—") + '</p></details>').join("")
-        : '<p class="lm-empty">' + t("noMessages") + "</p>") + '</section>';
+        : '<p class="lm-empty">' + t("noMessages") + "</p>") +
+      (nextOffset != null ? button("moreMessages", "data-more-messages", "lm-btn-ghost") : "") + '</section>';
   }
 
   function accountsPanel() {
@@ -101,6 +102,7 @@ export function mount(container, sdk) {
     accounts = settings.accounts;
     archiveAvailable = settings.archiveAvailable;
     rows = entries.items;
+    nextOffset = entries.nextOffset;
     render();
   }
   function banner(text, error = false) { message = { text, error }; render(); }
@@ -190,6 +192,17 @@ export function mount(container, sdk) {
       search.elements.namedItem("accountId").onchange = readFilters;
     }
     container.querySelector("[data-add]")?.addEventListener("click", () => edit());
+    container.querySelector("[data-more-messages]")?.addEventListener("click", async event => {
+      event.currentTarget.disabled = true;
+      const request = revision, offset = nextOffset;
+      try {
+        const page = await call("messages?" + new URLSearchParams({ ...filter, offset }));
+        if (request !== revision || sdk.signal.aborted) return;
+        rows = [...new Map([...rows, ...page.items].map(row => [row.dedupKey, row])).values()];
+        nextOffset = page.nextOffset;
+        render();
+      } catch (error) { banner(explain(error), true); }
+    });
     container.querySelector("[data-sync]")?.addEventListener("click", event =>
       run(() => call(accountPath(event.currentTarget.dataset.sync) + "/sync", "POST", {}), "mail_synced"));
     for (const row of accounts) for (const action of ["edit", "toggle", "test", "clear"]) {

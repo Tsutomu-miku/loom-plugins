@@ -107,25 +107,28 @@ export function bounded(result, source, rows, maxBytes = maxResultBytes) {
 }
 
 export async function runQuery(entry, input, signal, scrub) {
-  assertion(object(input) && Object.keys(input).every(key => ["connectorId", "path", "query", "filter", "limit"].includes(key)),
+  assertion(object(input) && Object.keys(input).every(key => ["connectorId", "path", "query", "filter", "limit", "cursor"].includes(key)),
     "invalid_query");
-  const { path, filter, limit = 30 } = input;
-  assertion(Number.isInteger(limit) && limit >= 1 && limit <= 100, "invalid_query");
+  const { path, filter, cursor, limit = 30 } = input;
+  assertion(Number.isSafeInteger(limit) && limit >= 1, "invalid_query");
+  if (cursor !== undefined) assertion(object(cursor) && Object.keys(cursor).length === 2 &&
+    Number.isSafeInteger(cursor.page) && cursor.page > 0 && Number.isSafeInteger(cursor.offset) && cursor.offset >= 0, "invalid_query");
   queryPath(path, entry.record.driver, false, new URL(entry.record.baseUrl).pathname);
   const params = safeQuery(input.query), matches = matchFilter(filter);
   const paginated = entry.record.driver === "moviepilot" && /^\/api\/v1\/history\/transfer\/?$/i.test(path);
   const scan = paginated && filter !== undefined;
-  const first = Number(params?.page ?? 1), count = Number(params?.count ?? 50);
-  if (scan) assertion(Number.isSafeInteger(first) && first > 0 && first <= 10000 &&
+  const first = paginated ? cursor?.page ?? Number(params?.page ?? 1) : 1, count = Number(params?.count ?? 50);
+  if (scan || cursor && paginated) assertion(Number.isSafeInteger(first) && first > 0 &&
     Number.isSafeInteger(count) && count > 0 && count <= 100, "invalid_query");
+  if (cursor && !paginated) assertion(cursor.page === 1, "invalid_query");
   const started = Date.now();
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(17000)]);
-  let body, source, pagesScanned = 0, scannedRows = 0, scanComplete = false, upstreamTotal, status;
+  let body, source, pagesScanned = 0, scannedRows = 0, scanComplete = false, upstreamTotal, status, nextPage;
   const matched = [];
   for (let index = 0; index < (scan ? maxScanPages : 1); index++) {
     const page = first + index;
     const reply = await entry.driver.request(path, {
-      method: "GET", query: scan ? { ...params, page, count } : params,
+      method: "GET", query: scan ? { ...params, page, count } : cursor && paginated ? { ...params, page } : params,
       signal: timeout, responseLimit: maxResponseBytes,
     });
     status = reply.status;
@@ -139,18 +142,26 @@ export async function runQuery(entry, input, signal, scrub) {
     if (filter && !current) throw new ConnectorError("filter_requires_collection");
     const rows = current?.rows ?? [];
     scannedRows += rows.length;
-    matched.push(...rows.filter(row => matches(current?.mapped ? row[1] : row)));
+    for (let offset = index === 0 ? cursor?.offset ?? 0 : 0; offset < rows.length; offset++) {
+      if (matches(current?.mapped ? rows[offset][1] : rows[offset]))
+        matched.push({ row: rows[offset], page, offset });
+    }
     const perPage = Number(params?.count ?? (scan ? count : rows.length));
     const offset = paginated ? Math.max(0, first - 1) * perPage : 0;
-    scanComplete = upstreamTotal !== undefined ? offset + scannedRows >= upstreamTotal :
-      !scan || rows.length < count;
+    scanComplete = !rows.length || (upstreamTotal !== undefined ? offset + scannedRows >= upstreamTotal :
+      !scan || rows.length < count);
+    nextPage = paginated && !scanComplete ? { page: page + 1, offset: 0 } : null;
     if (scanComplete || !rows.length || matched.length >= limit) break;
   }
-  const selected = matched.slice(0, limit);
-  return bounded({ status, latencyMs: Date.now() - started, data: source ? source.replace(selected) : body,
+  const selected = matched.slice(0, limit).map(item => item.row);
+  const output = bounded({ status, latencyMs: Date.now() - started, data: source ? source.replace(selected) : body,
     returnedRows: source ? selected.length : undefined, totalMatched: source ? matched.length : undefined,
     pagesScanned, scannedRows, scanComplete, upstreamTotal,
-    truncated: matched.length > limit || !scanComplete }, source, selected);
+    truncated: matched.length > limit || !scanComplete }, source, selected, 240 * 1024);
+  const remaining = matched[output.returnedRows];
+  if (remaining && !output.returnedRows) throw new ConnectorError("response_exceeds_output_limit");
+  output.nextCursor = remaining ? { page: remaining.page, offset: remaining.offset } : nextPage ?? null;
+  return output;
 }
 
 export async function runEndpoint(entry, risk, input, signal, scrub) {

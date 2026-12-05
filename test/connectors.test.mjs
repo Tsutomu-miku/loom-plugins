@@ -437,6 +437,10 @@ test("filtered MoviePilot queries scan real-shaped envelopes without losing fals
   const noHits = await f.call("query", { ...common, filter: { field: "errmsg", contains: "does not match" } });
   assert.equal(noHits.data.returnedRows, 0);
   assert.deepEqual(pages, [1, 2, 3, 4, 5]);
+  assert.deepEqual(noHits.data.nextCursor, {page:6,offset:0});
+  const resumed = await f.call("query", { ...common, filter: filters, cursor: noHits.data.nextCursor });
+  assert.equal(pages.at(-2),6);
+  assert.equal(resumed.data.returnedRows,2);
   const route = await f.route("POST", "/connections/:id/query", { ...common, filter: filters }, record.id);
   assert.equal(route.body.data.data.list[0].status, false);
   pages = [];
@@ -451,7 +455,7 @@ test("raw GET guard rejects sensitive, mutating and traversing endpoints and lim
     calls++;
     assert.equal(req.method, "GET");
     assert.equal(url.pathname, "/connections");
-    return { body: { downloadTotal: 2048, connections: Array.from({ length: 50 }, (_, id) =>
+    return { body: { downloadTotal: 2048, connections: Array.from({ length: 180 }, (_, id) =>
       ({ id: String(id), metadata: { host: "a".repeat(1500) }, rule: "Match" })) } };
   });
   const f = harness(t);
@@ -464,11 +468,15 @@ test("raw GET guard rejects sensitive, mutating and traversing endpoints and lim
   assert.equal((await request("/connections", { query: { _method: "DELETE" } })).ok, false);
   assert.equal((await request("/connections", { filter: { field: "token", equals: false } })).ok, false);
   assert.equal(calls, 0);
-  const { data } = await request("/connections", { limit: 50 });
-  assert.ok(data.truncated && data.returnedRows > 0 && data.returnedRows < 50);
-  assert.equal(data.totalMatched, 50);
+  const { data } = await request("/connections", { limit: 180 });
+  assert.ok(data.truncated && data.returnedRows > 100 && data.returnedRows < 180);
+  assert.equal(data.totalMatched, 180);
   assert.equal(data.data.connections[0].metadata.host.length, 1500);
-  assert.ok(Buffer.byteLength(JSON.stringify(data)) <= 32 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify(data)) <= 256 * 1024);
+  const next = (await request("/connections", {limit:180,cursor:data.nextCursor})).data;
+  assert.equal(next.nextCursor,null);
+  assert.deepEqual([...data.data.connections,...next.data.connections].map(row=>row.id),
+    Array.from({length:180},(_,i)=>String(i)));
 });
 
 test("legacy connector rows and clients retain their permissions until a mode is selected", async t => {

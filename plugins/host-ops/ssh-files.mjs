@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative } from "node:path";
+import { createInterface } from "node:readline";
 import { quote, runSsh, startSsh } from "./commands.mjs";
-import { fileSearchPage, searchPageBytes, searchSliceMs } from "./generated-files.mjs";
+import { boundedText, directoryPage, fileSearchPage, searchPageBytes, searchSliceMs } from "./generated-files.mjs";
 
-const scanLimit = 20000;
 const byteLimit = 256 * 1024;
 const fail = code => { throw Error(code); };
 const decode = (value, encoding = "base64") => Buffer.from(value, encoding).toString("utf8");
@@ -28,32 +28,49 @@ function parseRow(line, realPrefix, path) {
     mtime: new Date(Number(date) * 1000).toISOString(), mode: mode.padStart(4, "0"), blocks: Number(blocks), dev };
 }
 
-function listing(rows, operation, input, truncated) {
+function listing(rows, operation, input) {
   const { path } = input;
   const limit = num(input.limit, operation === "list" ? 100 : 15,
-    1, operation === "list" ? 500 : 200);
+    1, operation === "list" ? Number.MAX_SAFE_INTEGER : 200);
   const publicRow = ({ blocks, dev, ...row }) => row;
   if (operation === "list") {
-    const offset = num(input.offset, 0, 0, scanLimit), sort = input.sort ?? "name";
+    const offset = num(input.offset, 0, 0, Number.MAX_SAFE_INTEGER), sort = input.sort ?? "name";
     if (!["name","size","mtime"].includes(sort)) fail("invalid_sort");
     rows.sort((a,b) => (sort === "size" ? b.size - a.size : sort === "mtime" ? b.mtime.localeCompare(a.mtime) : 0) ||
       a.name.localeCompare(b.name, undefined, { numeric: true }));
-    return { items: rows.slice(offset, offset + limit).map(publicRow), total: rows.length, truncated,
-      nextOffset: offset + limit < rows.length ? offset + limit : null };
+    return directoryPage(rows.map(publicRow), offset, limit);
   }
-  const bins = new Map(), seen = new Set();
+  const bins = new Map(), seen = new Set(), unique = new Set();
+  let totalBytes = 0;
   for (const row of rows) {
-    const head = join(path, relative(path, row.path).split("/")[0]), key = head + ":" + row.dev + ":" + row.inode;
+    const head = join(path, relative(path, row.path).split("/")[0]), inode = row.dev + ":" + row.inode;
+    if (!unique.has(inode)) { unique.add(inode); totalBytes += row.blocks * 512; }
+    const key = head + ":" + inode;
     if (seen.has(key)) continue;
     seen.add(key);
     bins.set(head, (bins.get(head) ?? 0) + row.blocks * 512);
   }
   return { items: [...bins].sort((a,b) => b[1]-a[1]).slice(0,limit).map(([path,bytes]) => ({ path,bytes })),
-    scanned: rows.length, truncated: truncated || bins.size > limit };
+    totalBytes, scanned: rows.length, truncated: false };
 }
 
 const shellRequest = args => "sh -s -- " + args.map(quote).join(" ");
 const rowPattern = /^row \S+ \w+ \d+ \d+ \d+ -?\d+ \d+ \d+ \d+$/;
+
+async function listRemote(target, args, operation, input, signal) {
+  const { child, result } = startSsh(target, shellRequest(args), { stdin: filesScript, signal, piped: true });
+  const rows = [];
+  let base, error;
+  for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
+    if (line.startsWith("base ")) base = decode(line.slice(5));
+    else if (base && rowPattern.test(line)) rows.push(parseRow(line, base, input.path));
+    else if (/^error [a-z_]+$/.test(line)) error = line.slice(6);
+  }
+  if (error) fail(error);
+  const outcome = await result;
+  if (!base || !outcome.ok || outcome.stderr) fail("ssh_files_unavailable");
+  return listing(rows, operation, input);
+}
 
 async function* searchPaths(stdout) {
   let pending = Buffer.alloc(0);
@@ -102,6 +119,40 @@ async function searchStats(target, args, candidates, source, path, signal) {
   return rows;
 }
 
+async function listByName(target, args, input, signal) {
+  const { child, result } = startSsh(target, shellRequest(["list-paths", ...args.slice(1)]),
+    { stdin: filesScript, signal, piped: true });
+  const names = [];
+  let source;
+  for await (const path of searchPaths(child.stdout)) {
+    if (!source) { source = path; continue; }
+    const location = relative(source, path);
+    if (!location || location === ".." || location.includes("/")) fail("ssh_files_unavailable");
+    names.push(location);
+  }
+  const outcome = await result;
+  if (!source || !outcome.ok) fail("ssh_files_unavailable");
+  names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const offset = num(input.offset, 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = num(input.limit, 100, 1, Number.MAX_SAFE_INTEGER);
+  const candidates = [];
+  let bytes = 0;
+  for (let index=offset; index<names.length && candidates.length<limit; index++) {
+    const location = names[index];
+    bytes += Buffer.byteLength(input.path) + 2 * Buffer.byteLength(location) + 160;
+    if (candidates.length && bytes > searchPageBytes) break;
+    candidates.push({ location, index });
+  }
+  const stats = await searchStats(target, ["search-stats", ...args.slice(1)], candidates, source, input.path, signal);
+  const rows = candidates.flatMap(({ location, index }) => {
+    const row = stats.get(join(input.path, location));
+    return row ? [{ row, index }] : [];
+  });
+  const page = directoryPage(rows.map(({ row }) => row), 0, limit);
+  const end = rows[page.items.length]?.index ?? offset + candidates.length;
+  return { ...page, total: names.length, nextOffset: end < names.length ? end : null };
+}
+
 async function searchRemote(target, args, input, signal) {
   const page = fileSearchPage(new URLSearchParams(input));
   const candidates = [];
@@ -111,7 +162,7 @@ async function searchRemote(target, args, input, signal) {
     for await (const path of searchPaths(process.child.stdout)) {
       if (!source) { source = path; continue; }
       if (position < page.offset) { position++; continue; }
-      if ((deadline !== undefined && Date.now() >= deadline) || (!page.minSize && candidates.length >= page.limit)) {
+      if ((deadline !== undefined && Date.now() >= deadline) || (!page.needsMetadata && candidates.length >= page.limit)) {
         more = true;
         break;
       }
@@ -143,7 +194,7 @@ export async function remoteFile(target, operation, input, roots, signal) {
   const rootFor = path => roots.find(root => path === root || path.startsWith(root + "/")) ?? "";
   const offset = operation === "read" ? num(input.offset, 0, 0, Number.MAX_SAFE_INTEGER) : 0;
   const limit = operation === "read" ? num(input.limit, 65536, 4, byteLimit) : 0;
-  const deadline = AbortSignal.timeout(operation === "search" ? 28000 : 15000);
+  const deadline = AbortSignal.timeout(["list", "du", "search"].includes(operation) ? 28000 : 15000);
   let script = filesScript;
   if (operation === "write") {
     if (typeof text !== "string" || Buffer.byteLength(text) > byteLimit ||
@@ -156,6 +207,9 @@ export async function remoteFile(target, operation, input, roots, signal) {
     operation === "write" ? randomUUID() : expectedInode ?? "", walker];
   const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
   if (operation === "search") return searchRemote(target, args, input, stop);
+  if (operation === "list" && (input.sort === undefined || input.sort === "name"))
+    return listByName(target, args, input, stop);
+  if (operation === "list" || operation === "du") return listRemote(target, args, operation, input, stop);
   const result = await runSsh(target, shellRequest(args), {
     stdin: script, signal: stop, cap: 12 * 1024 * 1024,
   });
@@ -172,13 +226,7 @@ export async function remoteFile(target, operation, input, roots, signal) {
     try { content = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(bytes, { stream: truncated }); }
     catch { fail("not_a_text_file"); }
     if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(content)) fail("not_a_text_file");
-    return { text: content, offset, nextOffset: offset + Buffer.byteLength(content), truncated };
-  }
-  if (["list","du"].includes(operation)) {
-    const base = decode(lines[0].slice(5));
-    const rows = lines.slice(1).filter(line => rowPattern.test(line));
-    return listing(rows.slice(0, scanLimit).map(line => parseRow(line, base, path)), operation, input,
-      result.clipped || rows.length > scanLimit);
+    return boundedText(content, offset, truncated);
   }
   if (operation === "stat" || operation === "delete") {
     const { blocks, dev, ...row } = parseRow(lines[0], null, path);

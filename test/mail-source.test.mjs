@@ -159,3 +159,29 @@ test("mail credentials stay encrypted and unavailable memory degrades to redacte
   assert.equal(parseTriggers([{ type: "event", event: events[0].type }])[0].event, events[0].type);
   assert.equal(eventInputs(events[0], "workflows").category, "billing");
 });
+
+test("mail keeps more than 100 local summaries within the configured retention period", async t => {
+  const dirname=await mkdtemp(join(tmpdir(),"loom-mail-pages-"));
+  t.after(()=>rm(dirname,{recursive:true,force:true}));
+  const store=new Map(), routes=new Map();
+  const now=Date.UTC(2026,11,5);
+  apply({ dataDir:dirname,kv:{get:key=>store.get(key),set:(key,value)=>store.set(key,value),delete:key=>store.delete(key),
+    list:prefix=>[...store].filter(([key])=>key.startsWith(prefix)).map(([key,value])=>({key,value}))},
+    registerSecret(){},registerRoute(route){routes.set(route.method+" "+route.path,route.handler);},
+    events:{emit(){}},getService(){},registerAction(){},onActivate(){},onDispose(){}},
+  { now:()=>now,connectMailbox:async (_account,previous)=>{
+    const from=previous.lastUid??0;
+    return {uidValidity:1,lastUid:from+75,messages:Array.from({length:75},(_,index)=>({
+      uid:from+index+1,content:Buffer.from("Subject: Test "+(from+index)+"\r\n\r\nContent"),internalDate:new Date(now).toISOString(),
+    }))};
+  }});
+  const call=(route,body,params={},query={})=>routes.get(route)({body,params,query});
+  const account=(await call("POST /accounts",{label:"Test",host:"mail.fixture",username:"test",password})).body;
+  for(let i=0;i<2;i++)assert.equal((await call("POST /accounts/:id/sync",{}, {id:account.id})).body.imported,75);
+  const first=(await call("GET /messages",undefined,{}, {limit:"100"})).body;
+  const last=(await call("GET /messages",undefined,{}, {limit:"100",offset:String(first.nextOffset)})).body;
+  assert.equal(first.items.length,100);
+  assert.equal(last.items.length,50);
+  assert.equal(last.nextOffset,null);
+  assert.equal(new Set([...first.items,...last.items].map(row=>row.dedupKey)).size,150);
+});

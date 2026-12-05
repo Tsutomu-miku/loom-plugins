@@ -68,8 +68,9 @@ export function apply(ctx) {
     files: (method, operation, input, signal) => {
       if (!Object.hasOwn(fileRoutes, method) || !fileRoutes[method].has(operation)) throw new RemoteError("unsupported_file_operation", 422);
       const path = "/files" + (operation ? "/" + operation : "");
-      return method === "GET" ? agent(path + "?" + new URLSearchParams(input), { signal })
-        : agent(path, { method, body: input, signal });
+      const timeout = 115000;
+      return method === "GET" ? agent(path + "?" + new URLSearchParams(input), { signal, timeout })
+        : agent(path, { method, body: input, signal, timeout });
     },
   };
   ctx.provideService?.("host-agent", access);

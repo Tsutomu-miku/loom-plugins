@@ -36,6 +36,28 @@ async function fixture(t) {
   return { ctx, services, actions, handlers, call, action, kv };
 }
 
+test("older conversations remain addressable and earlier messages have a cursor", async t => {
+  const f = await fixture(t);
+  installBot(f.ctx);
+  const old=(await f.call("POST/sessions",{title:"Earlier thread"})).body;
+  const db=new DatabaseSync(join(f.ctx.dataDir,"bot.sqlite"));
+  try {
+    const newer=db.prepare("INSERT INTO sessions(id,title,source,engine,created_at,updated_at,locale) VALUES (?,?,'web','',?,?,'en')");
+    const insert=db.prepare("INSERT INTO messages(session_id,role,content,tools,created_at) VALUES (?,'user',?,'[]',?)");
+    for(let n=0;n<100;n++)newer.run("fixture-"+n,"New thread "+n,"2099-01-01","2099-01-01");
+    for(let n=0;n<117;n++)insert.run(old.id,"message "+n,"2026-12-01");
+  } finally { db.close(); }
+  const state=(await f.call("GET/sessions",undefined,{}, {thread:old.id})).body;
+  assert.equal(state.thread.session.id,old.id);
+  assert.equal(state.nextSessionOffset,100);
+  assert.equal(state.thread.messages.length,100);
+  const older=(await f.call("GET/sessions/:id",undefined,{id:old.id},{before:String(state.thread.nextBefore)})).body;
+  assert.equal(older.messages.length,17);
+  assert.equal(older.messages[0].content,"message 0");
+  assert.equal(older.nextBefore,null);
+  assert.deepEqual((await f.call("GET/sessions",undefined,{}, {offset:"100"})).body.sessions.map(row=>row.id),[old.id]);
+});
+
 test("Markdown edits, trigram and short Chinese searches, dedup and deletion stay in sync", async t => {
   const f = await fixture(t);
   applyMemory(f.ctx);

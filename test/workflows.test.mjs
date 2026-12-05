@@ -162,6 +162,8 @@ test("typed templates, projections, conditions, and bounded redaction", () => {
   assert.throws(() => interpolate(JSON.parse('{"__proto__":"polluted"}'), scope), /unsafe_path/);
   assert.deepEqual(outputData({ token: "some value", text: "Bearer hidden" }), { token: "[redacted]", text: "[redacted]" });
   assert.deepEqual(outputData(Array(14).fill("x".repeat(4000))), { truncated: true });
+  const page = outputData({ items: Array.from({length:398}, (_, index)=>index), truncated: false });
+  assert.equal(interpolate("{{steps.lookup.data.items | len}}",{steps:{lookup:{data:page}}}),398);
 });
 
 test("optional display names appear in lightweight previews and stay with the original run", async t => {

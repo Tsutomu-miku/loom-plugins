@@ -10,6 +10,7 @@ const words = {
   switching: ["正在切换引擎…", "Changing engine…"],
   add: ["新建对话", "New conversation"], empty: ["暂无对话，选择「新建对话」开始。", "No conversations yet. Start a new conversation."],
   loadingChat: ["正在加载对话…", "Loading conversations…"], chatLoadFailed: ["无法加载对话。", "Could not load conversations."],
+  olderMessages: ["加载较早的消息", "Load earlier messages"], moreSessions: ["更多会话", "More conversations"],
   retry: ["重试", "Retry"],
   investigation: ["告警排查", "Alert investigation"],
   investigationDraft: ["排查草稿已填入，确认内容后发送。", "Review the investigation draft before sending."],
@@ -68,6 +69,7 @@ const words = {
   receiveActive: ["已开启入站监听", "Inbound listening enabled"],
   receiveOff: ["尚未开启入站监听", "Inbound listening is off"],
   openChannels: ["打开通信渠道", "Open channels"], received: ["最近入站", "Last incoming"],
+  queued: ["最近入队", "Last queued"], started: ["最近开始处理", "Last processing start"],
   denied: ["最近拒绝", "Last rejected"], reply: ["最近回发", "Last sent"],
   engineError: ["最近执行失败", "Last engine failure"], sendError: ["最近回发失败", "Last delivery failure"],
   memoryError: ["记忆记录失败", "Memory storage failed"], sender_not_allowed: ["发送者不在允许范围内", "Sender is not allowed"],
@@ -108,7 +110,7 @@ export function mount(container, sdk) {
   style.href = new URL("./style.css", import.meta.url).href;
   document.head.append(style);
   let view = "chat", notice = "", sessions = [], active, thread, settingsData;
-  let chatState = "loading", chatRequest, enginesLoaded = false;
+  let chatState = "loading", chatRequest, enginesLoaded = false, nextSessionOffset = null;
   let defaults = {}, applyToChannels = true, savedDefaults;
   let approvalTimer, checkingApprovals = false;
   const sending = new Set(), configuring = new Set();
@@ -122,6 +124,7 @@ export function mount(container, sdk) {
   const error = failure => { if (!sdk.signal.aborted) { notice = failure.message; render(); } };
   const checked = value => value ? " checked" : "";
   const h = value => escape(t(value));
+  const mergeRows = (left, right, key) => [...new Map([...left, ...right].map(row => [row[key], row])).values()];
   async function loadInvestigation(id) {
     const url = new URL(globalThis.location.href);
     url.searchParams.delete("investigate");
@@ -299,6 +302,7 @@ export function mount(container, sdk) {
       btn("add", "data-create", "lm-btn-primary") + '</div><div class="lm-list">' +
       sessions.map(session => '<button class="loom-bot-session" data-session="' + escape(session.id) + '" aria-pressed="' +
         String(session.id === active) + '"><strong>' + escape(session.title) + '</strong>' + sources(session) + '</button>').join("") +
+      (nextSessionOffset != null ? btn("moreSessions", "data-more-sessions", "lm-btn-sm") : "") +
       '</div></aside><section class="lm-card loom-bot-conversation">' +
       (selected ? '<div class="loom-bot-session-bar"><h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
         '</h2><div class="loom-bot-session-controls"><div class="loom-bot-selectors"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
@@ -310,7 +314,8 @@ export function mount(container, sdk) {
         '<details class="loom-bot-session-menu"><summary class="lm-btn lm-btn-sm" aria-label="' + h("conversationActions") + '">' + h("more") + '</summary><div>' +
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
         btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm lm-btn-danger") + '</div></details></div></div>' +
-        '<div class="loom-bot-messages"><div class="loom-bot-message-stack">' + thread.messages.map(renderMessage).join("") +
+        '<div class="loom-bot-messages"><div class="loom-bot-message-stack">' +
+        (thread.nextBefore != null ? btn("olderMessages", "data-older-messages", "lm-btn-sm") : "") + thread.messages.map(renderMessage).join("") +
         (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div></div>' +
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
@@ -363,7 +368,7 @@ export function mount(container, sdk) {
     const channelPath = channel => /^[-a-z0-9]+$/.test(channel.pluginId) ? "/p/" + channel.pluginId : "/p/channels";
     const channelInfo = channel => {
       const details = channel.diagnostics ?? {};
-      const items = ["received", "denied", "reply", "engineError", "sendError", "memoryError"].filter(key => details[key]);
+      const items = ["received", "queued", "started", "denied", "reply", "engineError", "sendError", "memoryError"].filter(key => details[key]);
       return '<p class="lm-help">' + h(channel.receiveEnabled ? "receiveActive" : "receiveOff") + '</p>' +
         (!channel.receiveEnabled ? '<div class="lm-banner is-warn"><a href="' + channelPath(channel) + '">' + h("openChannels") + '</a></div>' : "") +
         (items.length ? '<dl class="loom-bot-diagnostics">' + items.map(key => '<div><dt>' + h(key) +
@@ -405,8 +410,15 @@ export function mount(container, sdk) {
       const data = await query("sessions?thread=" + encodeURIComponent(selected ?? "latest"));
       if (chatRequest !== request || sdk.signal.aborted) return;
       sessions = data.sessions;
-      if (data.thread && data.thread.session.id === thread?.session.id)
+      nextSessionOffset = data.nextSessionOffset;
+      if (data.thread && !sessions.some(row => row.id === data.thread.session.id)) sessions.push(data.thread.session);
+      if (data.thread && data.thread.session.id === thread?.session.id) {
         data.thread.approvalStates = mergeApprovalStates(thread.approvalStates, data.thread.approvalStates);
+        if (thread.messages[0]?.seq < data.thread.messages[0]?.seq) {
+          data.thread.messages = mergeRows(thread.messages, data.thread.messages, "seq");
+          data.thread.nextBefore = thread.nextBefore;
+        }
+      }
       thread = data.thread;
       active = thread?.session.id;
       defaults = data.defaults ?? defaults;
@@ -424,6 +436,18 @@ export function mount(container, sdk) {
     } finally {
       if (chatRequest === request) chatRequest = undefined;
     }
+  }
+  async function loadEarlier() {
+    const selected = thread?.session.id, before = thread?.nextBefore;
+    if (!selected || before == null) return;
+    const page = await query(sessionPath(selected) + "?before=" + before);
+    if (sdk.signal.aborted || thread?.session.id !== selected || thread.nextBefore !== before) return;
+    const messages = container.querySelector(".loom-bot-messages");
+    const distance = messages.scrollHeight - messages.scrollTop;
+    thread.messages = mergeRows(page.messages, thread.messages, "seq");
+    thread.nextBefore = page.nextBefore;
+    thread.approvalStates = mergeApprovalStates(page.approvalStates, thread.approvalStates);
+    render(distance);
   }
   async function loadSettings() {
     settingsData = await query("settings");
@@ -454,7 +478,7 @@ export function mount(container, sdk) {
     finally { sending.delete(id); await loadChat(active).catch(error); }
   }
 
-  function render() {
+  function render(distanceFromBottom) {
     if (sdk.signal.aborted) return;
     container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
       '<nav class="lm-tabs loom-bot-views" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
@@ -478,6 +502,16 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => loadChat(button.dataset.session).catch(error);
+    bind("[data-older-messages]", loadEarlier);
+    bind("[data-more-sessions]", async () => {
+      const offset = nextSessionOffset, selected = active;
+      if (offset == null) return;
+      const page = await query("sessions?offset=" + offset);
+      if (sdk.signal.aborted || selected !== active || nextSessionOffset !== offset) return;
+      sessions = mergeRows(sessions, page.sessions, "id");
+      nextSessionOffset = page.nextSessionOffset;
+      render();
+    });
     bindCopyButtons();
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
     bind("[data-retry-chat]", () => loadChat());
@@ -521,7 +555,8 @@ export function mount(container, sdk) {
     if (model) model.onchange = () => change(engine.value || null, model.value || null);
     bind("[data-refresh-chat]", () => syncChatModels(thread?.session.effectiveEngine, true));
     const messages = container.querySelector(".loom-bot-messages");
-    if (messages) messages.scrollTop = messages.scrollHeight;
+    if (messages) messages.scrollTop = messages.scrollHeight -
+      (typeof distanceFromBottom === "number" ? distanceFromBottom : 0);
     const persona = container.querySelector("[data-persona]");
     if (persona) {
       persona.soul.oninput = () => { settingsData.settings.soul = persona.soul.value; };

@@ -33,7 +33,6 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     const change = definition(ctx, draft);
     const previous = id === undefined ? undefined : get(id);
     if (previous && expectedRevision !== previous.revision) fail("workflow_changed", 409);
-    if (!previous && store.count() >= 100) fail("workflow_limit", 409);
     const at = now();
     const triggers = parseTriggers(draft.triggers ?? previous?.triggers ?? []);
     const workflow = { ...change, triggers, id: previous?.id ?? randomUUID(), createdAt: previous?.createdAt ?? at,
@@ -157,9 +156,10 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     if (terminal.has(child.status)) {
       if (child.status === "succeeded" && child.result?.ok === true) {
         const original = child.result.data ?? {};
-        const data = outputData(original);
+        let dataTruncated = false;
+        const data = outputData(original, () => { dataTruncated = true; });
         result(run, step, { status: "succeeded", data,
-          ...(data?.truncated === true && original.truncated !== true && { dataTruncated: true }),
+          ...(dataTruncated && { dataTruncated: true }),
           summary: typeof child.result.summary === "string" ? redact(child.result.summary).slice(0, 256) : undefined });
       } else {
         const status = child.status === "succeeded" ? "failed" : child.status;

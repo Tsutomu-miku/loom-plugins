@@ -95,6 +95,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       connection: workers.get(account.id)?.status,
       lastTyping: typing.get(account.id),
       receiveError: workers.get(account.id)?.error,
+      polling: workers.get(account.id)?.polling,
       endpoint: account.type === "qq-onebot" && account.receive ? `/api/v1/p/${ctx.pluginId ?? "channel-qq"}${prefix}/events/${account.id}` : undefined,
     };
   }
@@ -212,53 +213,57 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     await ctx.channels.emitInbound({ ...input, channelId: advertised(id), platform, isDefaultConversation: isDefault(account, input) });
   }
 
-  async function weixinBatch(account, signal, dispatch) {
+  async function weixinBatch(account, signal) {
     const batch = await transport.receiveWeixin(account.config, signal);
     signal.throwIfAborted();
-    if (!batch.messages.length) {
+    const currentAccount = () => {
       const current = get(account.id, "weixin-ilink");
-      if (current.config.token === account.config.token && current.config.cursor !== batch.cursor)
-        persist({ ...current, config: { ...current.config, cursor: batch.cursor } });
-      return;
-    }
-    for (const [index, message] of batch.messages.entries()) {
+      return current.config.token === account.config.token && current.config.cursor === account.config.cursor &&
+        current.enabled && current.receive ? current : undefined;
+    };
+    let accepted = 0, duplicates = 0, withoutText = 0;
+    for (const message of batch.messages) {
       signal.throwIfAborted();
-      const current = get(account.id, "weixin-ilink");
-      if (current.config.token !== account.config.token) return;
+      const current = currentAccount();
+      if (!current) return;
       const conversationId = message.from_user_id;
       const contextToken = typeof message.context_token === "string" && message.context_token.length <= 4096
         ? message.context_token || undefined : undefined;
       const config = { ...current.config };
       const updated = { ...current, config };
-      const last = index === batch.messages.length - 1;
-      if (last) config.cursor = batch.cursor;
       if (contextToken) {
         updated.contexts = [...(current.contexts ?? []).filter(value => value.id !== conversationId),
           { id: conversationId, token: contextToken }].slice(-100);
         if (conversationId === config.userId) config.context = contextToken;
       }
       const text = weixinInboundText(message.item_list);
-      const messageId = message.message_id == null ? undefined : String(message.message_id);
+      const rawId = message.message_id == null ? "" : String(message.message_id);
+      const messageId = rawId && rawId !== "0" ? rawId :
+        typeof message.client_id === "string" && message.client_id.length <= 4096 ? message.client_id || undefined : undefined;
+      const receipt = messageId && conversationId + "\0" + messageId;
       const seen = current.seen ?? [];
-      const inbound = dispatch && current.enabled && current.receive && text.trim() && (!messageId || !seen.includes(messageId));
+      if (contextToken) persist(updated);
+      if (!text.trim()) { withoutText++; continue; }
+      if (receipt && (seen.includes(receipt) || seen.includes(messageId))) { duplicates++; continue; }
       const time = timestamp(message.create_time_ms);
-      if (inbound) {
-        updated.seen = messageId ? [...seen, messageId].slice(-150) : seen;
-        updated.lastInbound = { at: time, received: true };
-      }
-      if (inbound || contextToken || config.cursor !== current.config.cursor) persist(updated);
-      if (inbound) {
-        const input = { senderId: conversationId, conversationId, text, contextToken, messageId, timestamp: time };
-        await ctx.channels.emitInbound({ ...input, channelId: advertised(account.id), platform, isDefaultConversation: isDefault(updated, input) });
-      }
+      const input = { senderId: conversationId, conversationId, text, contextToken, messageId, timestamp: time };
+      await ctx.channels.emitInbound({ ...input, channelId: advertised(account.id), platform, isDefaultConversation: isDefault(updated, input) });
+      const latest = currentAccount();
+      if (!latest) return;
+      persist({ ...latest, seen: receipt ? [...(latest.seen ?? []), receipt].slice(-150) : latest.seen,
+        lastInbound: { at: time, received: true, acceptedAt: timestamp() } });
+      accepted++;
     }
+    const latest = currentAccount();
+    if (latest && latest.config.cursor !== batch.cursor) persist({ ...latest, config: { ...latest.config, cursor: batch.cursor } });
+    return { at: timestamp(), received: batch.messages.length, accepted, duplicates, withoutText };
   }
 
 
   function updateWorker(account) {
     workers.get(account.id)?.controller.abort();
     workers.delete(account.id);
-    if (!active || !account.enabled || !account.receive ||
+    if (!active || polls.has(account.id) || !account.enabled || !account.receive ||
         (account.type === "weixin-ilink" && !account.config.token) ||
         !["weixin-ilink", "qq-bot"].includes(account.type)) return;
     const worker = { controller: new AbortController(), status: "connecting" };
@@ -276,7 +281,9 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
               const { entry } = typingTicket(latest, { conversationId: userId, contextToken: context });
               void entry.value.catch(() => {});
             }
-            await weixinBatch(latest, signal, true);
+            const report = await weixinBatch(latest, signal);
+            worker.polling = { ...worker.polling, lastSuccess: timestamp(), failures: 0,
+              ...(report?.received && { lastBatch: report }) };
             worker.status = "ready";
             worker.error = undefined;
             backoff = 1000;
@@ -301,6 +308,16 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
           if (signal.aborted) return;
           worker.status = "connecting";
           worker.error = sanitizeError(error);
+          if (account.type === "weixin-ilink") {
+            worker.polling = { ...worker.polling, failures: (worker.polling?.failures ?? 0) + 1,
+              lastFailure: { at: timestamp(), code: worker.error,
+                ...(Number.isSafeInteger(error?.providerCode) && { providerCode: error.providerCode }) } };
+            if (worker.error === "timeout") {
+              backoff = 1000;
+              await delay(400, undefined, { signal });
+              continue;
+            }
+          }
           await delay(backoff, undefined, { signal });
           backoff = Math.min(backoff * 2, 60000);
         }
@@ -422,11 +439,15 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       if (!target.receive) write({ ...target, receive: true });
       if (workers.has(target.id) || polls.has(target.id)) return { ready: ready(target) };
       polls.add(target.id);
-      try { await weixinBatch(target, scoped(signal), false); }
+      try { await weixinBatch(get(target.id), scoped(signal)); }
       catch (error) {
         if (error.message === "timeout") return { ready: false };
         throw error;
-      } finally { polls.delete(target.id); }
+      } finally {
+        polls.delete(target.id);
+        const current = read(target.id);
+        if (current && !workers.has(target.id)) updateWorker(current);
+      }
       return { ready: ready(get(target.id)) };
     });
     route("POST", "/weixin/:id/unbind", ({ params }) => {
