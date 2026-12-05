@@ -39,9 +39,10 @@ const safeKernel = row => ({
   uptimeSeconds: number(row.uptimeSeconds),
 });
 
-export function createDiagnostics({ docker, stats, token, path, now = Date.now }) {
+export function createDiagnostics({ docker, stats, token, path, captureHost, now = Date.now }) {
   let cache, loading;
   async function host() {
+    if (captureHost) return captureHost().catch(() => undefined);
     if (!path) return;
     try {
       const file = await lstat(path);

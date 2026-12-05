@@ -87,7 +87,7 @@ export function mountPage(container, sdk) {
         '">' + esc(key ? display(t, key) : t("全部", "All")) + "</button>").join("") + "</div>" +
       (shown.length ? '<div class="lm-grid-2 con-connections">' + shown.map(card).join("") + "</div>" :
         '<div class="lm-card con-empty"><strong>' + (loaded ? t("暂无连接器", "No connectors yet") : t("正在读取连接器…", "Loading connectors…")) +
-        '</strong><p class="lm-subtitle">' + (loaded ? t("添加工具的 API 地址后，即可测试并选择显示到 NAS 看板。", "Add a service API URL, test it, and choose whether to show it on the NAS dashboard.") : "") + "</p></div>");
+        '</strong><p class="lm-subtitle">' + (loaded ? t("添加工具的 API 地址后，即可测试并选择显示到 主机监控。", "Add a service API URL, test it, and choose whether to show it on the host monitor.") : "") + "</p></div>");
   }
   function openWorkbench(row) {
     if (row && selected !== row.id) {

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { client, proxyAddress, RemoteError } from "./client.mjs";
+import { proxyAddress, RemoteError } from "./client.mjs";
+import { createConnection } from "./connection.mjs";
 import { registerManagement } from "./management.mjs";
 
 const targetPattern =
@@ -55,22 +56,24 @@ function cleanSettings(value) {
 }
 
 export function apply(ctx) {
-  if (!ctx.config.agent_url || !ctx.config.agent_token) return;
-  const agent = client(ctx.config.agent_url, ctx.config.agent_token);
+  const connection = createConnection(ctx);
+  const { agent } = connection;
   const fileRoutes = {
     GET: new Set(["list", "stat", "search", "du", "read"]),
     POST: new Set(["mkdir", "move", "hardlink", "write"]),
     DELETE: new Set([""]),
   };
-  ctx.provideService?.("nas-agent", {
+  const access = {
     capabilities: signal => agent("/capabilities", { signal }),
     files: (method, operation, input, signal) => {
-      if (!fileRoutes[method]?.has(operation)) throw new RemoteError("unsupported_file_operation", 422);
+      if (!Object.hasOwn(fileRoutes, method) || !fileRoutes[method].has(operation)) throw new RemoteError("unsupported_file_operation", 422);
       const path = "/files" + (operation ? "/" + operation : "");
       return method === "GET" ? agent(path + "?" + new URLSearchParams(input), { signal })
         : agent(path, { method, body: input, signal });
     },
-  });
+  };
+  ctx.provideService?.("host-agent", access);
+  ctx.provideService?.("nas-agent", access);
   async function preferences(rows, capabilities, persist = true) {
     const saved = ctx.kv.get("settings");
     if (saved) return saved;
@@ -138,6 +141,8 @@ export function apply(ctx) {
       },
     });
   }
+  route("GET", "/connection", ({ signal }) => connection.describe(signal));
+  route("PUT", "/connection", ({ body, signal }) => connection.save(body, signal));
   route("GET", "/inventory", async () => {
     const rows = await agent("/inventory");
     const prefs = await preferences(rows);

@@ -4,12 +4,12 @@ const message = (label, labelEn, title, body) => ({ id: "notice", type: "notify"
 
 export const templates = [
   {
-    id: "nas-morning", name: "每日 NAS 健康与云端流量晨报", nameEn: "Daily NAS and cloud traffic report",
-    description: "读取 NAS 负载、内存、存储与腾讯云用量。", descriptionEn: "Summarize CPU, memory, storage and cloud traffic.",
+    id: "nas-morning", name: "每日主机健康与云端流量晨报", nameEn: "Daily host and cloud traffic report",
+    description: "读取主机负载、内存、存储与云端用量。", descriptionEn: "Summarize CPU, memory, storage and cloud traffic.",
     steps: [
-      action("nas", "nas-dashboard.overview", "读取 NAS 硬件概览", "Read NAS overview", { includeSummaries: false }),
+      action("nas", "nas-dashboard.overview", "读取主机硬件概览", "Read host overview", { includeSummaries: false }),
       action("traffic", "reverse-proxy.cloud_traffic", "查询云端流量", "Check cloud traffic"),
-      message("发送 NAS 晨报", "Send NAS report", "NAS 运行晨报",
+      message("发送主机健康晨报", "Send host report", "主机健康晨报",
         "CPU {{steps.nas.data.metrics.cpu.pct | pct | default}} · 内存 {{steps.nas.data.metrics.memory.pct | pct | default}}\n" +
         "首个存储卷 {{steps.nas.data.metrics.volumes.0.pct | pct | default}}\n" +
         "本月云端 {{steps.traffic.data.usedBytes | gb | default}} / {{steps.traffic.data.quotaBytes | gb | default}}"),

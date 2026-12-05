@@ -92,7 +92,7 @@ export function connectorEditor(t, record, submit, onClose, errorText) {
         "白名单写允许内置及已声明的写操作。受控完整写额外允许 Agent 直接发起合规的 POST / PUT 请求。",
         "Safe writes enables built-in and declared writes. Managed writes also lets agents send permitted POST and PUT requests directly.") +
       '</p></div><div class="con-flags">' +
-      box(t("启用", "Enabled"), "enabled", data.enabled) + box(t("显示到 NAS 看板", "Show on NAS dashboard"), "showInDashboard", data.showInDashboard) +
+      box(t("启用", "Enabled"), "enabled", data.enabled) + box(t("显示到 主机监控", "Show on host monitor"), "showInDashboard", data.showInDashboard) +
       box(t("离线通知", "Offline alerts"), "alertOnOffline", data.alertOnOffline) +
       box(t("经环境代理访问", "Use environment proxy"), "useProxy", data.useProxy) + "</div>" +
       endpoints() + '</div><footer class="lm-dialog-foot">' +

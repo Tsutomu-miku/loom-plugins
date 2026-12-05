@@ -42,7 +42,7 @@ const name = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/;
 const keyPattern =
   /^(?:compose:[a-zA-Z0-9][\w.-]*:[a-zA-Z0-9][\w.-]*|standalone:[a-zA-Z0-9][\w.-]*)$/;
 const runPattern = /^run_[a-f0-9-]{1,80}$/;
-const lockedName = /^(?:nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
+const lockedName = /^(?:loom|nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
 const finished = new Set(["updated", "starting", "check_logs", "failed"]);
 const encode = encodeURIComponent;
 const agentVersion = "2.4.0";
@@ -99,6 +99,7 @@ export async function createDockerAgent({
   token,
   stateDir,
   dockerBin = "docker",
+  dockerHost,
   craneBin = "crane",
   composeRoots = [],
   fileRoots = [],
@@ -112,6 +113,7 @@ export async function createDockerAgent({
   selfId = process.env.HOSTNAME,
   wait = delay,
   hostSnapshot = "/run/nashub/diagnostics/snapshot.json",
+  captureHost,
 }) {
   if (
     typeof token !== "string" ||
@@ -138,10 +140,12 @@ export async function createDockerAgent({
       throw error;
     }),
   );
+  const dockerEnv={...process.env,TMPDIR:tmpDir};
+  if(dockerHost) { delete dockerEnv.DOCKER_CONTEXT; dockerEnv.DOCKER_HOST=dockerHost; }
   const docker = (args, timeout = 60000, options) =>
     run(dockerBin, args, timeout, {
       ...options,
-      env: { ...process.env, TMPDIR: tmpDir },
+      env: dockerEnv,
     });
   const registry = createRegistry({
     run,
@@ -156,7 +160,7 @@ export async function createDockerAgent({
     rollbackImages: () => new Set(Object.values(history).map(row => row.oldImageId).filter(Boolean)),
   });
   const files = await createFiles(fileRoots, fileDeniedPaths);
-  const diagnostics = createDiagnostics({ docker, stats: resources.stats, token, path: hostSnapshot });
+  const diagnostics = createDiagnostics({ docker, stats: resources.stats, token, path: hostSnapshot, captureHost });
 
   async function mutate(callback) {
     if (mutating) throw new AgentError("another_docker_change_running", 409);

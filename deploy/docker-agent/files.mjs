@@ -67,11 +67,11 @@ async function textChunk(path, limit, offset) {
 
 export async function createFiles(fileRoots, fileDeniedPaths = []) {
   if (!Array.isArray(fileRoots) || fileRoots.length > 16 || !Array.isArray(fileDeniedPaths) || fileDeniedPaths.length > 100)
-    throw new Error("Invalid NAS file roots");
+    throw new Error("Invalid file roots");
   const roots = await Promise.all([...new Set(fileRoots.map(pathname))].map(async path => ({ path, real: await realpath(path) })));
-  if (roots.some(root => root.real === "/")) throw new Error("NAS file root cannot be /");
+  if (roots.some(root => root.real === "/")) throw new Error("File root cannot be /");
   if (roots.some((root, i) => roots.some((other, j) => i !== j && (within(root.path, other.path) || within(root.real, other.real)))))
-    throw new Error("NAS file roots cannot overlap");
+    throw new Error("File roots cannot overlap");
   roots.sort((a, b) => b.path.length - a.path.length);
   const denied = fileDeniedPaths.map(pathname);
   const blocked = path => denied.some(item => within(item, path)) || path.split("/").some(part => privateName.test(part));

@@ -17,7 +17,7 @@ function stylesheet() {
   document.head.append(link);
   return () => link.remove();
 }
-const title = t => t("NAS 看板", "NAS Dashboard");
+const title = t => t("主机监控", "Host Monitor");
 const button = (label, action, opts = "") =>
   '<button type="button" class="lm-btn" data-' + action + " " + opts + ">" + esc(label) + "</button>";
 
@@ -36,7 +36,7 @@ export function mountWidget(container, sdk) {
     pill.setAttribute("aria-label", label);
     pill.title = label;
     pill.innerHTML = dot(safeTone(data?.raidDegraded ? "danger" : metrics ? status(metrics, data.alerts) : "neutral")) +
-      '<b class="nas-pill-label">' + esc(data?.node || "NAS") + '</b> <span class="nas-pill-prefix">CPU</span> ' + esc(percent(cpu)) +
+      '<b class="nas-pill-label">' + esc(t("主机", "Host")) + '</b> <span class="nas-pill-prefix">CPU</span> ' + esc(percent(cpu)) +
       ' <span class="nas-pill-extra">MEM ' + esc(percent(mem)) + '</span> <span class="nas-pill-extra">' +
       esc(scalar(temp, "°C")) + "</span>" + (data?.raidDegraded ? ' <strong class="nas-raid-warning">RAID!</strong>' : "");
   }
@@ -143,7 +143,7 @@ export function mountPage(container, sdk) {
   const render = () => {
     if (sdk.signal.aborted) return;
     if (dialog?.open) return; // Avoid replacing controls while editing a modal.
-    const standby = '<p class="lm-banner">' + t("正在等待 NAS 采样…", "Waiting for NAS metrics…") + "</p>";
+    const standby = '<p class="lm-banner">' + t("正在等待主机采样…", "Waiting for host metrics…") + "</p>";
     const systemOpen = root.querySelector(".nas-system")?.open;
     const scroll = [...root.querySelectorAll(".nas-table-wrap")].map(table => table.scrollLeft);
     let body, hero;
@@ -225,7 +225,7 @@ export function mountPage(container, sdk) {
       void loadHeroHistory(forceHero);
     } catch {
       if (seq !== refreshNumber) return;
-      feedback = ["error", "暂时无法读取 NAS 看板。", "The NAS dashboard is temporarily unavailable."];
+      feedback = ["error", "暂时无法读取 主机监控。", "The host monitor is temporarily unavailable."];
       render();
     }
   }

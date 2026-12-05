@@ -1,16 +1,21 @@
 api_version: hub-plugin/v1
 id: docker-manager
 name: Docker 管理
-version: 2.4.0
+version: 2.5.0
 description: 管理 Docker 容器、镜像、存储卷和网络，支持镜像更新与回滚。
 tags:
   - ops
   - docker
-provides: [host-diagnostics, nas-agent]
+provides: [host-diagnostics, host-agent, nas-agent]
 config_schema:
   type: object
   additionalProperties: false
   properties:
+    connectionMode: { enum: [auto, local, agent] }
+    docker_bin: { type: string }
+    socket_path: { type: string }
+    compose_roots: { type: array, items: { type: string } }
+    self_lock_containers: { type: array, items: { type: string } }
     agent_url:
       type: string
     agent_token:
@@ -24,14 +29,14 @@ ui:
   entry: entry.js
   slots:
     - slot: sidebar.nav
-      group: "NAS 运维"
+      group: "主机与运维"
       id: docker-manager.nav
       label: Docker 管理
       icon: Box
       route: /p/docker
       order: 10
     - slot: page
-      group: "NAS 运维"
+      group: "主机与运维"
       id: docker-manager.page
       label: Docker 管理
       route: /p/docker
@@ -42,7 +47,7 @@ ui:
       route: /p/docker-updates
       export: mountLegacy
     - slot: command
-      group: "NAS 运维"
+      group: "主机与运维"
       id: docker-manager.open
       label: 打开 Docker 管理
       route: /p/docker

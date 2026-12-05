@@ -12,5 +12,5 @@ ui:
   dir: ui
   entry: entry.js
   slots:
-    - { slot: sidebar.nav, id: reverse-proxy.nav, label: 反代应用, route: /p/proxy, group: NAS 运维, icon: Globe, order: 12 }
+    - { slot: sidebar.nav, id: reverse-proxy.nav, label: 反代应用, route: /p/proxy, group: 主机与运维, icon: Globe, order: 12 }
     - { slot: page, id: reverse-proxy.page, label: 反代应用, route: /p/proxy, export: mountPage }
