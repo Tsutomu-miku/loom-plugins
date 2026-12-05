@@ -3,7 +3,7 @@ import { localDocker } from "./generated-local.mjs";
 
 const modes = ["auto","local","agent"];
 const key = "connection";
-function isPath(value){return typeof value==="string"&&value.length<=512&&/^\/[\w./+-]+$/.test(value)&&!value.split("/").includes("..");}
+function isPath(value){return typeof value==="string"&&value.length<=512&&/^\/[\w ./+-]+$/.test(value)&&!value.split("/").includes("..");}
 const defaults={connectionMode:"auto",agent_url:"",agent_token:"",docker_bin:"",socket_path:"",compose_roots:[]};
 
 export function createConnection(ctx, openLocal = localDocker) {

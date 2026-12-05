@@ -69,8 +69,11 @@ test("probe pins checked DNS addresses, rejects special targets, and discards re
     assert.equal(probeAddressAllowed(ip), false, ip);
   assert.equal(probeAddressAllowed("192.168.1.3"), true);
   assert.equal(probeAddressAllowed("fd12::a"), true);
-  for (const url of ["file:///etc/passwd", "http://u:p@example.test", "http://2130706433", "http://[::1]", "http://test.local/?token=value"])
+  for (const url of ["file:///etc/passwd", "http://u:p@example.test", "http://2130706433", "http://localhost:2375",
+    "http://169.254.169.254/", "http://[fd00:ec2::254]/"])
     assert.throws(() => serviceUrl(url));
+  for (const url of ["http://127.0.0.1:8096/?token=value", "http://localhost:3000/?auth=value", "http://[::1]:3000/"])
+    assert.equal(serviceUrl(url), url);
   const fake = (address, wanted) => ({
     resolve(_name, { all }, cb) { assert.equal(all, true); cb(null, [{ address, family: 4 }]); },
     request(url, options, handler) {
@@ -93,6 +96,7 @@ test("probe pins checked DNS addresses, rejects special targets, and discards re
   assert.equal(online.statusCode, 302);
   assert.ok(online.latencyMs > 0 && dropped.closed);
   assert.equal((await checkService("http://service.test", fake("169.254.169.254", {}))).error, "blocked_service_address");
+  assert.equal((await checkService("http://service.test", fake("127.0.0.1", {}))).error, "blocked_service_address");
 });
 
 test("alerts require two consecutive samples and persist cooldown", async () => {
@@ -159,8 +163,11 @@ test("read actions expose the host snapshot, disks, services and historical data
     assert.equal((await call("history", { hours: 1 })).data.stats.disk_pct.avg, 60);
     assert.equal((await call("history", { window: "live" })).data.count, 1);
     assert.equal((await call("disks")).data.summary.diskCount, 0);
-    const blocked = await routes.get("PUT /settings")({ body: { ...initial, services: [{ ...initial.services[0], url: "http://127.0.0.1/" }] } });
+    const blocked = await routes.get("PUT /settings")({ body: { ...initial, services: [{ ...initial.services[0], url: "http://169.254.169.254/" }] } });
     assert.equal(blocked.status, 422);
     assert.deepEqual(kv.get("dashboard-settings"), initial);
+    const local = "http://127.0.0.1:8096/?token=fixture";
+    const updated = await routes.get("PUT /settings")({ body: { ...initial, services: [{ ...initial.services[0], url: local }] } });
+    assert.equal(updated.body.settings.services[0].url, local);
   } finally { await stop(); }
 });

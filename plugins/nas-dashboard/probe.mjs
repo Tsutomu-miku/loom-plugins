@@ -21,17 +21,20 @@ export function probeAddressAllowed(address) {
     ip === 6 && routedIpv6.check(address, "ipv6") && !prohibited.check(address, "ipv6");
 }
 
+const loopback = name => ["localhost", "127.0.0.1", "::1"].includes(name);
+const localAddress = ip => ip === "127.0.0.1" || ip === "::1";
+
 export function serviceUrl(value) {
   if (typeof value !== "string" || value.length > 500 || /[\u0000-\u0020\\]/.test(value))
     throw Error("invalid_service_url");
   const url = new URL(value);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
     throw Error("invalid_service_url");
-  for (const key of url.searchParams.keys()) {
-    if (/token|api.?key|password|secret|credential|auth/i.test(key)) throw Error("invalid_service_url");
-  }
   const address = url.hostname.replace(/^\[|\]$/g, "");
-  if (isIP(address) && !probeAddressAllowed(address) || /^(?:localhost|metadata)(?:\.|$)/i.test(address))
+  if (address === "127.0.0.1" && !/^https?:\/\/127\.0\.0\.1(?=[:/?#]|$)/i.test(value))
+    throw Error("blocked_service_address");
+  if ((!loopback(address) && ((isIP(address) && !probeAddressAllowed(address)) ||
+    /^(?:localhost|metadata)(?:\.|$)/i.test(address))) || ["2375", "2376"].includes(url.port))
     throw Error("blocked_service_address");
   return url.href;
 }
@@ -52,7 +55,8 @@ export function checkService(value, { signal, resolve = lookup, request, timeout
       lookup(name, _options, done) {
         resolve(name, { all: true }, (error, addresses) => {
           if (error) return done(error);
-          if (!addresses.length || addresses.some(({ address }) => !probeAddressAllowed(address)))
+          const allowed = loopback(name) ? localAddress : probeAddressAllowed;
+          if (!addresses.length || addresses.some(({ address }) => !allowed(address)))
             return done(Object.assign(Error("blocked_service_address"), { code: "BLOCKED_ADDRESS" }));
           const selected = addresses.find(row => row.family === 4) ?? addresses[0];
           // Return the validated address to the same socket. No second DNS lookup or redirect.

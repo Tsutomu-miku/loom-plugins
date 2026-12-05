@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:tls";
@@ -115,12 +116,14 @@ test("mail credentials stay encrypted and unavailable memory degrades to redacte
   apply(ctx, { connectMailbox: (entry, cursor, options) => readMailbox(entry, cursor, { ...options, ca: f.ca }),
     now: () => Date.UTC(2026, 10, 13) });
   const call = (route, body, params = {}, query = {}) => routes.get(route).handler({ body, params, query });
-  const response = await call("POST /accounts", { ...f.account, label: "Demo", notify: true, noticeTags: ["billing"] });
+  const response = await call("POST /accounts", { ...f.account, label: "Demo", notify: true });
   const id = response.body.id;
   assert.ok(id);
   assert.equal(response.body.hasPassword, true);
   assert.ok(registeredSecrets.has(password));
-  assert.doesNotMatch(JSON.stringify([...kv]), /fake-account-app-password/);
+  assert.equal(kv.get("imap-credential:" + id), password);
+  assert.doesNotMatch(JSON.stringify(kv.get("imap-account:" + id)), /passwordCipher|fake-account-app-password/);
+  await assert.rejects(readFile(join(ctx.dataDir,"imap-key.bin")), { code:"ENOENT" });
   assert.doesNotMatch(JSON.stringify(response.body), /passwordCipher|fake-account-app-password/);
   services.set("notify", { send: item => notices.push(item) });
   assert.equal((await call("POST /accounts/:id/test", {}, { id })).body.ok, true);
@@ -142,6 +145,17 @@ test("mail credentials stay encrypted and unavailable memory degrades to redacte
   assert.equal((await call("DELETE /accounts/:id/archive", {}, { id })).body.cleared, true);
   assert.equal((await call("GET /messages")).body.items.length, 0);
   assert.equal((await call("POST /accounts/:id/sync", {}, { id })).body.imported, 0);
+  const key = randomBytes(32), iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(id));
+  const encrypted = Buffer.concat([cipher.update(password, "utf8"), cipher.final()]);
+  const legacy = [iv, cipher.getAuthTag(), encrypted].map(part => part.toString("base64url")).join(".");
+  await writeFile(join(ctx.dataDir, "imap-key.bin"), key, { mode: 0o600, flag: "wx" });
+  kv.delete("imap-credential:" + id);
+  kv.get("imap-account:" + id).passwordCipher = legacy;
+  assert.equal((await call("POST /accounts/:id/test", {}, { id })).body.ok, true);
+  assert.equal(kv.get("imap-credential:" + id), password);
+  assert.equal(kv.get("imap-account:" + id).passwordCipher, undefined);
   assert.equal(parseTriggers([{ type: "event", event: events[0].type }])[0].event, events[0].type);
   assert.equal(eventInputs(events[0], "workflows").category, "billing");
 });

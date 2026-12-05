@@ -20,7 +20,8 @@ test("authenticated native files stay inside the mount and retain hard-link iden
   await symlink(base,join(media,"escape"));
   await symlink(outside,join(media,"outside.txt"));
   await writeFile(join(secret,"operational.json"),"{}");
-  await writeFile(join(work,"bad.db"),"should not be visible");
+  await mkdir(join(work,".git"));
+  for(const name of [".env","secrets.ts","app.db"]) await writeFile(join(work,name),"fixture");
   const token = "testing-host-ops-without-a-real-token";
   const app = await createDockerAgent({ token,stateDir:join(base,"state"),fileRoots:[media,work],fileDeniedPaths:[secret] });
   app.listen(0,"127.0.0.1");
@@ -38,8 +39,19 @@ test("authenticated native files stay inside the mount and retain hard-link iden
   const caps = (await call("/capabilities")).body;
   assert.equal(caps.agentVersion,"2.4.0");
   assert.deepEqual(caps.fileRoots.sort(),[media,work].sort());
-  for (const path of [outside,media+"/../outside",join(secret,"operational.json"),join(work,"bad.db"),join(media,"escape/outside"),join(media,"outside.txt")])
+  for (const path of [outside,media+"/../outside",join(secret,"operational.json"),join(media,"escape/outside"),join(media,"outside.txt")])
     assert.ok((await call("/files/read",{path})).status>=400,path);
+  assert.deepEqual((await call("/files/list",{path:work})).body.items.map(item=>item.name).sort(),
+    [".env",".git","app.db","secrets.ts"]);
+  for(const name of [".env","secrets.ts","app.db"])
+    assert.equal((await call("/files/read",{path:join(work,name)})).body.text,"fixture");
+  assert.equal((await call("/files/stat",{path:join(work,".git")})).body.kind,"dir");
+  const moves=await Promise.all(["one.tmp","two.tmp"].map(async name=>{
+    const from=join(media,name);
+    await writeFile(from,name);
+    return {from,to:from+".moved"};
+  }));
+  assert.deepEqual(await Promise.all(moves.map(async move=>(await call("/files/move",move,"POST")).status)),[200,200]);
   const from=join(media,"source.txt"), to=join(media,"linked.txt"), moved=join(media,"moved.txt");
   const text="开始abcdef".repeat(16000);
   assert.equal((await call("/files/write",{path:from,text},"POST")).status,200);
@@ -86,10 +98,12 @@ test("safe read pipelines and normal host maintenance work on local and SSH", as
   assert.deepEqual(planHostCommand("rm -- /media/clip","confirm"),[["@delete","/media/clip"]]);
   for(const commandMode of ["local","ssh"]){
     const config={commandMode,sshTarget:"dev@host"};
-    const output=await executeHostCommand(planHostCommand("ps | head -n 3","read"),config);
+    const output=await executeHostCommand(planHostCommand("ps | grep -E 'PID|worker' | head -n 3","read"),config);
     assert.equal(output.ok,true);assert.match(output.output,/PID/);assert.ok(output.output.trim().split("\n").length<=3);
     const system=await executeHostCommand(planHostCommand("uname -sr","write"),config);
     assert.equal(system.ok,true);assert.match(system.output,/Linux/);
+    const distro=await executeHostCommand(planHostCommand("cat /etc/os-release | head -n 2","read"),config);
+    assert.equal(distro.ok,true);assert.match(distro.output,/NAME=/);
   }
   assert.doesNotMatch(redactHostOutput("--password private\nBearer test-token\n-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n"),/private|test-token|secret/);
 });
@@ -97,9 +111,9 @@ test("safe read pipelines and normal host maintenance work on local and SSH", as
 test("all three file backends share the configured roots and the ordinary confirmation contract", async t => {
   const base=await mkdtemp(join(tmpdir(),"host-ops-"));
   t.after(()=>rm(base,{recursive:true,force:true}));
-  const root=join(base,"media");await mkdir(root);
+  const root=join(base,"media with spaces");await mkdir(root);
   await writeFile(join(root,"item.txt"),"sample");
-  await writeFile(join(base,"ssh"),"#!/bin/sh\nfor command do :; done\nexec /bin/sh -c \"$command\"\n",{mode:0o700});
+  await writeFile(join(base,"ssh"),"#!/bin/sh\nfor command do :; done\nexport PATH=/usr/bin:/bin\ncommand -v node >/dev/null && exit 86\nexec /bin/sh -c \"$command\"\n",{mode:0o700});
   const previous=process.env.PATH;process.env.PATH=base+":"+previous;t.after(()=>process.env.PATH=previous);
   const actions=new Map(),routes=new Map(),stored=new Map(),calls=[];
   apply({config:{},kv:stored,registerRoute(route){routes.set(route.method+route.path, route.handler);},
@@ -123,6 +137,26 @@ test("all three file backends share the configured roots and the ordinary confir
     assert.equal(result.ok,true,result.summary);assert.match(result.data.inode,/^\d+$/);
     assert.equal((await run("stat_path",{path:base})).summary,"file_path_forbidden");
     assert.equal((await run("delete",{path:root})).summary,"file_root_protected");
+    if (fileMode === "agent") continue;
+    const directory=join(root,fileMode);
+    assert.equal((await run("host_exec",{command:'mkdir "'+directory+'"'})).ok,true);
+    const file=join(directory,".env"), linked=join(directory,"item 2"), moved=join(directory,"item 3");
+    const large="开始 words\n"+"a".repeat(140_000);
+    assert.equal((await run("write_text",{path:file,text:large})).ok,true);
+    assert.deepEqual((await run("read_text",{path:file,limit:4})).data,{text:"开",offset:0,nextOffset:3,truncated:true});
+    assert.equal((await run("hardlink",{from:file,to:linked})).ok,true);
+    assert.equal((await run("stat_path",{path:linked})).data.nlink,2);
+    assert.equal((await run("move",{from:linked,to:moved})).ok,true);
+    const ls=await run("host_read",{command:'ls -la "'+directory+'" | head -n 5'});
+    assert.equal(ls.ok,true,ls.summary);
+    assert.match(ls.data.output,/\.env[\s\S]*item 3/);
+    assert.equal((await run("search_files",{path:directory,suffix:".env"})).data.items.length,1);
+    assert.ok((await run("disk_usage",{path:directory})).data.items[0].bytes>0);
+    const du=await run("host_read",{command:'du -sh "'+directory+'"'});
+    assert.match(du.data.output,/KiB|MiB/);
+    await symlink(base,join(directory,"escape"));
+    assert.equal((await run("read_text",{path:join(directory,"escape","ssh")})).ok,false);
+    assert.equal((await run("delete",{path:directory,recursive:true})).ok,true);
   }
   assert.ok(calls.length);
   const result=await run("delete",{path:join(root,"item.txt")});
@@ -133,7 +167,7 @@ test("all three file backends share the configured roots and the ordinary confir
 test("Docker Manager uses the Unix socket in local mode and preserves configured Agent fallback", async t=>{
   const base=await mkdtemp(join(tmpdir(),"native-docker-"));
   t.after(()=>rm(base,{recursive:true,force:true}));
-  const docker=join(base,"docker"),sock=join(base,"docker.sock");
+  const docker=join(base,"docker binary"),sock=join(base,"docker work.sock");
   await writeFile(docker,"#!/bin/sh\nexit 0\n",{mode:0o700});
   const station=createServer((request,response)=>{
     const result=request.url==="/version"?{Version:"fixture"}:request.url==="/containers/json?all=1"?[]:null;

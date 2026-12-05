@@ -26,6 +26,8 @@ privateNetworks.addSubnet("fc00::", 7, "ipv6");
 routable6.addSubnet("2000::", 3, "ipv6");
 routable6.addSubnet("fc00::", 7, "ipv6");
 
+const loopback = name => ["localhost", "127.0.0.1", "::1"].includes(name);
+const localAddress = ip => ip === "127.0.0.1" || ip === "::1";
 export const hostOf = url => url.hostname.replace(/^\[|\]$/g, "");
 export function addressAllowed(ip, publicOnly = false) {
   const version = isIP(ip);
@@ -46,7 +48,9 @@ export function urlFor(value, { web = false } = {}) {
       (!web && (url.search || url.hash)) || [...url.searchParams.keys()].some(key => sensitiveKey.test(key)))
     throw new ConnectorError("invalid_url");
   const host = hostOf(url);
-  if (!web && ((isIP(host) && !addressAllowed(host)) || /^(?:localhost|metadata)(?:\.|$)/i.test(host) ||
+  if (!web && host === "127.0.0.1" && !/^https?:\/\/127\.0\.0\.1(?=[:/?#]|$)/i.test(value))
+    throw new ConnectorError("blocked_address");
+  if (!web && ((!loopback(host) && ((isIP(host) && !addressAllowed(host)) || /^(?:localhost|metadata)(?:\.|$)/i.test(host))) ||
       ["2375", "2376"].includes(url.port))) throw new ConnectorError("blocked_address");
   return url;
 }
@@ -80,7 +84,8 @@ function withAbort(promise, signal) {
 async function permittedHost(host, signal, resolve, publicOnly) {
   const rows = isIP(host) ? [{ address: host, family: isIP(host) }] :
     await withAbort(resolve(host, { all: true }), signal);
-  if (!rows.length || rows.some(({ address }) => !addressAllowed(address, publicOnly)))
+  const allowed = !publicOnly && loopback(host) ? localAddress : ip => addressAllowed(ip, publicOnly);
+  if (!rows.length || rows.some(({ address }) => !allowed(address)))
     throw new ConnectorError("blocked_address");
   return (rows.find(row => row.family === 4) ?? rows[0]).address;
 }
@@ -108,7 +113,8 @@ export function createClient(record, { resolve = lookup, env = process.env } = {
   const base = urlFor(record.baseUrl);
   const makeAgent = (Agent, proxy) => new Agent({ keepAlive: false,
     proxyEnv: proxy ? { http_proxy: proxy, https_proxy: proxy } : {} });
-  const proxy = record.useProxy ? (base.protocol === "https:" ?
+  const proxied = record.useProxy && !loopback(hostOf(base));
+  const proxy = proxied ? (base.protocol === "https:" ?
     env.https_proxy || env.HTTPS_PROXY : env.http_proxy || env.HTTP_PROXY) : undefined;
   const transport = base.protocol === "https:" ? requestHttps : requestHttp;
   const agent = makeAgent(base.protocol === "https:" ? HttpsAgent : HttpAgent, proxy);
@@ -117,7 +123,7 @@ export function createClient(record, { resolve = lookup, env = process.env } = {
     responseLimit = maxBody, captureErrors = false } = {}) {
     checkPath(path);
     if (!["GET", "POST", "PUT"].includes(method)) throw new ConnectorError("invalid_method");
-    if (record.useProxy && !proxy) throw new ConnectorError("proxy_unconfigured");
+    if (proxied && !proxy) throw new ConnectorError("proxy_unconfigured");
     const url = new URL(base.origin + base.pathname.replace(/\/$/, "") + path);
     if (query) for (const [key, value] of Object.entries(query)) if (value !== undefined && value !== null)
       url.searchParams.set(key, String(value));

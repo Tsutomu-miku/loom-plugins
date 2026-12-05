@@ -46,13 +46,8 @@ function checked(body, prior) {
 
 export function apply(ctx) {
   const settings = () => defaults({ ...ctx.config, ...ctx.kv.get(settingsKey) });
-  let mutating=false;
-  async function request(method,endpoint,input,signal) {
-    if(method==="GET")return fileBackend(ctx,settings()).files(method,endpoint,input,signal);
-    if(mutating)throw new Error("file_operation_in_progress");
-    mutating=true;
-    try {return await fileBackend(ctx,settings()).files(method,endpoint,input,signal);}
-    finally {mutating=false;}
+  function request(method,endpoint,input,signal) {
+    return fileBackend(ctx,settings()).files(method,endpoint,input,signal);
   }
   async function status(config,signal) {
     const deadline=AbortSignal.timeout(10000);
@@ -95,8 +90,8 @@ export function apply(ctx) {
     });
   }
   for (const [id,name,risk,timeout_seconds,description] of [
-    ["host_read","只读检查主机","read",30,"执行受控只读命令，例如 ps | head -n 5、uname -sr、temperature、docker ps 和 docker logs。"],
-    ["host_exec","执行主机运维任务","write",120,"执行 uname、sync 或对已配置的服务执行 systemctl start/restart/reload。支持 local 和 SSH。"],
+    ["host_read","只读检查主机","read",30,"检查主机与开放目录，例如 ls -la /path | head -n 5、du -sh /path、ps、dmesg、cat /etc/os-release 和 docker logs。"],
+    ["host_exec","执行主机运维任务","write",120,"创建开放目录内的目录（mkdir [-p] /path）、执行 sync 或管理已配置的服务。写文件请用 write_text。"],
     ["host_destructive","执行需确认的主机任务","confirm",120,"删除开放目录内的文件，或对已配置服务执行 systemctl stop/disable。"],
   ]) ctx.registerAction({
     id,name,risk,description,timeout_seconds,input_schema:schema({ command: text(1200) },["command"]),
@@ -111,10 +106,36 @@ export function apply(ctx) {
           const data=await request("DELETE","",{path,recursive:Boolean(recursive)},runSignal);
           return {ok:true,summary:name,data};
         }
+        if(op==="@mkdir"){
+          const data=await request("POST","mkdir",{path,recursive:Boolean(recursive)},runSignal);
+          return {ok:true,summary:name,data};
+        }
         if(op==="@disk_usage"){
           if(stages.length!==1)throw new Error("host_command_unsupported");
           const data=await request("GET","du",{path},runSignal);
           return {ok:true,summary:name,data};
+        }
+        if(op==="@list_dir" || op==="@disk_summary"){
+          const target=path ?? config.directories[0]?.path;
+          if (!target) throw new Error("file_root_unavailable");
+          let lines, truncated;
+          if(op==="@list_dir"){
+            const result=await request("GET","list",{path:target,limit:500},runSignal);
+            const includeHidden=stages[0][3]==="all";
+            lines=result.items.filter(item=>includeHidden||!item.name.startsWith(".")).map(item=>recursive==="long" ?
+              [item.kind,item.mode,item.nlink,item.size,item.mtime,item.name].join("\t") : item.name);
+            truncated=result.truncated||result.nextOffset!==null&&result.nextOffset!==undefined;
+          } else {
+            const result=await request("GET","du",{path:target,limit:200},runSignal);
+            const bytes=result.items.reduce((sum,item)=>sum+item.bytes,0);
+            const units=["B","KiB","MiB","GiB","TiB"];
+            const unit=Math.min(units.length-1,Math.floor(Math.log(Math.max(1,bytes))/Math.log(1024)));
+            lines=[(bytes/1024**unit).toFixed(unit ? 1 : 0)+" "+units[unit]+"\t"+target];
+            truncated=result.truncated;
+          }
+          const listing=lines.map(line=>line.replace(/[\r\n]/g," ")).join("\n");
+          const data=await executeHostCommand(stages.slice(1),config,runSignal,listing&&listing+"\n");
+          return {ok:data.ok,summary:data.ok?name:"host_command_failed",data:{...data,truncated:Boolean(data.truncated||truncated)}};
         }
         const data=await executeHostCommand(stages,config,runSignal);
         return { ok:data.ok, summary:data.ok ? name : "host_command_failed", data };

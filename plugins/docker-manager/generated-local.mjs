@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { delimiter, isAbsolute as isAbsolute4, join as join5 } from "node:path";
 
 // deploy/nas-docker-agent.mjs
-import { execFile as execFile2 } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID as randomUUID2, timingSafeEqual } from "node:crypto";
 import {
   mkdir as mkdir2,
@@ -19,7 +19,7 @@ import { createServer } from "node:http";
 import { createConnection } from "node:net";
 import { dirname as dirname2, isAbsolute as isAbsolute3, join as join3 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify as promisify2 } from "node:util";
+import { promisify } from "node:util";
 
 // deploy/docker-agent/registry.mjs
 import { join } from "node:path";
@@ -554,13 +554,10 @@ function createDiagnostics({ docker, stats, token, path, captureHost: captureHos
 }
 
 // deploy/docker-agent/files.mjs
-import { constants as flags } from "node:fs";
+import { constants as flags, existsSync, fstatSync, lstatSync, realpathSync } from "node:fs";
 import { link, lstat as lstat2, mkdir, open, opendir, realpath, rename, rmdir, unlink } from "node:fs/promises";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join as join2, relative, sep } from "node:path";
-var exec = promisify(execFile);
 var maxText = 256 * 1024;
 var maxScan = 2e4;
 var status = {
@@ -575,9 +572,23 @@ var status = {
   EISDIR: ["not_a_text_file", 422]
 };
 var folderFlags = flags.O_RDONLY | flags.O_DIRECTORY | flags.O_NOFOLLOW;
-var fdPath = (handle) => "/proc/self/fd/" + handle.fd;
+var descriptorPaths = process.platform === "linux" && existsSync("/proc/self/fd");
+var physicalPaths = /* @__PURE__ */ new WeakMap();
+function fdPath(handle) {
+  if (descriptorPaths) return "/proc/self/fd/" + handle.fd;
+  const path = physicalPaths.get(handle);
+  const opened = fstatSync(handle.fd, { bigint: true });
+  const current = lstatSync(path, { bigint: true });
+  if (realpathSync(path) !== path || current.ino !== opened.ino || current.dev !== opened.dev)
+    fail("file_changed", 409);
+  return path;
+}
+async function openDirectory(path) {
+  const handle = await open(path, folderFlags);
+  if (!descriptorPaths) physicalPaths.set(handle, path);
+  return handle;
+}
 var within = (root, path) => path === root || path.startsWith(root + sep);
-var privateName = /^(?:\.ssh|\.gnupg|\.env(?:\..+)?|\.git|\.aws|\.netrc|secrets?|credentials?(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|token|sqlite|sqlite-wal|sqlite-shm|db|db-wal|db-shm))$/i;
 var decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 function fail(code, httpStatus = 422) {
   throw new AgentError(code, httpStatus);
@@ -650,19 +661,28 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
   if (roots.some((root, i) => roots.some((other, j) => i !== j && (within(root.path, other.path) || within(root.real, other.real)))))
     throw new Error("File roots cannot overlap");
   roots.sort((a, b) => b.path.length - a.path.length);
-  const denied = fileDeniedPaths.map(pathname);
-  const blocked = (path) => denied.some((item) => within(item, path)) || path.split("/").some((part) => privateName.test(part));
+  const denied = [...new Set((await Promise.all(fileDeniedPaths.map(async (value) => {
+    const path = pathname(value);
+    return [path, await realpath(path).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+      return path;
+    })];
+  }))).flat())];
+  const blocked = (path) => denied.some((item) => within(item, path));
+  const physical = (root, path) => join2(root.real, relative(root.path, path));
+  const protectedPath = (root, path) => blocked(path) || blocked(physical(root, path));
   function locate(input) {
     const path = pathname(input);
     const root = roots.find((item) => within(item.path, path));
-    if (!root || blocked(path)) fail("file_path_forbidden", 403);
-    return { root, path, parts: relative(root.path, path).split(sep).filter(Boolean) };
+    const parts = root && relative(root.path, path).split(sep).filter(Boolean);
+    if (!root || protectedPath(root, path)) fail("file_path_forbidden", 403);
+    return { root, path, parts };
   }
   async function withDir(root, parts, operation) {
-    let dir = await open(root.real, folderFlags);
+    let dir = await openDirectory(root.real);
     try {
       for (const part of parts) {
-        const next = await open(join2(fdPath(dir), part), folderFlags);
+        const next = await openDirectory(join2(fdPath(dir), part));
         await dir.close();
         dir = next;
       }
@@ -675,7 +695,7 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
     const { root, path, parts } = locate(input);
     if (!parts.length) fail("file_root_protected", 403);
     const name2 = parts.pop();
-    return withDir(root, parts, (parent) => operation(parent, name2, path));
+    return withDir(root, parts, (parent) => operation(parent, name2, path, root));
   }
   function list(input, query) {
     const { root, path, parts } = locate(input);
@@ -689,7 +709,7 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
       for await (const member of handle) {
         if (++total > maxScan) break;
         const child = join2(path, member.name);
-        if (blocked(child)) continue;
+        if (protectedPath(root, child)) continue;
         const stat4 = await at(dir, member.name);
         if (stat4) rows.push(info(stat4, child));
       }
@@ -722,12 +742,12 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
           return;
         }
         const child = join2(folder, member.name);
-        if (blocked(child)) continue;
+        if (protectedPath(root, child)) continue;
         const stat4 = await at(dir, member.name);
         if (!stat4) continue;
         visit(stat4, child);
         if (!stat4.isDirectory()) continue;
-        const subdir = await open(join2(fdPath(dir), member.name), folderFlags).catch((error) => {
+        const subdir = await openDirectory(join2(fdPath(dir), member.name)).catch((error) => {
           if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
         });
         if (!subdir) continue;
@@ -785,7 +805,7 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
           await mkdir(next, { mode: 493 }).catch((error) => {
             if (error.code !== "EEXIST") throw error;
           });
-          const opened = await open(next, folderFlags);
+          const opened = await openDirectory(next);
           if (current !== first) await current.close();
           current = opened;
         }
@@ -797,12 +817,12 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
   function transfer(input, hardlink) {
     const overwrite = boolean(input.overwrite);
     if (input.from === input.to) fail("same_path");
-    return withParent(input.from, (sourceDir, from) => withParent(input.to, async (targetDir, to) => {
+    return withParent(input.from, (sourceDir, from, fromPath, fromRoot) => withParent(input.to, async (targetDir, to, toPath, toRoot) => {
       const source = join2(fdPath(sourceDir), from), target = join2(fdPath(targetDir), to);
       const before = await at(sourceDir, from);
       if (!before) fail("file_not_found", 404);
       if (!before.isFile() && !before.isDirectory()) fail("symlink_not_allowed", 403);
-      if (before.isDirectory() && denied.some((item) => within(input.from, item) || within(input.to, item)))
+      if (before.isDirectory() && [fromPath, toPath, physical(fromRoot, fromPath), physical(toRoot, toPath)].some((path) => denied.some((item) => within(path, item))))
         fail("file_path_forbidden", 403);
       if (hardlink && !before.isFile()) fail("not_a_file");
       if (before.dev !== (await targetDir.stat({ bigint: true })).dev) fail("different_filesystem", 409);
@@ -811,9 +831,19 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
       if (existing?.isSymbolicLink()) fail("symlink_not_allowed", 403);
       if (hardlink) return link(source, target);
       if (overwrite) return rename(source, target);
-      const externalPath = (path) => path.replace("/proc/self/", "/proc/" + process.pid + "/");
-      await exec("/bin/mv", ["-nT", "--", externalPath(source), externalPath(target)], { timeout: 5e3, maxBuffer: 4096 });
-      if ((await at(sourceDir, from))?.ino === before.ino) fail("file_exists", 409);
+      if (before.isDirectory()) await mkdir(target, { mode: 448 });
+      else await link(source, target);
+      const claimed = await at(targetDir, to);
+      try {
+        if ((await at(sourceDir, from))?.ino !== before.ino || !before.isDirectory() && claimed?.ino !== before.ino) fail("file_changed", 409);
+        if (before.isDirectory()) await rename(source, target);
+        else await unlink(source);
+      } catch (error) {
+        if (claimed && (await at(targetDir, to))?.ino === claimed.ino)
+          await (before.isDirectory() ? rmdir(target) : unlink(target)).catch(() => {
+          });
+        throw error;
+      }
     }));
   }
   function write(input) {
@@ -848,7 +878,7 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
   }
   function remove(input) {
     const recursive = boolean(input.recursive);
-    return withParent(input.path, async (parent, name2, path) => {
+    return withParent(input.path, async (parent, name2, path, root) => {
       const value = await at(parent, name2);
       if (!value) fail("file_not_found", 404);
       const expected = input.expectedInode;
@@ -857,7 +887,7 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
       let count2 = 0;
       const depthLimit = 64;
       async function check(dir, member, path2, depth, deleting) {
-        if (blocked(path2)) fail("file_path_forbidden", 403);
+        if (protectedPath(root, path2)) fail("file_path_forbidden", 403);
         if (++count2 > maxScan || depth > depthLimit) fail("file_tree_too_large", 409);
         const target = join2(fdPath(dir), member);
         const meta = await at(dir, member);
@@ -868,7 +898,7 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
           return;
         }
         if (recursive) {
-          const children = await open(target, folderFlags);
+          const children = await openDirectory(target);
           try {
             const handle = await opendir(fdPath(children));
             for await (const entry of handle) await check(children, entry.name, join2(path2, entry.name), depth + 1, deleting);
@@ -886,7 +916,6 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
       return { deleted: before };
     });
   }
-  let mutation = false;
   async function request2(method, endpoint, query, input) {
     try {
       if (!roots.length) fail("files_disabled", 404);
@@ -909,31 +938,25 @@ async function createFiles(fileRoots, fileDeniedPaths = []) {
             ));
         }
       }
-      if (mutation) fail("file_operation_in_progress", 409);
-      mutation = true;
-      try {
-        if (method === "DELETE" && endpoint === "/files") return await remove(input);
-        if (method !== "POST") fail("file_route_not_found", 404);
-        switch (endpoint) {
-          case "/files/mkdir":
-            await makeDirectory(input);
-            break;
-          case "/files/move":
-            await transfer(input, false);
-            break;
-          case "/files/hardlink":
-            await transfer(input, true);
-            break;
-          case "/files/write":
-            await write(input);
-            break;
-          default:
-            fail("file_route_not_found", 404);
-        }
-        return { ok: true };
-      } finally {
-        mutation = false;
+      if (method === "DELETE" && endpoint === "/files") return await remove(input);
+      if (method !== "POST") fail("file_route_not_found", 404);
+      switch (endpoint) {
+        case "/files/mkdir":
+          await makeDirectory(input);
+          break;
+        case "/files/move":
+          await transfer(input, false);
+          break;
+        case "/files/hardlink":
+          await transfer(input, true);
+          break;
+        case "/files/write":
+          await write(input);
+          break;
+        default:
+          fail("file_route_not_found", 404);
       }
+      return { ok: true };
     } catch (error) {
       if (status[error.code]) fail(...status[error.code]);
       throw error;
@@ -1304,7 +1327,7 @@ function management(engine, { wait, rollbackImages }) {
 }
 
 // deploy/nas-docker-agent.mjs
-var exec2 = promisify2(execFile2);
+var exec = promisify(execFile);
 var name = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/;
 var keyPattern = /^(?:compose:[a-zA-Z0-9][\w.-]*:[a-zA-Z0-9][\w.-]*|standalone:[a-zA-Z0-9][\w.-]*)$/;
 var runPattern = /^run_[a-f0-9-]{1,80}$/;
@@ -1315,7 +1338,7 @@ var agentVersion = "2.4.0";
 var identityPattern = /^[a-f0-9]{64}$/;
 async function defaultRun(binary, args, timeout, options = {}) {
   const { both, ...rest } = options;
-  const result = await exec2(binary, args, {
+  const result = await exec(binary, args, {
     timeout,
     maxBuffer: 16 * 1024 * 1024,
     ...rest
@@ -2145,13 +2168,13 @@ if (import.meta.main) {
 }
 
 // deploy/docker-agent/host-probe.mjs
-import { execFile as execFile3 } from "node:child_process";
+import { execFile as execFile2 } from "node:child_process";
 import { open as open3, readFile as readFile3, readdir, rename as rename3, stat, writeFile as writeFile2 } from "node:fs/promises";
 import { basename as basename2, dirname as dirname3, join as join4 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
-import { promisify as promisify3 } from "node:util";
+import { promisify as promisify2 } from "node:util";
 import { pathToFileURL } from "node:url";
-var exec3 = promisify3(execFile3);
+var exec2 = promisify2(execFile2);
 var diskName = /^(?:sd[a-z]+|nvme\d+n\d+|mmcblk\d+|hd[a-z]+)$/;
 var arrayName = /^md\d+$/;
 var text = async (path) => readFile3(path, "utf8").catch(() => "");
@@ -2294,7 +2317,7 @@ async function captureHost({
   proc = "/proc",
   sys = "/sys",
   wait = delay2,
-  command = async (file, args) => exec3(file, args, { timeout: 1500, maxBuffer: 512 * 1024 }).then((result) => result.stdout).catch((error) => error.stdout ?? "")
+  command = async (file, args) => exec2(file, args, { timeout: 1500, maxBuffer: 512 * 1024 }).then((result) => result.stdout).catch((error) => error.stdout ?? "")
 } = {}) {
   const sensors = join4(sys, "class", "hwmon");
   const fans = [];

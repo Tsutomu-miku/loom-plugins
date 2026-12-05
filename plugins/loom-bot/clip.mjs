@@ -3,9 +3,13 @@ import { lookup } from "node:dns";
 import { request as http } from "node:http";
 import { request as https } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { Transform, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import { externalText, plainHtml } from "./external-text.mjs";
 
-const maximum = 256 * 1024;
+const maximum = 2 * 1024 * 1024;
+const decompress = new Map([["gzip", createGunzip], ["deflate", createInflate], ["br", createBrotliDecompress]]);
 const prohibited = new BlockList();
 for (const [address, width] of [["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
   ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24],
@@ -30,18 +34,40 @@ function publicUrl(raw, base) {
   const host = hostOf(url);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.href.length > 2048 ||
     url.hostname.endsWith(".") || /^(?:localhost|metadata)(?:\.|$)|\.(?:local|localhost|internal)$/i.test(host) ||
-    (isIP(host) && !publicAddress(host)) ||
-    [...url.searchParams.keys()].some(key => /token|secret|password|credential|auth|api.?key|signature/i.test(key)))
+    (isIP(host) && !publicAddress(host)))
     throw fail("clip_url_blocked");
   url.hash = "";
   return url;
+}
+
+function pageContents(res, encoding, signal) {
+  let received = 0, decoded = 0;
+  const chunks = [];
+  const countWireBytes = new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      if (received > maximum) callback(fail("clip_page_too_large"));
+      else callback(null, chunk);
+    },
+  });
+  const collect = new Writable({
+    write(chunk, _encoding, callback) {
+      decoded += chunk.length;
+      if (decoded > maximum) return callback(fail("clip_page_too_large"));
+      chunks.push(chunk);
+      callback();
+    },
+  });
+  const decode = decompress.get(encoding);
+  return pipeline(res, countWireBytes, ...(decode ? [decode()] : []), collect, { signal })
+    .then(() => Buffer.concat(chunks).toString("utf8"));
 }
 
 function readPage(url, signal, resolve, send) {
   return new Promise((done, reject) => {
     const req = (send ?? (url.protocol === "https:" ? https : http))(url, {
       agent: false, autoSelectFamily: false, signal, maxHeaderSize: 16 * 1024,
-      headers: { accept: "text/html, text/plain;q=0.9", "accept-encoding": "identity", "user-agent": "Loom/clip" },
+      headers: { accept: "text/html, text/plain;q=0.9", "accept-encoding": "gzip, deflate, br", "user-agent": "Loom/clip" },
       lookup(name, options, callback) {
         resolve(name, { all: true }, (error, addresses) => {
           if (error) return callback(error);
@@ -58,22 +84,14 @@ function readPage(url, signal, resolve, send) {
         return done({ location: res.headers.location });
       }
       const type = String(res.headers["content-type"] ?? "");
+      const encoding = String(res.headers["content-encoding"] ?? "identity").trim().toLowerCase();
       if (res.statusCode !== 200 || !/^text\/(?:html|plain)(?:[; ]|$)/i.test(type) ||
         Number(res.headers["content-length"]) > maximum ||
-        !["", "identity"].includes(String(res.headers["content-encoding"] ?? "").toLowerCase())) {
+        (encoding !== "identity" && !decompress.has(encoding))) {
         res.destroy();
         return reject(fail("clip_page_unavailable"));
       }
-      const chunks = [];
-      let length = 0;
-      res.on("error", reject);
-      res.on("aborted", () => reject(fail("clip_page_unavailable")));
-      res.on("data", chunk => {
-        length += chunk.length;
-        if (length > maximum) res.destroy(fail("clip_page_too_large"));
-        else chunks.push(chunk);
-      });
-      res.on("end", () => done({ html: /^text\/html/i.test(type), body: Buffer.concat(chunks).toString("utf8") }));
+      pageContents(res, encoding, signal).then(body => done({ html: /^text\/html/i.test(type), body }), reject);
     });
     req.on("error", reject);
     req.end();
@@ -94,21 +112,36 @@ export async function fetchClip(raw, { signal, resolve = lookup, request } = {})
   throw fail("clip_redirect_limit");
 }
 
+const urls = /https?:\/\/[^\s<>"'，。！？]+/gi;
+function archiveUrl(raw) {
+  try {
+    const url = new URL(raw);
+    url.username = "";
+    url.password = "";
+    url.hash = "";
+    for (const key of [...url.searchParams.keys()]) {
+      if (/token|secret|password|credential|auth|(?:^|[-_])key$|api.?key|signature/i.test(key)) url.searchParams.delete(key);
+    }
+    return externalText(url.href, 500);
+  } catch { return "[redacted]"; }
+}
+
 export async function saveClip(memory, source, value, { signal, fetchPage = fetchClip } = {}) {
   const tags = new Set();
-  const content = externalText(value.replace(/(^|\s)#([\p{L}\p{N}_.:-]{1,40})(?=\s|$)/gu, (_, space, name) => {
+  const raw = value.slice(0, 16000).replace(/(^|\s)#([\p{L}\p{N}_.:-]{1,40})(?=\s|$)/gu, (_, space, name) => {
     if (tags.size < 16) tags.add(name);
     return space;
-  }), 4000);
+  });
+  const link = raw.match(urls)?.[0]?.replace(/[\])},.!?]+$/, "");
+  const content = externalText(raw.replace(urls, archiveUrl), 4000);
   if (!content) return;
-  const link = /https?:\/\/[^\s<>"'，。！？]+/i.exec(content)?.[0]?.replace(/[\])},.!?]+$/, "");
-  const page = link && !link.includes("[redacted") && await fetchPage(link, { signal }).catch(() => undefined);
+  const page = link && await fetchPage(link, { signal }).catch(() => undefined);
   signal?.throwIfAborted();
   const title = page?.title || content.split("\n", 1)[0].slice(0, 100);
   const note = page?.summary ? content.slice(0, 2800) + "\n\n" + page.summary : content;
   const dedupKey = createHash("sha256").update(content).digest("hex");
   const safeTags = [...tags].map(tag => externalText(tag, 40));
   const result = await memory.ingest(source, [{ title, content: note, tags: safeTags, dedupKey,
-    meta: { kind: link ? "link" : "text", ...(link && { url: link }) } }]);
+    meta: { kind: link ? "link" : "text", ...(link && { url: archiveUrl(link) }) } }]);
   return { title, tags: safeTags, snippet: (page?.summary || content).slice(0, 100), duplicate: result.duplicates > 0 };
 }

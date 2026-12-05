@@ -8,7 +8,7 @@ const text = {
   folders:["开放目录","File roots"], add:["添加目录","Add directory"], remove:["移除","Remove"], label:["标签","Label"], path:["绝对路径","Absolute path"],
   none:["暂无开放目录。","No directories configured."], unknown:["待检查","Not checked"], ready:["可访问","Available"], inaccessible:["无法访问","Unavailable"],
   not_mounted:["路径未挂载到 Agent。","This path is not mounted in the Agent."], not_accessible:["请检查路径或权限。","Check the path and permissions."],
-  ssh_node_unavailable:["SSH 文件操作需要远程 Linux 上的 Node.js 24。","Files over SSH require Node.js 24 on the remote Linux host."],
+  ssh_files_unavailable:["SSH 文件操作失败，请检查连接权限和远端文件工具。","SSH file operation failed. Check the connection, permissions, and remote filesystem tools."],
   mountHelp:["将目录挂载到 Agent，或切换至本机或 SSH 文件后端。","Mount the directory in the Agent or use the local or SSH file backend."],
   controls:["命令与确认","Commands and confirmation"], services:["允许维护的 systemd 服务","Allowed systemd services"],
   serviceHelp:["逐行填写服务名。常规维护走写权限，停止或禁用服务需确认。","Enter one service per line. Routine maintenance uses write access. Stopping or disabling a service requires confirmation."],

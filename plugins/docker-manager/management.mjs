@@ -71,7 +71,8 @@ export function registerManagement(ctx, { agent, route, preferences, schema, tar
   }
   function action(id, [name, description], risk, inputSchema, run, timeout_seconds) {
     ctx.registerAction({
-      id, name, description, risk, ...(risk === "confirm" && { confirm_always: true }),
+      id, name, description, risk,
+      ...(risk === "confirm" && !["container_lifecycle", "stack_lifecycle"].includes(id) && { confirm_always: true }),
       input_schema: inputSchema, ...(timeout_seconds && { timeout_seconds }),
       async handler({ input }, { signal }) {
         try {
