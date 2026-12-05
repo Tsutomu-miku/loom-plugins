@@ -6,5 +6,5 @@
   "受控写操作": "Managed write",
   "调用声明式 HTTP 查询": "Call declared HTTP read",
   "调用声明式 HTTP 写入": "Call declared HTTP write",
-  "接入成熟 NAS 工具，将实时摘要和常用操作提供给看板与 Loom Bot。": "Bring NAS service summaries and actions into the dashboard and Loom Bot."
+  "接入自托管服务，将实时摘要和常用操作提供给看板与 Loom Bot。": "Bring self-hosted service summaries and actions into the dashboard and Loom Bot."
 }

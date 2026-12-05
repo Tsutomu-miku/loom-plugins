@@ -1,6 +1,6 @@
 api_version: hub-plugin/v1
 id: nas-dashboard
-name: NAS 看板
+name: 主机监控
 version: 0.2.0
 description: 实时主机遥测、物理磁盘与 RAID、交互性能趋势及服务告警。
 tags: [nas, ops]
@@ -11,6 +11,6 @@ ui:
   dir: ui
   entry: entry.js
   slots:
-    - { slot: sidebar.nav, id: nas-dashboard.nav, label: NAS 看板, route: /p/nas-dashboard, group: NAS 运维, icon: Activity, order: 5 }
-    - { slot: page, id: nas-dashboard.page, label: NAS 看板, route: /p/nas-dashboard, export: mountPage, order: 5 }
-    - { slot: topbar.widget, id: nas-dashboard.widget, label: NAS, export: mountWidget, order: 10 }
+    - { slot: sidebar.nav, id: nas-dashboard.nav, label: 主机监控, route: /p/nas-dashboard, group: 主机与运维, icon: Activity, order: 5 }
+    - { slot: page, id: nas-dashboard.page, label: 主机监控, route: /p/nas-dashboard, export: mountPage, order: 5 }
+    - { slot: topbar.widget, id: nas-dashboard.widget, label: 主机, export: mountWidget, order: 10 }

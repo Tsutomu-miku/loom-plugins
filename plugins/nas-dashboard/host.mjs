@@ -10,7 +10,7 @@ import { openTelemetry } from "./telemetry.mjs";
 const settingsKey = "dashboard-settings";
 const route = "/p/nas-dashboard";
 const defaultSettings = {
-  node: "NAS", hostName: "", volumes: [{ label: "", path: "/home/node" }], services: [], interval: 60,
+  node: "主机", hostName: "", volumes: [{ label: "", path: "/" }], services: [], interval: 60,
   alerts: { enabled: false, cpu: 90, memory: 90, disk: 85, temperature: 80, services: true, raid: true },
 };
 const limits = { cpu: [1, 100], memory: [1, 100], disk: [1, 100], temperature: [20, 110] };
@@ -239,12 +239,12 @@ export function apply(ctx, {
   });
 
   ctx.registerAction({
-    id: "disks", name: "查询 NAS 磁盘与阵列", description: "读取物理磁盘、RAID 阵列、挂载卷和实时读写指标。", risk: "read",
+    id: "disks", name: "查询主机磁盘与阵列", description: "读取物理磁盘、RAID 阵列、挂载卷和实时读写指标。", risk: "read",
     input_schema: schema(),
     handler() { return result("nas_disks", storageSummary(telemetry() ?? undefined)); },
   });
   ctx.registerAction({
-    id: "overview", name: "查询 NAS 实时状态", description: "读取 CPU、内存、磁盘、温度、网卡、服务和插件摘要。", risk: "read",
+    id: "overview", name: "查询主机实时状态", description: "读取 CPU、内存、磁盘、温度、网卡、服务和插件摘要。", risk: "read",
     input_schema: schema({ includeSummaries: { type: "boolean" }, locale: { enum: ["zh", "en"] } }),
     async handler({ input }, { signal }) {
       return result("nas_overview", await overview({ locale: localeOf(input.locale), summaries: input.includeSummaries !== false, signal }));
@@ -256,7 +256,7 @@ export function apply(ctx, {
     async handler() { return result("nas_services", await refreshServices()); },
   });
   ctx.registerAction({
-    id: "history", name: "查询 NAS 历史趋势", description: "读取过去最多 24 小时的采样与聚合统计。", risk: "read",
+    id: "history", name: "查询主机历史趋势", description: "读取过去最多 24 小时的采样与聚合统计。", risk: "read",
     input_schema: schema({ hours: { type: "integer", minimum: 1, maximum: 24 },
       window: { enum: ["live", "1h", "6h", "24h"] } }),
     async handler({ input }) { return result("nas_history", await historyWindow(input)); },

@@ -2,7 +2,7 @@ api_version: hub-plugin/v1
 id: connectors
 name: 外部连接器
 version: 0.4.0
-description: 接入成熟 NAS 工具，将实时摘要和常用操作提供给看板与 Loom Bot。
+description: 接入自托管服务，将实时摘要和常用操作提供给看板与 Loom Bot。
 tags: [nas, ops, integrations]
 skills: [skills/connectors-api-guide.md]
 host:

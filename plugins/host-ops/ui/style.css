@@ -1,0 +1,17 @@
+.ho-page form { display: grid; gap: 14px; }
+.ho-page h2 { margin: 0 0 8px; }
+.ho-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 14px; }
+.ho-heading, .ho-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ho-heading { justify-content: space-between; }
+.ho-status { margin-top: 12px; }
+.ho-status code { overflow-wrap: anywhere; color: var(--text-secondary); }
+.ho-dir { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr) minmax(0,2fr) auto; align-items: end; padding-block: 10px; border-bottom: 1px solid var(--border-subtle); }
+.ho-dir:last-child { border-bottom: 0; }
+.ho-dir-status { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ho-page .lm-input, .ho-page .lm-select, .ho-page .lm-field { width: 100%; min-width: 0; }
+.ho-save { justify-content: flex-end; }
+@media (max-width: 580px) {
+  .ho-fields { grid-template-columns: minmax(0,1fr); }
+  .ho-dir { grid-template-columns: minmax(0,1fr) auto; }
+  .ho-dir label:first-child { grid-column: 1 / -1; }
+}

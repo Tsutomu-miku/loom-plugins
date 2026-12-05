@@ -1,0 +1,16 @@
+api_version: hub-plugin/v1
+id: host-ops
+name: 主机运维
+version: 1.0.0
+description: 管理开放目录并检查本机、节点或远程主机。
+tags: [ops, host]
+host: { entry: host.mjs }
+skills: [skills/host-ops.md]
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: host-ops.nav, group: 主机与运维, label: 主机运维, icon: Wrench, route: /p/host-ops, order: 15 }
+    - { slot: page, id: host-ops.page, label: 主机运维, route: /p/host-ops, export: mount }
+    - { slot: page, id: host-ops.legacy, label: 主机运维, route: /p/nas-ops, export: mountLegacy }

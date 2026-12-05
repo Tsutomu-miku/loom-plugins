@@ -1,0 +1,402 @@
+// deploy/docker-agent/files.mjs
+import { constants as flags } from "node:fs";
+import { link, lstat, mkdir, open, opendir, realpath, rename, rmdir, unlink } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+
+// deploy/docker-agent/registry.mjs
+var AgentError = class extends Error {
+  constructor(code, status2 = 422) {
+    super(code);
+    this.code = code;
+    this.status = status2;
+  }
+};
+
+// deploy/docker-agent/files.mjs
+var exec = promisify(execFile);
+var maxText = 256 * 1024;
+var maxScan = 2e4;
+var status = {
+  ENOENT: ["file_not_found", 404],
+  EEXIST: ["file_exists", 409],
+  ENOTEMPTY: ["directory_not_empty", 409],
+  EXDEV: ["different_filesystem", 409],
+  EACCES: ["file_access_denied", 403],
+  EPERM: ["file_access_denied", 403],
+  ELOOP: ["symlink_not_allowed", 403],
+  ENOTDIR: ["not_a_directory", 422],
+  EISDIR: ["not_a_text_file", 422]
+};
+var folderFlags = flags.O_RDONLY | flags.O_DIRECTORY | flags.O_NOFOLLOW;
+var fdPath = (handle) => "/proc/self/fd/" + handle.fd;
+var within = (root, path) => path === root || path.startsWith(root + sep);
+var privateName = /^(?:\.ssh|\.gnupg|\.env(?:\..+)?|\.git|\.aws|\.netrc|secrets?|credentials?(?:\..+)?|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|token|sqlite|sqlite-wal|sqlite-shm|db|db-wal|db-shm))$/i;
+var decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+function fail(code, httpStatus = 422) {
+  throw new AgentError(code, httpStatus);
+}
+function pathname(path) {
+  if (typeof path !== "string" || path.length > 4096 || !isAbsolute(path) || /[\u0000-\u001f\u007f\\]/.test(path) || path === "/" || path.split("/").some((part, i) => i > 0 && (!part || part === "." || part === "..")))
+    fail("invalid_path");
+  return path;
+}
+function integer(value, fallback, min, max) {
+  if (value === void 0 || value === null) return fallback;
+  if (typeof value !== "number" && !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > max) fail("invalid_number");
+  return Number(value);
+}
+function boolean(value) {
+  if (value === void 0) return false;
+  if (typeof value !== "boolean") fail("invalid_request");
+  return value;
+}
+function info(stat, path) {
+  return {
+    name: basename(path),
+    path,
+    kind: stat.isDirectory() ? "dir" : stat.isSymbolicLink() ? "symlink" : stat.isFile() ? "file" : "other",
+    size: Number(stat.size),
+    mtime: stat.mtime.toISOString(),
+    inode: String(stat.ino),
+    nlink: Number(stat.nlink),
+    mode: (Number(stat.mode) & 4095).toString(8).padStart(4, "0")
+  };
+}
+async function at(parent, name) {
+  return lstat(join(fdPath(parent), name), { bigint: true }).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+}
+function regular(stat) {
+  if (!stat?.isFile()) fail("not_a_text_file");
+}
+async function textChunk(path, limit, offset) {
+  const file = await open(path, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    regular(stat);
+    const buffer = Buffer.alloc(limit);
+    const { bytesRead } = await file.read(buffer, 0, limit, offset);
+    const truncated = offset + bytesRead < stat.size;
+    let text;
+    try {
+      text = decode.decode(buffer.subarray(0, bytesRead), { stream: truncated });
+    } catch {
+      fail("not_a_text_file");
+    } finally {
+      try {
+        decode.decode();
+      } catch {
+      }
+    }
+    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) fail("not_a_text_file");
+    return { text, offset, nextOffset: offset + Buffer.byteLength(text), truncated };
+  } finally {
+    await file.close();
+  }
+}
+async function createFiles(fileRoots, fileDeniedPaths = []) {
+  if (!Array.isArray(fileRoots) || fileRoots.length > 16 || !Array.isArray(fileDeniedPaths) || fileDeniedPaths.length > 100)
+    throw new Error("Invalid file roots");
+  const roots = await Promise.all([...new Set(fileRoots.map(pathname))].map(async (path) => ({ path, real: await realpath(path) })));
+  if (roots.some((root) => root.real === "/")) throw new Error("File root cannot be /");
+  if (roots.some((root, i) => roots.some((other, j) => i !== j && (within(root.path, other.path) || within(root.real, other.real)))))
+    throw new Error("File roots cannot overlap");
+  roots.sort((a, b) => b.path.length - a.path.length);
+  const denied = fileDeniedPaths.map(pathname);
+  const blocked = (path) => denied.some((item) => within(item, path)) || path.split("/").some((part) => privateName.test(part));
+  function locate(input) {
+    const path = pathname(input);
+    const root = roots.find((item) => within(item.path, path));
+    if (!root || blocked(path)) fail("file_path_forbidden", 403);
+    return { root, path, parts: relative(root.path, path).split(sep).filter(Boolean) };
+  }
+  async function withDir(root, parts, operation) {
+    let dir = await open(root.real, folderFlags);
+    try {
+      for (const part of parts) {
+        const next = await open(join(fdPath(dir), part), folderFlags);
+        await dir.close();
+        dir = next;
+      }
+      return await operation(dir);
+    } finally {
+      await dir.close();
+    }
+  }
+  function withParent(input, operation) {
+    const { root, path, parts } = locate(input);
+    if (!parts.length) fail("file_root_protected", 403);
+    const name = parts.pop();
+    return withDir(root, parts, (parent) => operation(parent, name, path));
+  }
+  function list(input, query) {
+    const { root, path, parts } = locate(input);
+    const limit = integer(query.get("limit"), 100, 1, 500), offset = integer(query.get("offset"), 0, 0, maxScan);
+    const sort = query.get("sort") ?? "name";
+    if (!["name", "size", "mtime"].includes(sort)) fail("invalid_sort");
+    return withDir(root, parts, async (dir) => {
+      const rows = [];
+      let total = 0;
+      const handle = await opendir(fdPath(dir));
+      for await (const member of handle) {
+        if (++total > maxScan) break;
+        const child = join(path, member.name);
+        if (blocked(child)) continue;
+        const stat2 = await at(dir, member.name);
+        if (stat2) rows.push(info(stat2, child));
+      }
+      rows.sort((a, b) => (sort === "size" ? b.size - a.size : sort === "mtime" ? b.mtime.localeCompare(a.mtime) : 0) || a.name.localeCompare(b.name, void 0, { numeric: true }));
+      return {
+        items: rows.slice(offset, offset + limit),
+        total: rows.length,
+        truncated: total > maxScan,
+        nextOffset: offset + limit < rows.length ? offset + limit : null
+      };
+    });
+  }
+  function stat(input) {
+    const { root, path, parts } = locate(input);
+    if (!parts.length) return withDir(root, [], async (dir) => info(await dir.stat({ bigint: true }), path));
+    return withParent(path, async (dir, name) => {
+      const value = await at(dir, name);
+      if (!value) fail("file_not_found", 404);
+      return info(value, path);
+    });
+  }
+  async function traverse(root, parts, path, visit) {
+    const deadline = Date.now() + 2500;
+    let scanned = 0, truncated = false;
+    async function walk(dir, folder, depth) {
+      const handle = await opendir(fdPath(dir));
+      for await (const member of handle) {
+        if (++scanned > maxScan || Date.now() > deadline || depth > 64) {
+          truncated = true;
+          return;
+        }
+        const child = join(folder, member.name);
+        if (blocked(child)) continue;
+        const stat2 = await at(dir, member.name);
+        if (!stat2) continue;
+        visit(stat2, child);
+        if (!stat2.isDirectory()) continue;
+        const subdir = await open(join(fdPath(dir), member.name), folderFlags).catch((error) => {
+          if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
+        });
+        if (!subdir) continue;
+        try {
+          await walk(subdir, child, depth + 1);
+        } finally {
+          await subdir.close();
+        }
+        if (truncated) return;
+      }
+    }
+    await withDir(root, parts, (dir) => walk(dir, path, 0));
+    return { scanned: Math.min(scanned, maxScan), truncated };
+  }
+  async function searchOrUsage(path, query, usage) {
+    const { root, path: base, parts } = locate(path);
+    const limit = integer(query.get("limit"), usage ? 15 : 50, 1, 200);
+    const keyword = (query.get("keyword") ?? "").toLowerCase(), suffix = (query.get("suffix") ?? "").toLowerCase();
+    if (keyword.length > 255 || suffix.length > 64) fail("invalid_filter");
+    const min = integer(query.get("minSize"), 0, 0, Number.MAX_SAFE_INTEGER);
+    const items = [], bins = /* @__PURE__ */ new Map(), seen = /* @__PURE__ */ new Set();
+    let overLimit = false;
+    const progress = await traverse(root, parts, base, (stat2, path2) => {
+      if (!usage) {
+        const name = basename(path2).toLowerCase();
+        if (!name.includes(keyword) || !name.endsWith(suffix) || Number(stat2.size) < min) return;
+        if (items.length === limit) {
+          overLimit = true;
+          return;
+        }
+        items.push(info(stat2, path2));
+        return;
+      }
+      const head = join(base, relative(base, path2).split(sep)[0]);
+      const key = head + ":" + stat2.dev + ":" + stat2.ino;
+      if (seen.has(key)) return;
+      seen.add(key);
+      bins.set(head, (bins.get(head) ?? 0) + Number(stat2.blocks) * 512);
+    });
+    return {
+      items: usage ? [...bins].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([path2, bytes]) => ({ path: path2, bytes })) : items,
+      ...progress,
+      truncated: progress.truncated || overLimit
+    };
+  }
+  function makeDirectory(input) {
+    const recursive = boolean(input.recursive);
+    if (!recursive) return withParent(input.path, (parent, name) => mkdir(join(fdPath(parent), name), { mode: 493 }));
+    const { root, parts } = locate(input.path);
+    return withDir(root, [], async (first) => {
+      let current = first;
+      try {
+        for (const part of parts) {
+          const next = join(fdPath(current), part);
+          await mkdir(next, { mode: 493 }).catch((error) => {
+            if (error.code !== "EEXIST") throw error;
+          });
+          const opened = await open(next, folderFlags);
+          if (current !== first) await current.close();
+          current = opened;
+        }
+      } finally {
+        if (current !== first) await current.close();
+      }
+    });
+  }
+  function transfer(input, hardlink) {
+    const overwrite = boolean(input.overwrite);
+    if (input.from === input.to) fail("same_path");
+    return withParent(input.from, (sourceDir, from) => withParent(input.to, async (targetDir, to) => {
+      const source = join(fdPath(sourceDir), from), target = join(fdPath(targetDir), to);
+      const before = await at(sourceDir, from);
+      if (!before) fail("file_not_found", 404);
+      if (!before.isFile() && !before.isDirectory()) fail("symlink_not_allowed", 403);
+      if (before.isDirectory() && denied.some((item) => within(input.from, item) || within(input.to, item)))
+        fail("file_path_forbidden", 403);
+      if (hardlink && !before.isFile()) fail("not_a_file");
+      if (before.dev !== (await targetDir.stat({ bigint: true })).dev) fail("different_filesystem", 409);
+      const existing = await at(targetDir, to);
+      if (existing && (!overwrite || hardlink)) fail("file_exists", 409);
+      if (existing?.isSymbolicLink()) fail("symlink_not_allowed", 403);
+      if (hardlink) return link(source, target);
+      if (overwrite) return rename(source, target);
+      const externalPath = (path) => path.replace("/proc/self/", "/proc/" + process.pid + "/");
+      await exec("/bin/mv", ["-nT", "--", externalPath(source), externalPath(target)], { timeout: 5e3, maxBuffer: 4096 });
+      if ((await at(sourceDir, from))?.ino === before.ino) fail("file_exists", 409);
+    }));
+  }
+  function write(input) {
+    const { text } = input;
+    if (typeof text !== "string" || Buffer.byteLength(text) > maxText || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text)) fail("invalid_text");
+    return withParent(input.path, async (parent, name) => {
+      const current = await at(parent, name);
+      const target = join(fdPath(parent), name);
+      if (current) {
+        regular(current);
+        await textChunk(target, maxText, 0);
+      }
+      const stage = join(fdPath(parent), ".loom-write-" + randomUUID());
+      const file = await open(stage, "wx", current ? Number(current.mode) & 511 : 420);
+      try {
+        try {
+          await file.writeFile(text);
+          await file.sync();
+        } finally {
+          await file.close();
+        }
+        if (current) {
+          if ((await at(parent, name))?.ino !== current.ino) fail("file_changed", 409);
+          await rename(stage, target);
+        } else await link(stage, target);
+      } finally {
+        await unlink(stage).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+      }
+    });
+  }
+  function remove(input) {
+    const recursive = boolean(input.recursive);
+    return withParent(input.path, async (parent, name, path) => {
+      const value = await at(parent, name);
+      if (!value) fail("file_not_found", 404);
+      const expected = input.expectedInode;
+      if (expected !== void 0 && String(value.ino) !== expected) fail("file_changed", 409);
+      const before = info(value, path);
+      let count = 0;
+      const depthLimit = 64;
+      async function check(dir, member, path2, depth, deleting) {
+        if (blocked(path2)) fail("file_path_forbidden", 403);
+        if (++count > maxScan || depth > depthLimit) fail("file_tree_too_large", 409);
+        const target = join(fdPath(dir), member);
+        const meta = await at(dir, member);
+        if (!meta) return;
+        if (meta.dev !== value.dev) fail("different_filesystem", 409);
+        if (!meta.isDirectory()) {
+          if (deleting) await unlink(target);
+          return;
+        }
+        if (recursive) {
+          const children = await open(target, folderFlags);
+          try {
+            const handle = await opendir(fdPath(children));
+            for await (const entry of handle) await check(children, entry.name, join(path2, entry.name), depth + 1, deleting);
+          } finally {
+            await children.close();
+          }
+        }
+        if (deleting) await rmdir(target);
+      }
+      if (recursive) {
+        await check(parent, name, path, 0, false);
+        count = 0;
+      }
+      await check(parent, name, path, 0, true);
+      return { deleted: before };
+    });
+  }
+  let mutation = false;
+  async function request(method, endpoint, query, input) {
+    try {
+      if (!roots.length) fail("files_disabled", 404);
+      if (method === "GET") {
+        const path = query.get("path");
+        switch (endpoint) {
+          case "/files/list":
+            return await list(path, query);
+          case "/files/stat":
+            return await stat(path);
+          case "/files/search":
+            return await searchOrUsage(path, query, false);
+          case "/files/du":
+            return await searchOrUsage(path, query, true);
+          case "/files/read":
+            return await withParent(path, (dir, name) => textChunk(
+              join(fdPath(dir), name),
+              integer(query.get("limit"), 64 * 1024, 4, maxText),
+              integer(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER)
+            ));
+        }
+      }
+      if (mutation) fail("file_operation_in_progress", 409);
+      mutation = true;
+      try {
+        if (method === "DELETE" && endpoint === "/files") return await remove(input);
+        if (method !== "POST") fail("file_route_not_found", 404);
+        switch (endpoint) {
+          case "/files/mkdir":
+            await makeDirectory(input);
+            break;
+          case "/files/move":
+            await transfer(input, false);
+            break;
+          case "/files/hardlink":
+            await transfer(input, true);
+            break;
+          case "/files/write":
+            await write(input);
+            break;
+          default:
+            fail("file_route_not_found", 404);
+        }
+        return { ok: true };
+      } finally {
+        mutation = false;
+      }
+    } catch (error) {
+      if (status[error.code]) fail(...status[error.code]);
+      throw error;
+    }
+  }
+  return { request, fileRoots: roots.map((item) => item.path) };
+}
+export {
+  createFiles
+};

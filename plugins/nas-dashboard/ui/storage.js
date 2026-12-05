@@ -186,17 +186,16 @@ export function storagePage(t, { arrays, disks, volumes, diskIo }) {
   return '<div class="nas-storage-page"><dl class="lm-card nas-storage-strip">' +
     info(t("物理磁盘", "Physical drives"), disks.length, byMedia) +
     info(t("物理总容量", "Raw capacity"), bytes(disks.reduce((sum, disk) => sum + disk.sizeBytes, 0)), "") +
-    info(t("健康数据阵列", "Healthy data arrays"), data.filter(array => array.health === "healthy").length + " / " + data.length, "") +
+    (data.length ? info(t("健康数据阵列", "Healthy data arrays"), data.filter(array => array.health === "healthy").length + " / " + data.length, "") : "") +
     info(t("磁盘聚合吞吐", "Aggregate disk I/O"), ioText(diskIo.readBytesPerSec, diskIo.writeBytesPerSec),
       "IOPS " + number((diskIo.readIops ?? 0) + (diskIo.writeIops ?? 0))) + "</dl>" +
-    '<section class="nas-section"><h2 class="nas-section-title">' + t("数据阵列", "Data arrays") + '</h2>' +
-    (data.length ? '<div class="lm-grid-2 nas-raid-grid">' + data.map(array => raidCard(t, array, byName)).join("") + "</div>" :
-      '<p class="lm-banner">' + t("当前未检测到数据阵列。", "No data arrays detected.") + "</p>") +
+    (arrays.length ? '<section class="nas-section"><h2 class="nas-section-title">' + t("存储阵列", "Storage arrays") + '</h2>' +
+    (data.length ? '<div class="lm-grid-2 nas-raid-grid">' + data.map(array => raidCard(t, array, byName)).join("") + "</div>" : "") +
     (system.length ? '<details class="lm-card nas-system"><summary>' + t("系统内部阵列", "Internal system arrays") + " (" + system.length +
       ')</summary><p class="nas-muted">' + t("系统与交换空间使用的阵列，不计入数据阵列告警。", "System and swap arrays are excluded from data RAID alerts.") +
       '</p><div class="nas-system-grid">' + system.map(array => '<div>' + mono(array.name) + " " +
       muted(raidLevel(array) + " · " + count(array)) + " " + badge(health(t, array), arrayColor(array)) + "</div>").join("") +
-      "</div></details>" : "") + "</section>" +
+      "</div></details>" : "") + "</section>" : "") +
     section(t("物理硬盘明细", "Physical drive details"), diskTable(t, disks, arrays) +
       '<p class="nas-storage-source nas-muted">' + t("数据来自只读 Linux sysfs / procfs。盘面 SMART 与盘温需另接宿主机探针。",
         "Source: read-only Linux sysfs / procfs. Drive SMART and disk temperature require a separate host probe.") + "</p>") +

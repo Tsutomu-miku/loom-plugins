@@ -4,7 +4,7 @@ export const words = {
   hookId: ["Webhook ID", "Webhook ID"], cooldown: ["冷却时间（秒）", "Cooldown (seconds)"],
   filterField: ["筛选字段", "Match field"], filterMode: ["匹配方式", "Match mode"],
   filterValue: ["匹配内容（可选）", "Match value (optional)"], text: ["标题或正文", "Title or body"],
-  "core.run.failed": ["运行失败", "Run failed"], "nas.alert.triggered": ["NAS 告警", "NAS alert"],
+  "core.run.failed": ["运行失败", "Run failed"], "nas.alert.triggered": ["主机告警", "Host alert"],
   "notification.webhook.received": ["收到入站 Webhook", "Inbound webhook received"],
   "mail.message.received": ["邮箱收到邮件", "Mail message received"],
   invalid_triggers: ["请检查触发源、筛选字段和冷却时间。", "Check the trigger source, match field, and cooldown."],

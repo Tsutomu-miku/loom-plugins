@@ -17,7 +17,7 @@ export function settingsForm(t, draft, notifyAvailable, saving) {
   const node = section(heading(t("节点与存储", "Node & storage"),
     button(t("+ 添加存储卷", "+ Add volume"), "vol-add", "", volumes.length >= 8)),
   '<div class="lm-grid-2">' + field(t("节点名称", "Node name"), "node", draft.node, "required maxlength=40") +
-    field(t("NAS 主机名（可选）", "NAS hostname (optional)"), "hostName", draft.hostName, "maxlength=253") + "</div>" +
+    field(t("主机名（可选）", "Hostname (optional)"), "hostName", draft.hostName, "maxlength=253") + "</div>" +
     '<div class="nas-config-rows">' + volumes.map((row, index) =>
       '<div class="nas-volume-row">' +
       field(t("显示名称", "Label"), "volLabel" + index, row.label, "maxlength=60") +

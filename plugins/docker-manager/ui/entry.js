@@ -3,6 +3,16 @@ import { icon } from "./icons.js";
 import { mb, metrics, needsAttention, percent, resourcePanel, short, stopped } from "./resources.js";
 
 const strings = {
+  connection: ["连接配置","Connection"],
+  connectionMode: ["连接模式","Connection mode"],
+  autoConnection: ["自动","Auto"],
+  localConnection: ["本机 Docker","Local Docker"],
+  agentConnection: ["外部 Agent","External Agent"],
+  dockerSocket: ["Docker Unix socket","Docker Unix socket"],
+  dockerBinary: ["Docker 路径","Docker binary"],
+  composeRoots: ["Compose 目录（每行一个）","Compose roots (one per line)"],
+  agentUrl: ["Agent URL","Agent URL"],
+  agentToken: ["Agent 令牌（留空保留）","Agent token (blank to keep)"],
   title: ["Docker 管理", "Docker"],
   compose: ["Compose", "Compose"],
   standalone: ["独立容器", "Standalone"],
@@ -217,6 +227,7 @@ export function mountPage(root, ctx) {
   const chosen = new Set();
   let rows = [];
   let prefs;
+  let connection;
   let busy;
   let statusFilter = "all";
   let source = "all";
@@ -538,6 +549,43 @@ export function mountPage(root, ctx) {
       ctx.toast(formatError(error.message));
     }
   }
+  function openConnection() {
+    void ctx.apiFetch("/connection").then(current => {
+      const grid=node("div",undefined,"dm-settings");
+      function field(key,input){
+        const label=node("label",undefined,"lm-field");
+        label.append(node("span",t(key),"lm-label"),input);
+        grid.append(label);
+      }
+      const mode=node("select",undefined,"lm-select");
+      for(const [value,label] of [["auto","autoConnection"],["local","localConnection"],["agent","agentConnection"]]){
+        const item=node("option",t(label));item.value=value;mode.append(item);
+      }
+      mode.value=current.connectionMode;
+      field("connectionMode",mode);
+      function control(key,value,type="text"){
+        const input=node("input",undefined,"lm-input");input.type=type;input.value=value;field(key,input);return input;
+      }
+      const sock=control("dockerSocket",current.socket_path);
+      const bin=control("dockerBinary",current.docker_bin);
+      const roots=node("textarea",undefined,"lm-input");roots.value=current.compose_roots.join("\n");field("composeRoots",roots);
+      const url=control("agentUrl",current.agent_url,"url");
+      const token=control("agentToken","","password");token.autocomplete="new-password";
+      show(t("connection"),[grid],[
+        button("cancel",()=>dialog.close()),
+        button("save",async()=>{
+          if(!url.reportValidity())return;
+          try {
+            connection=await ctx.apiFetch("/connection",{method:"PUT",body:{connectionMode:mode.value,socket_path:sock.value.trim(),
+              docker_bin:bin.value.trim(),compose_roots:roots.value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean),
+              agent_url:url.value.trim(),...(token.value||!url.value?{agent_token:token.value}:{})}});
+            lookup.clear();jobs.clear();assets.clear();chosen.clear();stats.clear();
+            dialog.close();await refresh();
+          }catch(error){ctx.toast(formatError(error.message));}
+        },{primary:true}),
+      ]);
+    }).catch(error=>ctx.toast(formatError(error.message)));
+  }
   function openSettings() {
     if (!prefs) return;
     const draft = { ...prefs };
@@ -842,6 +890,7 @@ export function mountPage(root, ctx) {
     });
     batch.textContent += " (" + bulk.length + ")";
     controls.append(
+      button("connection", openConnection, { disabled: Boolean(busy), glyph: "settings" }),
       button("check", () => void operate("check_updates", []), {
         primary: true, glyph: "refresh",
         disabled: !rows.length || Boolean(busy),
@@ -851,6 +900,7 @@ export function mountPage(root, ctx) {
       button("reload", () => void refresh(), { disabled: Boolean(busy), glyph: "refresh" }),
     );
     head.append(node("h1", t("title"), "lm-title"));
+    if(connection)head.append(node("span",t(connection.activeMode==="agent"?"agentConnection":"localConnection"),"lm-badge"));
     toolbar.append(navigation, controls);
     const panel = node("section", undefined, "dm-panel");
     panel.id = "dm-panel";
@@ -960,6 +1010,7 @@ export function mountPage(root, ctx) {
     dialogView?.();
   });
   render();
+  void ctx.apiFetch("/connection").then(value=>{connection=value;if(!disposed)render();}).catch(()=>{});
   void refresh();
   const timer = setInterval(loadStats, 5000);
   return () => {
