@@ -39,7 +39,7 @@ real_root=$(physical "$root") || die file_root_unavailable
 [ "$real_root" != / ] && within "$root" "$path" || die file_path_forbidden
 if [ "$path" = "$root" ]; then
   source=$real_root
-  case $op in stat|list|search|du) ;; *) die file_root_protected ;; esac
+  case $op in stat|list|search|search-stats|du) ;; *) die file_root_protected ;; esac
 else source=$real_root/${path#"$root"/}; fi
 if [ -n "$target" ]; then
   real_target_root=$(physical "$target_root") || die file_root_unavailable
@@ -65,7 +65,21 @@ fi
 [ "$source" = "$real_root" ] || directory "${source%/*}"
 
 case $op in
-  list|search|du)
+  search)
+    directory "$source"
+    printf '%s\0' "$source"
+    find "$source" -xdev -mindepth 1 -print0
+    ;;
+  search-stats)
+    directory "$source"
+    shift 10
+    for item do
+      full="$source/$item"
+      directory "$(dirname "$full")"
+      if existing "$full"; then row "$full"; fi
+    done
+    ;;
+  list|du)
     directory "$source"
     walker="${10}"
     if [ "$op" = list ]; then set -- -maxdepth 1; else set -- -xdev; fi

@@ -113,7 +113,7 @@ export function fileBackend(ctx,settings) {
       try {actual=await realpath(root);} catch{return err("file_root_unavailable");}
       if(denied.some(existing=>within(existing,actual)))err("file_path_forbidden");
     }
-    return (await createFiles(selected,denied)).request(method,path,new URLSearchParams(input),input);
+    return (await createFiles(selected,denied)).request(method,path,new URLSearchParams(input),input,signal);
   }
   return { test,files };
 }

@@ -162,10 +162,13 @@ export function startProcess(file,args,{signal,stdin,cap=128*1024,piped=false}={
   if(stdin!==undefined)child.stdin.end(stdin);
   return {child,result};
 }
-export function runSsh(target, command, options) {
+export function startSsh(target, command, options) {
   if(!validSshTarget(target)) throw new Error("ssh_target_required");
   return startProcess("ssh",["-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=8",
-    "-o","ControlMaster=no","-o","ControlPath=none","-o","ClearAllForwardings=yes","--",target,command],options).result;
+    "-o","ControlMaster=no","-o","ControlPath=none","-o","ClearAllForwardings=yes","--",target,command],options);
+}
+export function runSsh(target, command, options) {
+  return startSsh(target, command, options).result;
 }
 const temperature = "for p in /sys/class/thermal/thermal_zone*/temp /sys/class/hwmon/hwmon*/temp*_input; do [ -r \"$p\" ] || continue; printf '%s ' \"$p\"; cat \"$p\"; done";
 const environment = "hostname; uname -sr; command -v docker || true";

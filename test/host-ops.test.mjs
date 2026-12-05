@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createDockerAgent } from "../deploy/nas-docker-agent.mjs";
+import { createFiles } from "../deploy/docker-agent/files.mjs";
 import { apply } from "../plugins/host-ops/host.mjs";
 import { createConnection } from "../plugins/docker-manager/connection.mjs";
 import { localDocker } from "../plugins/docker-manager/generated-local.mjs";
@@ -81,6 +82,17 @@ test("authenticated native files stay inside the mount and retain hard-link iden
   await writeFile(join(work,"binary.dat"),Buffer.from([1,0,3]));
   assert.equal((await call("/files/read",{path:join(work,"binary.dat")})).status,422);
 
+  const searchRoot=join(media,"search fixture");
+  await mkdir(searchRoot);
+  const matches=Array.from({length:280},(_,i)=>join(searchRoot,"result "+String(i).padStart(3,"0")+".txt"));
+  await Promise.all(matches.map(path=>writeFile(path,"fixture")));
+  const search=async (limit,offset=0)=>(await call("/files/search",{path:searchRoot,suffix:".txt",limit,offset})).body;
+  const first=await search(250), next=await search(250,first.nextOffset);
+  assert.equal(first.items.length,250);
+  assert.equal(first.nextOffset,250);
+  assert.equal(next.nextOffset,null);
+  assert.deepEqual([...first.items,...next.items].map(item=>item.path),matches);
+
   const actions = new Map();
   apply({ config: { fileMode:"agent", agent_url:origin.slice(0,-3), agent_token:token, directories:[{path:media}] },
     kv:new Map(), registerRoute() {}, registerAction(action) { actions.set(action.id,action); } });
@@ -117,6 +129,21 @@ test("authenticated native files stay inside the mount and retain hard-link iden
   ]});
   assert.equal(await readFile(join(directory,"child.txt"),"utf8"),"fixture");
   await assert.rejects(readFile(later),{code:"ENOENT"});
+});
+
+test("native file search continues beyond the old 20,000-entry scan boundary", async t => {
+  const root=await mkdtemp(join(tmpdir(),"host-search-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  for(let start=0;start<20_008;start+=128)
+    await Promise.all(Array.from({length:Math.min(128,20_008-start)},(_,i)=>
+      writeFile(join(root,String(start+i).padStart(5,"0")+".txt"),"")));
+  const files=await createFiles([root]);
+  const search=(offset,limit)=>files.request("GET","/files/search",new URLSearchParams({path:root,offset,limit}));
+  const first=await search(19_995,10), last=await search(first.nextOffset,10);
+  assert.equal(first.nextOffset,20_005);
+  assert.equal(last.nextOffset,null);
+  assert.deepEqual([...first.items,...last.items].map(item=>item.name),
+    Array.from({length:13},(_,i)=>String(19_995+i).padStart(5,"0")+".txt"));
 });
 
 
@@ -200,6 +227,18 @@ test("all three file backends share the configured roots and the ordinary confir
     await symlink(base,join(directory,"escape"));
     assert.equal((await run("read_text",{path:join(directory,"escape","ssh")})).ok,false);
     assert.equal((await run("delete",{path:directory,recursive:true})).ok,true);
+    if (fileMode === "ssh") {
+      const names=Array.from({length:246},(_,i)=>"搜索 "+i+" 'sample'.txt");
+      await Promise.all(names.map(name=>writeFile(join(root,name),"fixture")));
+      const input={path:root,keyword:"搜索",suffix:".TXT",minSize:4,limit:230};
+      const first=await run("search_files",input);
+      assert.equal(first.ok,true,first.summary);
+      assert.equal(first.data.items.length,230);
+      const next=await run("search_files",{...input,offset:first.data.nextOffset});
+      assert.equal(next.ok,true,next.summary);
+      assert.equal(next.data.nextOffset,null);
+      assert.deepEqual([...first.data.items,...next.data.items].map(item=>item.name).sort(),names.sort());
+    }
   }
   assert.ok(calls.length);
   const result=await run("delete",{path:join(root,"item.txt")});
