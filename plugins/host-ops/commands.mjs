@@ -21,8 +21,9 @@ export const validBinary = value => typeof value === "string" && value.length < 
   (value === "docker" || isAbsolute(value) && /^\/[\w ./+-]+$/.test(value) && !value.split("/").includes(".."));
 export const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 const rejected = () => { throw new Error("host_command_unsupported"); };
+const maxDeleteTargets = 32;
 
-function tokenize(input) {
+function tokenize(input, maxArgs) {
   if (typeof input !== "string" || !input.trim() || input.length > 1200 || /[\u0000-\u001f\u007f]/.test(input))
     return rejected();
   const stages = [[]];
@@ -44,7 +45,7 @@ function tokenize(input) {
     token += char; started = true;
   }
   finish();
-  if (quoted || stages.length > 5 || stages.some(stage => !stage.length || stage.length > 12)) return rejected();
+  if (quoted || stages.length > 5 || stages.some(stage => !stage.length || stage.length > maxArgs)) return rejected();
   return stages;
 }
 const exactly = (args, ...allowed) => allowed.includes(args.join(" "));
@@ -117,7 +118,8 @@ function readStage([name,...args], later, docker) {
   return rejected();
 }
 export function planHostCommand(input, risk, config = {}) {
-  const stages = tokenize(input), docker = config.docker_bin || "docker";
+  const stages = tokenize(input, risk === "confirm" ? maxDeleteTargets + 3 : 12);
+  const docker = config.docker_bin || "docker";
   if (!validBinary(docker)) throw new Error("invalid_docker_binary");
   const [name,...args] = stages[0];
   if (stages.length === 1) {
@@ -129,9 +131,13 @@ export function planHostCommand(input, risk, config = {}) {
     if (name === "systemctl" && args.length === 2 && service.test(target ?? "") && !coreService.test(target) &&
         (config.services ?? []).includes(target) && (risk === "write" && ["start","restart","reload","try-restart"].includes(verb) ||
           risk === "confirm" && ["stop","disable"].includes(verb))) return [[name,...args]];
-    if (name === "rm" && risk === "confirm" && (args.length === 2 && args[0] === "--" ||
-        args.length === 3 && args[0] === "-r" && args[1] === "--") && isAbsolute(args.at(-1)))
-      return [["@delete", args.at(-1), ...(args[0] === "-r" ? ["recursive"] : [])]];
+    if (name === "rm" && risk === "confirm") {
+      const recursive = args[0] === "-r";
+      const [separator, ...paths] = args.slice(recursive ? 1 : 0);
+      if (separator !== "--" || !paths.length || paths.length > maxDeleteTargets || !paths.every(isAbsolute))
+        return rejected();
+      return [...new Set(paths)].map(path => ["@delete", path, ...(recursive ? ["recursive"] : [])]);
+    }
   }
   if (risk === "confirm") return rejected();
   return stages.map((stage,index)=>readStage(stage,index>0,docker));

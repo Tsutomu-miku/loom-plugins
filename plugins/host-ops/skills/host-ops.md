@@ -13,6 +13,9 @@ the actual path, size, and inode before asking to delete a file.
 `docker ps | grep -F app`, and `cat /proc/mdstat`. Use `read_text` for
 arbitrary text inside configured roots. For `host_exec`, use diagnostic
 commands, `sync`, or `systemctl start|restart|reload` for an administrator-approved
-service. `host_destructive` handles scoped deletion and approved service stops.
+service. Use `host_destructive` with `rm -- '/absolute/path one' '/absolute/path two'`
+to request one confirmation for a batch within the configured roots. Use
+`rm -r --` when recursive deletion is intentional. Give exact paths and
+review each result before retrying a partial batch.
 Choose the node where the plugin is installed for local access to that host.
 SSH file operations use the remote shell and system filesystem tools, including stat and base64.
