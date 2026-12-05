@@ -113,3 +113,24 @@ test("the workspace runner passes sandbox modes, scoped MCP and attachments, and
   }
   assert.deepEqual(seen, ["session-fixture", "Preview", ["output", "Done"], [3, "run"], ["output", "Done"]]);
 });
+
+test("both new MCP tools are approved and tracked as individual round trips", async t => {
+  const root = mkdtempSync(join(tmpdir(), "loom-batch-tools-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const names = ["describe_actions", "batch_invoke"], phases = [];
+  const bridge = { command: "node", args: ["loom", "mcp"], env: { LOOM_TOKEN: "fixture" } };
+  const result = await runEngine({ root, workdir: join(root, "sandbox"), engine: "codex",
+    prompt: "Batch fixture", bridge, signal: AbortSignal.timeout(5000), callbacks: {
+      onProgress: progress => phases.push([progress.tool, progress.phase]),
+    }, launch(_binary, args, options) {
+      for (const tool of names) assert.ok(args.includes('mcp_servers.loom.tools.' + tool + '.approval_mode="approve"'));
+      const events = names.flatMap(tool => ["item.started", "item.completed"].map(type => ({ type,
+        item: { id: tool, type: "mcp_tool_call", server: "loom", tool, result: { structuredContent: { results: [] } } },
+      })));
+      events.push({ type:"item.completed", item:{type:"agent_message",text:"Complete"} }, { type:"turn.completed" });
+      return spawn(process.execPath, ["-e", "for(const row of " + JSON.stringify(events) + ")console.log(JSON.stringify(row))"], options);
+    },
+  });
+  assert.deepEqual(result.tools.map(item => item.tool), names);
+  assert.deepEqual(phases, names.flatMap(tool => [[tool,"start"],[tool,"end"]]));
+});
