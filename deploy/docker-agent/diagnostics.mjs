@@ -21,8 +21,11 @@ const safeName = value => safeLog(value, []).replace(/[^a-zA-Z0-9_.-]/g, "").sli
 const number = value => Number.isFinite(value) ? value : null;
 const rowsOf = (value, limit, item) => Array.isArray(value)
   ? value.slice(0, limit).filter(row => row && typeof row === "object").map(item) : null;
-const safeProcess = row => ({ pid: number(row.pid), name: safeName(row.name ?? "process"), cpuPct: number(row.cpuPct),
-  memBytes: number(row.memBytes), state: /^[A-Zt]$/.test(row.state) ? row.state : null });
+const safeProcess = (row, names, token) => ({ pid: number(row.pid), name: safeName(row.name ?? "process"), cpuPct: number(row.cpuPct),
+  memBytes: number(row.memBytes), state: /^[A-Zt]$/.test(row.state) ? row.state : null,
+  containerId: containerIdPattern.test(row.containerId) ? row.containerId : null,
+  containerName: names?.has(row.containerId) ? safeName(names.get(row.containerId)) : null,
+  cmdSummary: typeof row.cmdSummary === "string" ? safeLog(row.cmdSummary, [token]).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 120) : null });
 const safeDisk = row => ({ name: safeName(row.name ?? ""), temperatureC: number(row.temperatureC),
   smart: ["passed", "failed"].includes(row.smart) ? row.smart : null });
 const safeRaid = row => ({ name: safeName(row.name ?? ""), level: /^(raid\d+|linear)$/.test(row.level) ? row.level : null,
@@ -79,6 +82,7 @@ export function createDiagnostics({ docker, stats, token, path, now = Date.now }
       top: [...new Map([...top.sort((a, b) => (b.cpuPct ?? 0) - (a.cpuPct ?? 0)).slice(0, 4),
         ...top.sort((a, b) => (b.memBytes ?? 0) - (a.memBytes ?? 0)).slice(0, 4)].map(row => [row.id, row])).values()],
       anomalies: anomalies.slice(0, 12),
+      names,
     };
   }
   async function capture() {
@@ -87,8 +91,8 @@ export function createDiagnostics({ docker, stats, token, path, now = Date.now }
     loading = (async () => {
       const [physical, dockerStatus] = await Promise.all([host(), containers().catch(() => null)]);
       const data = {
-        capturedAt: now(), hostSampleAt: physical?.capturedAt ?? null, topProcesses: rowsOf(physical?.topProcesses, 8, safeProcess),
-        containers: dockerStatus, disks: rowsOf(physical?.disks, 24, safeDisk),
+        capturedAt: now(), hostSampleAt: physical?.capturedAt ?? null, topProcesses: rowsOf(physical?.topProcesses, 8, row => safeProcess(row, dockerStatus?.names, token)),
+        containers: dockerStatus && { top: dockerStatus.top, anomalies: dockerStatus.anomalies }, disks: rowsOf(physical?.disks, 24, safeDisk),
         fans: rowsOf(physical?.fans, 16, row => ({ name: safeName(row.name ?? ""), rpm: number(row.rpm) })),
         raid: rowsOf(physical?.raid, 12, safeRaid), kernelAlerts: rowsOf(physical?.kernelAlerts, 10, safeKernel),
       };

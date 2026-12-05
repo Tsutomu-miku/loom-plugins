@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createDockerAgent } from "../deploy/nas-docker-agent.mjs";
-import { captureHost } from "../deploy/docker-agent/host-probe.mjs";
+import { captureHost, processContainer, commandSummary } from "../deploy/docker-agent/host-probe.mjs";
 import { noticeContext } from "../plugins/notification-center/context.mjs";
 import { snapshotMarkup } from "../plugins/notification-center/ui/snapshot.js";
 
@@ -27,7 +27,9 @@ test("host probe reads proc counters, named sensors, RAID progress and bounded k
   await file("proc/stat", "cpu 40 0 0 960 0 0 0 0\n");
   await file("proc/123/stat", stat(5));
   await file("proc/123/status", "VmRSS:    250 kB\n");
-  await file("proc/123/cmdline", "--password never-use-this");
+  const containerId = "a".repeat(64);
+  await file("proc/123/cgroup", "0::/system.slice/docker-" + containerId + ".scope\n");
+  await file("proc/123/cmdline", "/usr/bin/worker\0--verbose\0--password\0never-use-this\0");
   await file("proc/123/environ", "TOKEN=never-read-this");
   await file("proc/mdstat", "md0 : active raid5 sda[0] sdb[1]\n 1000 [3/2] [UU_]\n recovery = 17.2%\n");
   await file("sys/block/sda/device/hwmon/hwmon0/temp1_input", "31000");
@@ -40,7 +42,10 @@ test("host probe reads proc counters, named sensors, RAID progress and bounded k
     assert.equal(file, "dmesg");
     return "[ 9.53] Out of memory: cmdline with bearer secret\n[ 10.30] I/O error on disk\n";
   } });
-  assert.deepEqual(data.topProcesses, [{ pid: 123, name: "media worker", cpuPct: 5, memBytes: 256000, state: "S" }]);
+  assert.deepEqual(data.topProcesses, [{ pid: 123, name: "media worker", cpuPct: 5, memBytes: 256000, state: "S", containerId, cmdSummary: "worker --verbose" }]);
+  assert.equal(processContainer("4:cpu:/docker/" + containerId), containerId);
+  assert.equal(processContainer("0::/system.slice/user.slice"), null);
+  assert.equal(commandSummary("/bin/tool\0-p\0private\0--api-key=value\0--batch"), "tool --batch");
   assert.deepEqual(data.disks, [{ name: "sda", temperatureC: 31, smart: null }, { name: "sdb", temperatureC: null, smart: null }]);
   assert.equal(data.fans[0].rpm, 971);
   assert.equal(data.raid[0].progressPct, 17.2);
@@ -53,7 +58,7 @@ test("the new diagnostic routes require bearer auth and never retrieve container
   const { path, file } = await fixture(t);
   const id = "a".repeat(64), now = Date.now();
   const snapshotPath = await file("snapshot.json", JSON.stringify({
-    capturedAt: now, secret: "unsafe snapshot field", topProcesses: [{ name: "init", pid: 1, argv: "never expose", memBytes: 1 }],
+    capturedAt: now, secret: "unsafe snapshot field", topProcesses: [{ name: "init", pid: 1, argv: "never expose", memBytes: 1, containerId: id, cmdSummary: "app --verbose password=hidden-value" }],
     disks: [{ name: "sda", temperatureC: 29, smart: "passed", secret: "never copied" }],
   }));
   const token = "fixture-private-token-for-host-diagnostics";
@@ -82,6 +87,9 @@ test("the new diagnostic routes require bearer auth and never retrieve container
   assert.equal((await get("/host/diagnostics", false)).status, 401);
   const report = await (await get("/host/diagnostics")).json();
   assert.equal(report.topProcesses[0].name, "init");
+  assert.equal(report.topProcesses[0].containerName, "demo");
+  assert.equal(report.topProcesses[0].containerId, id);
+  assert.doesNotMatch(report.topProcesses[0].cmdSummary, /hidden-value/);
   assert.deepEqual(report.containers.anomalies[0].reasons, ["restarting", "oomKilled", "unhealthy"]);
   assert.deepEqual(await (await get("/host/diagnostics?scope=disks")).json(), {
     disks: [{ name: "sda", temperatureC: 29, smart: "passed" }],

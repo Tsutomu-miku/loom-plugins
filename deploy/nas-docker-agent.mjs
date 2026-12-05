@@ -33,6 +33,7 @@ import {
 } from "./docker-agent/engine.mjs";
 import { safeLog, secretValues } from "./docker-agent/logs.mjs";
 import { createDiagnostics } from "./docker-agent/diagnostics.mjs";
+import { createFiles } from "./docker-agent/files.mjs";
 import { composeSources, inspectDetails, publishedPorts, within } from "./docker-agent/details.mjs";
 import { canChangeContainer, changeContainer, changeStack, groupStacks, management, stackSummaries } from "./docker-agent/management.mjs";
 
@@ -44,7 +45,7 @@ const runPattern = /^run_[a-f0-9-]{1,80}$/;
 const lockedName = /^(?:nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
 const finished = new Set(["updated", "starting", "check_logs", "failed"]);
 const encode = encodeURIComponent;
-const agentVersion = "2.3.0";
+const agentVersion = "2.4.0";
 const identityPattern = /^[a-f0-9]{64}$/;
 
 async function defaultRun(binary, args, timeout, options = {}) {
@@ -100,6 +101,8 @@ export async function createDockerAgent({
   dockerBin = "docker",
   craneBin = "crane",
   composeRoots = [],
+  fileRoots = [],
+  fileDeniedPaths = [],
   defaultProxyUrl,
   defaultProtectedPatterns = ["mihomo", "clash"],
   selfLockContainers = [],
@@ -152,6 +155,7 @@ export async function createDockerAgent({
     wait,
     rollbackImages: () => new Set(Object.values(history).map(row => row.oldImageId).filter(Boolean)),
   });
+  const files = await createFiles(fileRoots, fileDeniedPaths);
   const diagnostics = createDiagnostics({ docker, stats: resources.stats, token, path: hostSnapshot });
 
   async function mutate(callback) {
@@ -669,12 +673,12 @@ export async function createDockerAgent({
     });
     response.end(JSON.stringify(body));
   }
-  async function parse(request, optional = false) {
+  async function parse(request, optional = false, maxBytes = 100000) {
     let size = 0;
     const chunks = [];
     for await (const chunk of request) {
       size += chunk.length;
-      if (size > 100000) throw new AgentError("request_too_large", 413);
+      if (size > maxBytes) throw new AgentError("request_too_large", 413);
       chunks.push(chunk);
     }
     if (optional && !size) return {};
@@ -889,6 +893,8 @@ export async function createDockerAgent({
           agentVersion,
           management: true,
           hostDiagnostics: true,
+          files: files.fileRoots.length > 0,
+          fileRoots: files.fileRoots,
           defaultProxyUrl: defaultProxyUrl ?? "",
           proxyReachable: await canConnect(defaultProxyUrl),
           stateDirFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576),
@@ -957,6 +963,10 @@ export async function createDockerAgent({
         return result
           ? send(response, 200, result)
           : send(response, 404, { error: "run_not_found" });
+      }
+      if (/^\/v1\/files(?:\/|$)/.test(path)) {
+        const input = request.method === "GET" ? undefined : await parse(request, false, path.endsWith("/write") ? 1_580_000 : 100000);
+        return send(response, 200, await files.request(request.method, path.slice(3), url.searchParams, input));
       }
       const result = await managementRequest(request, url);
       if (result !== undefined) return send(response, 200, result);

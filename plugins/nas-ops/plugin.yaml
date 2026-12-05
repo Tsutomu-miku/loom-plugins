@@ -1,0 +1,32 @@
+api_version: hub-plugin/v1
+id: nas-ops
+name: NAS 运维工具
+version: 0.1.0
+description: 整理 NAS 文件并检查宿主机。
+tags: [ops, nas]
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    agent_url: { type: string }
+    agent_token: { type: string, x-secret: true }
+    ssh_host: { type: string, default: nas-tsumi }
+    host_recipes:
+      type: object
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        required: [path, risk]
+        properties:
+          path: { type: string }
+          risk: { enum: [read, write, confirm] }
+host: { entry: host.mjs }
+skills:
+  - skills/nas-ops.md
+ui:
+  mode: module
+  dir: ui
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: nas-ops.nav, group: NAS 运维, label: NAS 运维工具, icon: Wrench, route: /p/nas-ops, order: 15 }
+    - { slot: page, id: nas-ops.page, label: NAS 运维工具, route: /p/nas-ops, export: mount }

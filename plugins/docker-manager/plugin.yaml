@@ -1,12 +1,12 @@
 api_version: hub-plugin/v1
 id: docker-manager
 name: Docker 管理
-version: 2.3.0
+version: 2.4.0
 description: 管理 Docker 容器、镜像、存储卷和网络，支持镜像更新与回滚。
 tags:
   - ops
   - docker
-provides: [host-diagnostics]
+provides: [host-diagnostics, nas-agent]
 config_schema:
   type: object
   additionalProperties: false
