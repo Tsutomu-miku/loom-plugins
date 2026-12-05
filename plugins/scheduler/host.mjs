@@ -9441,7 +9441,6 @@ function occurrences(expression, timezone, at, count = 1) {
 
 // src/scheduler/host.mjs
 var prefix = "job:";
-var maxJobs = 100;
 var maxConcurrent = 4;
 var lateWindow = 12e4;
 var running = /* @__PURE__ */ new Set(["submitting", "pending_approval", "queued", "running"]);
@@ -9647,7 +9646,6 @@ function createScheduler(ctx, { now = Date.now } = {}) {
     contract: ({ action, nodeId }) => describe({ action, nodeId }),
     async create(body) {
       const draft = await validate(body);
-      if (jobs.size >= maxJobs) throw new ScheduleError("job_limit", 409);
       return save({ ...draft, id: randomUUID(), attempts: [] });
     },
     async edit(id, body) {

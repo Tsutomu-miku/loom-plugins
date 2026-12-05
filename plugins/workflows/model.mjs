@@ -21,22 +21,23 @@ const limits = { json: 64 * 1024, input: 16 * 1024, steps: 24, output: 32 * 1024
 const trim = (value, limit) => typeof value === "string" && value.length <= limit ? value.trim() : "";
 const keys = (value, allowed) => Object.keys(value).every(key => allowed.includes(key));
 
-export function redact(value, depth = 0) {
-  if (depth > 12) return "[truncated]";
-  if (Array.isArray(value)) return value.slice(0, 160).map(item => redact(item, depth + 1));
-  if (object(value)) return Object.fromEntries(Object.entries(value).slice(0, 100)
-    .filter(([key]) => !unsafe.has(key)).map(([key, item]) => [key, secret.test(key) ? "[redacted]" : redact(item, depth + 1)]));
+export function redact(value) {
+  if (Array.isArray(value)) return value.map(redact);
+  if (object(value)) return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !unsafe.has(key)).map(([key, item]) => [key, secret.test(key) ? "[redacted]" : redact(item)]));
   if (typeof value === "string") return value
     .replace(/\b(?:Bearer|Basic)\s+[a-z0-9+/_=.-]+/gi, "[redacted]")
     .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[redacted]@")
     .replace(/([?&](?:token|api[_-]?key|password|secret)=)[^&#\s]*/gi, "$1[redacted]")
-    .replace(/\b(?:gh[pousr]_|sk-|loom_mcp_)[a-z0-9_-]{15,}/gi, "[redacted]").slice(0, 4000);
+    .replace(/\b(?:gh[pousr]_|sk-|loom_mcp_)[a-z0-9_-]{15,}/gi, "[redacted]");
   return value;
 }
 
-export function outputData(value) {
+export function outputData(value, onTruncated) {
   const data = redact(value);
-  return bytes(data) <= limits.output ? data : { truncated: true };
+  if (bytes(data) <= limits.output) return data;
+  onTruncated?.();
+  return { truncated: true };
 }
 
 function walk(value, visit, level = 0) {

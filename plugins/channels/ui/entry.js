@@ -2125,6 +2125,8 @@ var copy = {
   unbind: ["\u89E3\u7ED1", "Unbind"],
   unbindConfirm: ["\u89E3\u9664\u8BE5\u5FAE\u4FE1\u6E20\u9053\u7ED1\u5B9A\uFF1F", "Unbind this WeChat channel?"],
   inbound: ["\u6700\u8FD1\u63A5\u6536", "Last received"],
+  lastPoll: ["\u6700\u8FD1\u8F6E\u8BE2\u6210\u529F", "Last successful poll"],
+  pollFailures: ["\u8FDE\u7EED\u5931\u8D25", "Consecutive failures"],
   outbound: ["\u6700\u8FD1\u53D1\u9001", "Last sent"],
   typingTicket: ["\u8F93\u5165\u6001\u51ED\u8BC1", "Typing ticket"],
   typingStart: ["\u5F00\u59CB\u8F93\u5165\u6001", "Typing started"],
@@ -2480,6 +2482,8 @@ function mountProvider(container, sdk, platform) {
           \xB7 ${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}
           ${platform !== "webhook" ? " \xB7 " + escape(t(!item.receive ? "receiveOff" : item.connection === "ready" || item.type === "qq-onebot" ? "listening" : "waitingReceive")) : ""}</p>
           ${item.receiveError ? `<p class="lm-help">${escape(t(item.receiveError))}</p>` : ""}
+          ${item.polling?.lastSuccess ? `<p class="lm-help">${escape(t("lastPoll"))} \xB7 ${escape(new Date(item.polling.lastSuccess).toLocaleString(sdk.locale))}</p>` : ""}
+          ${item.polling?.failures ? `<p class="lm-help">${escape(t("pollFailures"))} \xB7 ${escape(item.polling.failures)}${item.polling.lastFailure?.providerCode !== void 0 ? " \xB7 " + escape(item.polling.lastFailure.providerCode) : ""}</p>` : ""}
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin + item.endpoint)}</code>` : ""}
           ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} \xB7 ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} \xB7 ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}

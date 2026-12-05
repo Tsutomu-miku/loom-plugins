@@ -79,7 +79,23 @@ function readStage([name,...args], later, docker) {
       break;
     case "uname": if (exactly(args,"","-s","-r","-sr","-rs","-m","-a")) return [name,...args]; break;
     case "free": if (exactly(args,"","-h","-m","-k")) return [name,...args]; break;
-    case "df": if (exactly(args,"","-h","-hT","-T","-P")) return [name,...args]; break;
+    case "df":
+      if (exactly(args,"","-h","-hT","-T","-P")) return [name,...args];
+      if (args.length === 2 && args[0] === "-h" && isAbsolute(args[1])) return ["@df",args[1]];
+      break;
+    case "find": {
+      const [path,...filters] = args;
+      if (!isAbsolute(path ?? "")) break;
+      if (filters.at(-1) === "-print") filters.pop();
+      let kind = "", links = "";
+      while (filters.length) {
+        const [flag,value] = filters.splice(0,2);
+        if (flag === "-type" && !kind && /^[fdl]$/.test(value)) kind = { f:"file", d:"dir", l:"symlink" }[value];
+        else if (flag === "-links" && !links && /^[+-]?\d{1,15}$/.test(value)) links = value;
+        else return rejected();
+      }
+      return ["@find",path,kind,links];
+    }
     case "ps":
       if (exactly(args,"","-e","-A")) return ["ps","-o",psColumns];
       if (args.length === 2 && ["-o", "-eo"].includes(args[0]) &&

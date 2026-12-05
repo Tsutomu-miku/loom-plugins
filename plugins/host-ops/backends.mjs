@@ -38,7 +38,7 @@ export function cleanModes(input) {
 }
 async function direct(url, token, path, options) {
   const { method = "GET", signal, body } = options ?? {};
-  const deadline = AbortSignal.timeout(12000);
+  const deadline = AbortSignal.timeout(path.startsWith("/files") ? 115000 : 12000);
   const response = await fetch(url+"/v1"+path,{method,redirect:"error",
     signal:signal?AbortSignal.any([signal,deadline]):deadline,
     headers:{authorization:"Bearer "+token,...(body&&{"content-type":"application/json"})},

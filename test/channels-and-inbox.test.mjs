@@ -47,7 +47,7 @@ function fixture() {
   return {store,plugin,services,events,listeners};
 }
 
-test("web inbox works alone and groups, filters, marks, archives, and caps retained notices", async () => {
+test("web inbox retains earlier notices and paginates while grouping and filtering", async () => {
   const world=fixture(), center=world.plugin("center");
   let now=Date.parse("2026-01-01T18:00:00Z");
   installNotificationCenter(center.ctx,()=>now++);
@@ -67,7 +67,14 @@ test("web inbox works alone and groups, filters, marks, archives, and caps retai
   assert.equal((await center.call("GET/unread")).body.count,0);
   assert.equal((await center.call("GET/inbox",undefined,{}, {status:"archived"})).body.groups[0].newest.id,id);
   for(let i=0;i<500;i++) await service.send({title:"Retention",body:""});
-  assert.equal(world.store("center").list("notice:").length,500);
+  assert.equal(world.store("center").list("notice:").length,503);
+  const first=(await center.call("GET/inbox",undefined,{}, {limit:"100"})).body;
+  assert.equal(first.unread,500);
+  assert.equal(first.nextOffset,100);
+  const last=(await center.call("GET/inbox",undefined,{}, {offset:"499"})).body;
+  assert.equal(last.groups.length,1);
+  assert.equal(last.nextOffset,null);
+  assert.equal((await center.call("GET/inbox",undefined,{}, {status:"archived"})).body.groups[0].newest.id,id);
   center.close();
 });
 
@@ -150,10 +157,10 @@ test("iLink stores reply context, QQ Gateway emits inbound, and OneBot has a per
   const wechat=world.events.find(item=>item.channelId==="weixin:"+wechatId);
   assert.equal(wechat.contextToken,"wx-context");
   assert.equal(wechat.text,"WeChat event");
-  assert.equal(persistence.length, 1);
-  assert.deepEqual(persistence[0].seen, ["w1"]);
-  assert.equal(persistence[0].config.cursor, "new-cursor");
-  assert.equal(persistence[0].contexts[0].token, "wx-context");
+  assert.notEqual(persistence[0].config.cursor, "new-cursor");
+  assert.deepEqual(persistence.at(-1).seen, ["owner\0w1"]);
+  assert.equal(persistence.at(-1).config.cursor, "new-cursor");
+  assert.equal(persistence.at(-1).contexts[0].token, "wx-context");
   assert.ok(world.events.some(item=>item.channelId===qqBot.channelId && item.conversationId==="group:g1"));
   assert.ok(world.events.some(item=>item.channelId===onebot.channelId && item.conversationId==="user:123"));
   await weixin.ctx.channels.send("weixin:"+wechatId,{text:"Reply",conversationId:"owner"});
@@ -187,6 +194,37 @@ test("iLink skips unchanged empty polls and persists a new cursor once", async t
   provider.start();
   await finished;
   assert.deepEqual(writes, ["advanced"]);
+});
+
+test("Weixin retries a failed inbound handoff before advancing the cursor and accepts distinct zero-ID messages", {timeout:5000}, async t => {
+  const world=fixture(), provider=world.plugin("channels");
+  const key="channel:fixture", message=(id, text)=>({from_user_id:"owner", message_id:id,
+    client_id:"client-"+text, item_list:[{type:1,text_item:{text}}]});
+  provider.ctx.kv.set(key,{id:"fixture",name:"WeChat",type:"weixin-ilink",enabled:true,receive:true,
+    config:{token:"fixture",userId:"owner",cursor:"before"}});
+  let polls=0, attempts=0, done;
+  const completed=new Promise(resolve=>{done=resolve;});
+  provider.ctx.channels.emitInbound=async input=>{
+    assert.equal(provider.ctx.kv.get(key).config.cursor,"before");
+    if(++attempts===1) throw Error("temporary handoff failure");
+    world.events.push(input);
+  };
+  installChannelProvider(provider.ctx,"weixin",{async receiveWeixin(config,signal) {
+    if(++polls<=2) {
+      assert.equal(config.cursor,"before");
+      return {cursor:"after",messages:[message(0,"one"),message(0,"two")]};
+    }
+    assert.equal(config.cursor,"after");
+    done();
+    await delay(60000,undefined,{signal});
+  }});
+  t.after(provider.close);
+  provider.start();
+  await completed;
+  const view=(await provider.call("GET/settings")).body.channels[0];
+  assert.deepEqual(world.events.map(item=>item.text),["one","two"]);
+  assert.equal(view.polling.lastBatch.accepted,2);
+  assert.equal(view.polling.lastFailure.code,"channel_operation_failed");
 });
 
 test("legacy migration keeps account IDs, receipts and quiet settings and can be rerun", () => {

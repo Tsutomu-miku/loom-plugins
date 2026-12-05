@@ -39,7 +39,7 @@ export async function localDocker(config, dataDir, { engine: injected, run, capt
     return new Promise((resolve,reject)=>{
       let code=200;
       const data=body===undefined?undefined:Buffer.from(JSON.stringify(body));
-      const request={method,url:"/v1"+path,headers:{authorization:"Bearer "+token},
+      const request={method,url:"/v1"+path,signal,headers:{authorization:"Bearer "+token},
         async *[Symbol.asyncIterator](){if(data)yield data;}};
       const response={
         writeHead(status){code=status;},

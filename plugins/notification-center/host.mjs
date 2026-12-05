@@ -12,7 +12,6 @@ const defaults = {
 };
 const levels = ["info", "warn", "error"];
 const entryPrefix = "notice:";
-const maxItems = 500;
 const groupWindow = 30 * 60000;
 const categories = ["ops","ai","billing","approval","system","media"];
 const isObject = value => !!value && typeof value === "object" && !Array.isArray(value);
@@ -113,16 +112,24 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
   let closed = false;
   ctx.onDispose(() => { closed = true; });
 
-  function snapshot(filter = {}) {
+  function snapshot(filter = {}, defaultLimit = 100) {
     const all = withTriage();
     const view = filter.status ?? "unread";
     const matching = all.filter(item =>
       (view === "all" ? item.status !== "archived" : item.status === view) &&
       (!filter.category || item.category === filter.category) &&
       (!filter.level || item.level === filter.level));
-    return { unread: unreadOnly(all).length,
+    const offset = Math.max(0, Number(filter.offset) || 0), limit = Math.max(1, Math.min(100, Number(filter.limit) || defaultLimit));
+    const page = [];
+    let bytes = 0;
+    for (const item of matching.slice(offset, offset + limit)) {
+      bytes += Buffer.byteLength(JSON.stringify(item)) + 1;
+      if (bytes > 240 * 1024) break;
+      page.push(item);
+    }
+    return { unread: unreadOnly(all).length, nextOffset: offset + page.length < matching.length ? offset + page.length : null,
       categories: [...new Set([...categories, ...hooks.categories(), ...all.map(item => item.category)])],
-      groups: groupNotices(matching),
+      groups: groupNotices(page),
     };
   }
 
@@ -168,7 +175,6 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
     ];
     row.deliveries = [...capacity, ...outgoing.map(channel => ({ ...receiptFor(channel), pending: true }))];
     ctx.kv.set(keyOf(row), row);
-    for (const { key } of rows().slice(maxItems)) ctx.kv.delete(key);
 
     const delivered = await Promise.all(outgoing.map(async channel => {
       let result;
@@ -332,13 +338,14 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
     },
   });
   ctx.registerAction({
-    id: "list", name: "读取通知", description: "查询收件箱通知与投递结果", risk: "read", timeout_seconds: 10,
+    id: "list", name: "读取通知", description: "查询收件箱通知与投递结果，用 nextOffset 续查。", risk: "read", timeout_seconds: 10,
     input_schema: { type: "object", additionalProperties: false, properties: {
       status: { enum: ["unread","all","archived"] }, limit: { type: "integer", minimum: 1, maximum: 100 },
+      offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
     } }, handler({ input }) {
-      const view = snapshot(input);
+      const view = snapshot(input, 20);
       return { ok: true, summary: "notification_list", data: {
-        unread: view.unread, items: view.groups.flatMap(group => group.items).slice(0,input.limit ?? 20),
+        unread: view.unread, items: view.groups.flatMap(group => group.items), nextOffset: view.nextOffset,
       } };
     },
   });

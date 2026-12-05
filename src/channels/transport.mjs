@@ -193,8 +193,14 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
         { signal, timeout: 36000, headers: ilinkHeaders() }), value => typeof value.status === "string");
     },
     async receiveWeixin(target, signal) {
-      const response = check(await ilinkPost("getupdates", target, { get_updates_buf: target.cursor ?? "" },
-        { signal, timeout: 36000 }), value => !value.ret && !value.errcode);
+      const response = await ilinkPost("getupdates", target, { get_updates_buf: target.cursor ?? "" },
+        { signal, timeout: 50000 });
+      if (!response || response.ret || response.errcode) {
+        const error = new DeliveryError("provider_rejected");
+        const code = response?.errcode || response?.ret;
+        if (Number.isSafeInteger(code)) error.providerCode = code;
+        throw error;
+      }
       return {
         cursor: typeof response.get_updates_buf === "string" ? response.get_updates_buf : target.cursor,
         messages: Array.isArray(response.msgs) ? response.msgs.filter(message =>

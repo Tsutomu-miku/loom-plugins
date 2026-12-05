@@ -56,6 +56,8 @@ function openChat(directory) {
   const inbound = db.prepare("SELECT * FROM sessions WHERE channel_id=? AND conversation_id=?");
   const add = db.prepare("INSERT INTO sessions(id,title,source,platform,channel_id,conversation_id,sender_id,sender_name,engine,created_at,updated_at,locale,model) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)");
   const recent = db.prepare("SELECT seq,role,content,engine,model,tools,created_at,error_code FROM messages WHERE session_id=? AND seq>? ORDER BY seq DESC LIMIT ?");
+  const older = db.prepare("SELECT seq,role,content,engine,model,tools,created_at,error_code FROM messages WHERE session_id=? AND seq<? ORDER BY seq DESC LIMIT 101");
+  const sessionsPage = db.prepare("SELECT * FROM sessions ORDER BY updated_at DESC, id DESC LIMIT 101 OFFSET ?");
   const save = db.prepare("INSERT INTO messages(session_id,role,content,engine,model,tools,created_at,error_code) VALUES (?,?,?,?,?,?,?,?)");
   const update = db.prepare("UPDATE sessions SET title=?, engine=?, engine_override=?, native_id=?, context_after=?, extracted_after=?, updated_at=?, model=?, last_engine=?, last_model=? WHERE id=? AND engine_revision=?");
   const resetOverrides = "UPDATE sessions SET engine='', engine_override=NULL, model=NULL, native_id=NULL, last_engine=NULL, last_model=NULL, engine_revision=engine_revision+1";
@@ -75,7 +77,15 @@ function openChat(directory) {
         message?.senderName ?? null, "", at, at, locale, null);
       return readSession(get.get(id));
     },
-    list: () => db.prepare("SELECT * FROM sessions ORDER BY updated_at DESC LIMIT 100").all().map(readSession),
+    list(offset = 0) {
+      const rows = sessionsPage.all(offset);
+      return { sessions: rows.slice(0, 100).map(readSession), nextSessionOffset: rows.length > 100 ? offset + 100 : null };
+    },
+    messagePage(id, before) {
+      const rows = older.all(id, before ?? Number.MAX_SAFE_INTEGER);
+      const messages = rows.slice(0, 100).reverse().map(message => ({ ...message, tools: JSON.parse(message.tools) }));
+      return { messages, nextBefore: rows.length > 100 ? messages[0].seq : null };
+    },
     messages: (id, after = 0, limit = 100) => recent.all(id, after, limit).reverse().map(message => ({
       ...message, tools: JSON.parse(message.tools),
     })),
@@ -181,9 +191,17 @@ export function installBot(ctx) {
     return { ...session, engine: session.engine || null, model: session.model || null,
       effectiveEngine: registered?.id ?? null, effectiveModel: requestedModel ?? registered?.defaultModel ?? null };
   }
-  function listedSessions() {
+  function index(value, fallback, minimum = 0) {
+    if (value === undefined) return fallback;
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || parsed < minimum) throw new BotError("invalid_pagination");
+    return parsed;
+  }
+  function listedSessions({ offset } = {}) {
     const config = settings();
-    return { sessions: chat().list().map(session => publicSession(session, config)), defaults: { engine: config.engine, model: config.model } };
+    const { sessions, nextSessionOffset } = chat().list(index(offset, 0));
+    return { sessions: sessions.map(session => publicSession(session, config)), nextSessionOffset,
+      defaults: { engine: config.engine, model: config.model } };
   }
   function approvalSnapshot(messages) {
     const runIds = [...new Set(messages.flatMap(message => pendingApprovals(message.tools).map(tool => tool.runId)))];
@@ -196,14 +214,15 @@ export function installBot(ctx) {
     }
     return { approvalStates };
   }
-  function readThread(session) {
-    const messages = chat().messages(session.id);
-    return { session, messages, busy: queues.has(session.id), ...approvalSnapshot(messages) };
+  function readThread(session, before) {
+    const page = chat().messagePage(session.id, index(before, undefined, 1));
+    return { session, ...page, busy: queues.has(session.id), ...approvalSnapshot(page.messages) };
   }
   function sessionsPage({ query }) {
-    const data = listedSessions();
+    const data = listedSessions(query);
     if (typeof query?.thread !== "string") return data;
-    const selected = data.sessions.find(session => session.id === query.thread) ?? data.sessions[0];
+    const prior = uuid.test(query.thread) ? chat().get(query.thread) : undefined;
+    const selected = prior ? publicSession(prior) : data.sessions[0];
     return { ...data, thread: selected ? readThread(selected) : null };
   }
   function changeOverride(session, engine, model) {
@@ -398,6 +417,7 @@ export function installBot(ctx) {
 
   function send(id, text, externalSignal, inbound) {
     return serial(id, async () => {
+      if (inbound) note(inbound.channelId, "started");
       const session = sessionFor(id), config = settings();
       const controller = new AbortController();
       const idle = new AbortController();
@@ -585,12 +605,15 @@ export function installBot(ctx) {
       const session = chat().find(event.channelId, event.conversationId) ??
         create(trimmed(event.senderName, 64) || text.slice(0, 64), config, event);
       // Delivery is part of the per-conversation chain so replies stay in order.
-      void send(session.id, text, undefined, event).catch(error => reportInbound(event, error, config.locale));
+      const reply = send(session.id, text, undefined, event);
+      note(event.channelId, "queued");
+      void reply.catch(error => reportInbound(event, error, config.locale));
     } catch (error) { void reportInbound(event, error, config.locale); }
   });
 
   const actions = [
-    ["list_sessions", "列出近期对话", "read", {}, [], listedSessions],
+    ["list_sessions", "列出对话，使用 nextSessionOffset 续查", "read",
+      { offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } }, [], listedSessions],
     ["send_message", "发送对话消息", "write", {
       sessionId: { type: "string", pattern: uuid.source }, text: { type: "string", minLength: 1, maxLength: 16000 },
     }, ["text"], async (input, invocation, signal) => {
@@ -624,7 +647,7 @@ export function installBot(ctx) {
       try { return { models: await ctx.engines.listModels(params.id, { refresh: query?.refresh === "true", signal }) }; }
       catch { throw new BotError("engine_models_unavailable", 502); }
     }],
-    ["GET", "/sessions/:id", ({ params }) => readThread(publicSession(sessionFor(params.id)))],
+    ["GET", "/sessions/:id", ({ params, query }) => readThread(publicSession(sessionFor(params.id)), query?.before)],
     ["GET", "/sessions/:id/approval-states", ({ params }) => approvalSnapshot(chat().messages(sessionFor(params.id).id))],
     ["DELETE", "/sessions/:id", ({ params }) => {
       const session = sessionFor(params.id);

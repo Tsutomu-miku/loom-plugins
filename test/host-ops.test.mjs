@@ -144,6 +144,43 @@ test("native file search continues beyond the old 20,000-entry scan boundary", a
   assert.equal(last.nextOffset,null);
   assert.deepEqual([...first.items,...last.items].map(item=>item.name),
     Array.from({length:13},(_,i)=>String(19_995+i).padStart(5,"0")+".txt"));
+  const list = await files.request("GET","/files/list",new URLSearchParams({path:root,offset:20_000,limit:20}));
+  assert.equal(list.items.length,8);
+  assert.equal(list.total,20_008);
+  assert.equal(list.nextOffset,null);
+});
+
+test("site totals include all paths and escaped text resumes at the byte boundary", async t=>{
+  const root=await mkdtemp(join(tmpdir(),"host-file-results-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const actions=new Map();
+  apply({config:{directories:[{path:root}]},kv:new Map(),registerRoute(){},registerAction(action){actions.set(action.id,action);}});
+  const run=(id,input)=>actions.get(id).handler({input},{});
+  const usage=join(root,"usage");
+  await mkdir(usage);
+  for(let i=0;i<201;i+=32)await Promise.all(Array.from({length:Math.min(32,201-i)},(_,j)=>
+    writeFile(join(usage,"entry"+(i+j)),"x".repeat(4096))));
+  const disk=(await run("disk_usage",{path:usage,limit:200})).data;
+  assert.equal(disk.items.length,200);
+  assert.ok(disk.totalBytes>disk.items.reduce((sum,row)=>sum+row.bytes,0));
+  const report=await run("host_read",{command:"du -sh "+usage});
+  assert.equal(report.data.truncated,false);
+  assert.equal((await run("host_read",{command:"df -h "+usage})).ok,true);
+  const source=join(usage,"entry0");
+  await link(source,join(usage,"link0"));
+  const found=await run("host_read",{command:"find "+usage+" -type f -links +1"});
+  assert.deepEqual(found.data.output.trim().split("\n"),[source,join(usage,"link0")]);
+  const deep=join(root,"tree"), leaf=join(deep,...Array(66).fill("d"));
+  await mkdir(leaf,{recursive:true});
+  await writeFile(join(leaf,"temporary"),"fixture");
+  assert.equal((await run("delete",{path:deep,recursive:true})).ok,true);
+  const path=join(root,"escaped.txt"), text="\\".repeat(192 * 1024)+"补充𝄞";
+  await writeFile(path,text);
+  const first=await run("read_text",{path,limit:256*1024});
+  assert.ok(Buffer.byteLength(JSON.stringify(first))<256*1024);
+  assert.equal(first.data.truncated,true);
+  const next=await run("read_text",{path,offset:first.data.nextOffset,limit:256*1024});
+  assert.equal(first.data.text+next.data.text,text);
 });
 
 

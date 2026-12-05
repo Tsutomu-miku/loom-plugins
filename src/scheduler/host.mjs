@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { occurrences, ScheduleError } from "./cron.mjs";
 
 const prefix = "job:";
-const maxJobs = 100;
 const maxConcurrent = 4;
 const lateWindow = 120_000;
 const running = new Set(["submitting", "pending_approval", "queued", "running"]);
@@ -179,7 +178,6 @@ export function createScheduler(ctx, { now = Date.now } = {}) {
     contract: ({ action, nodeId }) => describe({ action, nodeId }),
     async create(body) {
       const draft = await validate(body);
-      if (jobs.size >= maxJobs) throw new ScheduleError("job_limit", 409);
       return save({ ...draft, id: randomUUID(), attempts: [] });
     },
     async edit(id, body) {

@@ -54,7 +54,6 @@ export function openStore(dataDir) {
     SELECT run_id FROM workflow_runs ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 200
   ) AND status NOT IN ${live}`);
   const count = query("SELECT COUNT(*) AS n FROM workflow_runs WHERE status IN " + live);
-  const countWorkflows = query("SELECT COUNT(*) AS n FROM workflows");
   const hasActive = query("SELECT 1 AS active FROM workflow_runs WHERE workflow_id = ? AND status IN " + live);
   db.exec(`CREATE TABLE IF NOT EXISTS workflow_triggers (
     workflow_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, started_at INTEGER, skipped_at INTEGER, skip_reason TEXT
@@ -86,7 +85,6 @@ export function openStore(dataDir) {
     remove: id => transaction(() => { deleteRules.run(id); deleteWorkflow.run(id); }),
     triggerState: id => rules.get(id),
     skipTrigger: (id, at, reason) => skipped.run(at, reason, id),
-    count: () => countWorkflows.get().n,
     run: id => job(oneRun.get(id)),
     recent: (id, limit = 20) => (id ? byWorkflow.all(id, limit) : recent.all(limit)).map(job),
     active: () => active.all().map(job),

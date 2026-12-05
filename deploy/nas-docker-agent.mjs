@@ -970,7 +970,19 @@ export async function createDockerAgent({
       }
       if (/^\/v1\/files(?:\/|$)/.test(path)) {
         const input = request.method === "GET" ? undefined : await parse(request, false, path.endsWith("/write") ? 1_580_000 : 100000);
-        return send(response, 200, await files.request(request.method, path.slice(3), url.searchParams, input));
+        const controller = new AbortController();
+        const close = () => controller.abort();
+        response.once?.("close", close);
+        try {
+          if (response.destroyed) return;
+          const signal = request.signal ? AbortSignal.any([request.signal, controller.signal]) : controller.signal;
+          const result = await files.request(request.method, path.slice(3), url.searchParams, input, signal);
+          if (!response.destroyed) send(response, 200, result);
+          return;
+        } catch (error) {
+          if (!controller.signal.aborted) throw error;
+          return;
+        } finally { response.removeListener?.("close", close); }
       }
       const result = await managementRequest(request, url);
       if (result !== undefined) return send(response, 200, result);
