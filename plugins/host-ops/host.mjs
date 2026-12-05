@@ -7,7 +7,11 @@ const bool = { type: "boolean" };
 const actions = [
   ["list_dir", "列出目录", "read", "GET", "list", { path: text(), limit: natural(500, 1), offset: natural(20000), sort: { enum: ["name","size","mtime"] } }, ["path"]],
   ["stat_path", "读取路径元信息", "read", "GET", "stat", { path: text() }, ["path"]],
-  ["search_files", "搜索文件", "read", "GET", "search", { path: text(), keyword: text(255), suffix: text(64), minSize: natural(Number.MAX_SAFE_INTEGER), limit: natural(200, 1) }, ["path"]],
+  ["search_files", "搜索文件", "read", "GET", "search", {
+    path: text(), keyword: text(255), suffix: text(64), minSize: natural(Number.MAX_SAFE_INTEGER),
+    limit: { ...natural(Number.MAX_SAFE_INTEGER, 1), description: "本页期望结果数。默认 50。" },
+    offset: { ...natural(Number.MAX_SAFE_INTEGER), description: "续查位置，直接传入上次返回的 nextOffset。" },
+  }, ["path"]],
   ["disk_usage", "按子目录检查磁盘用量", "read", "GET", "du", { path: text(), limit: natural(200, 1) }, ["path"]],
   ["read_text", "读取 UTF-8 文本片段", "read", "GET", "read", { path: text(), offset: natural(Number.MAX_SAFE_INTEGER), limit: natural(262144, 4) }, ["path"]],
   ["mkdir", "创建目录", "write", "POST", "mkdir", { path: text(), recursive: bool }, ["path"]],
@@ -113,7 +117,10 @@ export function apply(ctx) {
   route("GET","/status",({signal})=>status(settings(),signal));
   route("POST","/test",({body,signal})=>status(checked(body,settings()),signal));
   for (const [id,name,risk,method,endpoint,properties,required] of actions) {
-    ctx.registerAction({ id, name, risk, description: name + "，仅限已开放目录。",
+    const description = id === "search_files"
+      ? "搜索已开放目录。保持筛选条件不变，用返回的 nextOffset 作为下一次的 offset，直到 nextOffset 为 null。空页也可能需要续查。"
+      : name + "，仅限已开放目录。";
+    ctx.registerAction({ id, name, risk, description,
       timeout_seconds: 30, input_schema: schema(properties, required),
       async handler({ input }, { signal }) {
         try {

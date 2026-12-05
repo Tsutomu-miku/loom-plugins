@@ -1,5 +1,5 @@
 import { constants as flags, existsSync, fstatSync, lstatSync, realpathSync } from "node:fs";
-import { link, lstat, mkdir, open, opendir, realpath, rename, rmdir, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, opendir, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { AgentError } from "./registry.mjs";
@@ -40,6 +40,38 @@ function integer(value, fallback, min, max) {
   if ((typeof value !== "number" && !/^\d+$/.test(value)) || !Number.isSafeInteger(Number(value)) ||
       Number(value) < min || Number(value) > max) fail("invalid_number");
   return Number(value);
+}
+
+// Loom bounds a complete Action result to 256 KiB, including its envelope.
+export const searchPageBytes = 240 * 1024;
+export const searchSliceMs = 2500;
+export function fileSearchPage(query) {
+  const offset = integer(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER);
+  const limit = integer(query.get("limit"), 50, 1, Number.MAX_SAFE_INTEGER);
+  const minSize = integer(query.get("minSize"), 0, 0, Number.MAX_SAFE_INTEGER);
+  const keyword = (query.get("keyword") ?? "").toLowerCase(), suffix = (query.get("suffix") ?? "").toLowerCase();
+  if (keyword.length > 255 || suffix.length > 64) fail("invalid_filter");
+  const items = [];
+  let bytes = 0;
+  return {
+    offset, limit, minSize,
+    matchesName(name) {
+      const lower = name.toLowerCase();
+      return lower.includes(keyword) && lower.endsWith(suffix);
+    },
+    get full() { return items.length >= limit; },
+    add(row) {
+      if (!row || row.size < minSize) return true;
+      const size = Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (items.length >= limit || bytes + size > searchPageBytes) return false;
+      bytes += size;
+      items.push(row);
+      return true;
+    },
+    result(position, more) {
+      return { items, scanned: Math.max(0, position - offset), truncated: more, nextOffset: more ? position : null };
+    },
+  };
 }
 function boolean(value) {
   if (value === undefined) return false;
@@ -175,30 +207,50 @@ export async function createFiles(fileRoots, fileDeniedPaths = []) {
     await withDir(root, parts, dir => walk(dir, path, 0));
     return { scanned: Math.min(scanned, maxScan), truncated };
   }
-  async function searchOrUsage(path, query, usage) {
+  async function search(path, query, signal) {
     const { root, path: base, parts } = locate(path);
-    const limit = integer(query.get("limit"), usage ? 15 : 50, 1, 200);
-    const keyword = (query.get("keyword") ?? "").toLowerCase(), suffix = (query.get("suffix") ?? "").toLowerCase();
-    if (keyword.length > 255 || suffix.length > 64) fail("invalid_filter");
-    const min = integer(query.get("minSize"), 0, 0, Number.MAX_SAFE_INTEGER);
-    const items = [], bins = new Map(), seen = new Set();
-    let overLimit = false;
-    const progress = await traverse(root, parts, base, (stat, path) => {
-      if (!usage) {
-        const name = basename(path).toLowerCase();
-        if (!name.includes(keyword) || !name.endsWith(suffix) || Number(stat.size) < min) return;
-        if (items.length === limit) { overLimit = true; return; }
-        items.push(info(stat, path));
-        return;
+    const page = fileSearchPage(query);
+    let position = 0, deadline;
+    async function walk(dir, folder) {
+      const members = await readdir(fdPath(dir), { withFileTypes: true });
+      members.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+      for (const member of members) {
+        signal?.throwIfAborted();
+        const child = join(folder, member.name);
+        if (protectedPath(root, child)) continue;
+        if (position >= page.offset) {
+          if (page.full || (deadline !== undefined && Date.now() >= deadline)) return true;
+          deadline ??= Date.now() + searchSliceMs;
+          if (page.matchesName(member.name)) {
+            const stat = await at(dir, member.name);
+            if (stat && !page.add(info(stat, child))) return true;
+          }
+        }
+        position++;
+        if (!member.isDirectory()) continue;
+        const subdir = await openDirectory(join(fdPath(dir), member.name)).catch(error => {
+          if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
+        });
+        if (!subdir) continue;
+        try { if (await walk(subdir, child)) return true; } finally { await subdir.close(); }
       }
+      return false;
+    }
+    const more = await withDir(root, parts, dir => walk(dir, base));
+    return page.result(position, more);
+  }
+  async function diskUsage(path, query) {
+    const { root, path: base, parts } = locate(path);
+    const limit = integer(query.get("limit"), 15, 1, 200);
+    const bins = new Map(), seen = new Set();
+    const progress = await traverse(root, parts, base, (stat, path) => {
       const head = join(base, relative(base, path).split(sep)[0]);
       const key = head + ":" + stat.dev + ":" + stat.ino;
       if (seen.has(key)) return;
       seen.add(key);
       bins.set(head, (bins.get(head) ?? 0) + Number(stat.blocks) * 512);
     });
-    return { items: usage ? [...bins].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([path, bytes]) => ({ path, bytes })) : items,
-      ...progress, truncated: progress.truncated || overLimit };
+    return { items: [...bins].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([path, bytes]) => ({ path, bytes })), ...progress };
   }
   function makeDirectory(input) {
     const recursive = boolean(input.recursive);
@@ -303,7 +355,7 @@ export async function createFiles(fileRoots, fileDeniedPaths = []) {
       return { deleted: before };
     });
   }
-  async function request(method, endpoint, query, input) {
+  async function request(method, endpoint, query, input, signal) {
     try {
       if (!roots.length) fail("files_disabled", 404);
       if (method === "GET") {
@@ -311,8 +363,8 @@ export async function createFiles(fileRoots, fileDeniedPaths = []) {
         switch (endpoint) {
           case "/files/list": return await list(path, query);
           case "/files/stat": return await stat(path);
-          case "/files/search": return await searchOrUsage(path, query, false);
-          case "/files/du": return await searchOrUsage(path, query, true);
+          case "/files/search": return await search(path, query, signal);
+          case "/files/du": return await diskUsage(path, query);
           case "/files/read": return await withParent(path, (dir, name) => textChunk(join(fdPath(dir), name),
             integer(query.get("limit"), 64 * 1024, 4, maxText), integer(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER)));
         }

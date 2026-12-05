@@ -19,3 +19,9 @@ to request one confirmation for a batch within the configured roots. Use
 review each result before retrying a partial batch.
 Choose the node where the plugin is installed for local access to that host.
 SSH file operations use the remote shell and system filesystem tools, including stat and base64.
+
+`search_files` supports larger pages and continued searches. Keep the directory
+and filters unchanged, pass back the previous `nextOffset` as `offset`, and
+continue until `nextOffset` is `null`, even if a page contains no matches.
+`limit` is the desired page size. Search offsets refer to the directory traversal
+and should be used against a stable tree.
