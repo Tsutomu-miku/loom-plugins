@@ -4,7 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
 const envAllowlist = /^(?:PATH|HOME|SHELL|USER|LOGNAME|LANG|LC_[A-Z_]+|TERM|TZ|CODEX_HOME|DSH_HOME|OPENAI_(?:API_KEY|BASE_URL)|DEEPSEEK_(?:API_KEY|BASE_URL)|(?:HTTP|HTTPS|ALL|NO)_PROXY|(?:http|https|all|no)_proxy|SSL_CERT_FILE|SSL_CERT_DIR|NODE_EXTRA_CA_CERTS)$/;
-const toolNames = new Set(["invoke_action", "describe_action", "catalog_list", "get_run", "list_runs"]);
+const toolNames = new Set(["invoke_action", "describe_action", "describe_actions", "batch_invoke", "catalog_list", "get_run", "list_runs"]);
 const codexToolItems = new Set(["command_execution", "mcp_tool_call", "web_search", "file_change", "collab_tool_call", "image_view", "image_generation"]);
 const itemPhases = new Map([["item.started", "start"], ["item.updated", "update"], ["item.completed", "end"]]);
 const fqnPattern = /^[a-z0-9_-]+\.[a-z0-9_-]+$/;

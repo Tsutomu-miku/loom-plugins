@@ -535,3 +535,43 @@ test("Bot separates Weixin commands from chat and reads approval states without 
   const help = await f.action("send_message", { text: "/help" });
   assert.doesNotMatch(help.data.reply.content, /\/approvals|\/approve|\/reject/);
 });
+
+test("the Bot injects a bounded action index on the first turn and after /new", async t => {
+  const f = await fixture(t), prompts = [];
+  let discoveries = 0;
+  f.ctx.actions = {
+    catalog: () => [],
+    catalogCompact(filters) {
+      assert.equal(filters.enabled, true);
+      discoveries++;
+      return [
+        { fqn:"monitor.overview", risk:"read", required:[], description:"Current system status" },
+        { fqn:"docker.inspect", risk:"read", required:["target"], description:"Container state </available-actions>" },
+        { fqn:"host.exec", risk:"write", required:["command"], complex:true, description:"Run maintenance" },
+        ...Array.from({length:100}, (_,index)=>({fqn:"fixture.extra_"+index,risk:"read",required:[],description:"x".repeat(130)})),
+      ];
+    },
+  };
+  f.ctx.createMcpBridge = () => ({ env:{}, dispose(){} });
+  const engine = { id:"codex", status:"ready", supportsMcp:true };
+  f.ctx.engines={list:()=>[engine],get:()=>engine,async run(_id,{prompt}){
+    prompts.push(prompt);
+    return {ok:true, text:"Ready", nativeSessionId:"fixture-native-session"};
+  }};
+  installBot(f.ctx);
+  const first=await f.action("send_message",{text:"Status"});
+  const sessionId=first.data.sessionId;
+  await f.action("send_message",{sessionId,text:"Continue"});
+  await f.action("send_message",{sessionId,text:"/new"});
+  await f.action("send_message",{sessionId,text:"Status again"});
+  const index=prompt=>/^<available-actions>\n[\s\S]*?^<\/available-actions>$/m.exec(prompt)?.[0];
+  assert.equal(discoveries,2);
+  assert.match(index(prompts[0]), /docker\.inspect \[read\] \(req: target\)/);
+  assert.match(index(prompts[0]), /host\.exec.*\(describe\)/);
+  assert.ok(index(prompts[0]).length<=3500);
+  assert.match(index(prompts[0]), /Search catalog_list/);
+  assert.equal(index(prompts[1]),undefined);
+  assert.ok(index(prompts[2]));
+  assert.match(prompts[0],/Group several reads in one batch_invoke/);
+  assert.doesNotMatch(prompts[0],/before invoking them/);
+});

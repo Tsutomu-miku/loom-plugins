@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: ai-engines
 name: AI 引擎
-version: 0.2.0
+version: 0.2.1
 description: 从本机发现 AI 引擎、模型与推理档位，并提供统一执行能力。
 tags: [ai]
 host: { entry: ./host.mjs }
