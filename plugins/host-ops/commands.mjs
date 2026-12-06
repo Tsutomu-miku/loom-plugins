@@ -15,16 +15,23 @@ export function redact(value) {
 
 export const validTarget = value => /^(?:[\w][\w.-]*@)?(?:[a-zA-Z0-9][\w.-]*|\[[\da-fA-F:]+\])$/.test(value);
 export const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
+const sshOptions = ["-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=8",
+  "-o","ControlMaster=no","-o","ControlPath=none","-o","ClearAllForwardings=yes","--"];
 
-export function launch(settings, args, { signal, stdin = "", cap = 128 * 1024 } = {}) {
+export function remoteProbe(target, script, options) {
+  if (!validTarget(target)) throw new Error("invalid_settings");
+  return launchProcess("ssh",[...sshOptions,target,script],options);
+}
+
+export function launch(settings, args, options) {
   const binary = settings.docker_bin || "docker";
-  const remote = settings.commandMode === "ssh";
-  const command = [binary, ...args];
-  const child = spawn(remote ? "ssh" : binary, remote ? [
-    "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=8",
-    "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes",
-    "--", settings.sshTarget, command.map(quote).join(" "),
-  ] : args, { signal, stdio: ["pipe", "pipe", "pipe"] });
+  return settings.commandMode === "ssh"
+    ? remoteProbe(settings.sshTarget,[binary,...args].map(quote).join(" "),options)
+    : launchProcess(binary,args,options);
+}
+
+export function launchProcess(file,args,{signal,stdin="",cap=128*1024}={}) {
+  const child = spawn(file,args,{signal,stdio:["pipe","pipe","pipe"]});
   const streams = [[], []];
   let length = 0, truncated = false, problem;
   for (const [index, pipe] of [child.stdout, child.stderr].entries()) {

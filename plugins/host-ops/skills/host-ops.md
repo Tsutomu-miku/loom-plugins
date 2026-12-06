@@ -1,28 +1,28 @@
 # Host operations
 
-Use `host-ops.exec` for host directory analysis. Run a complete Shell pipeline in
-one call, including filters, grouping, and optional content hashes. The selected
-directories are read-only. The working directory `/workspace` is writable and
-persists across calls for the same caller and workspace name.
+Use a distinct `workspace` name for each task. Reuse that name for follow-up
+queries and for an approved change. Reports in `/workspace` are private to the
+caller and workspace.
 
-- Use a distinct workspace name per task and reuse it for follow-up questions.
-  Save the full scan in `/workspace/report-*.txt`, `*.jsonl`, or `*.sqlite`. Return
-  counts and a small representative preview. Read the report for follow-up
-  answers. Rescan when the operator asks for a fresh view.
-- For duplicate candidates, group by size, exclude repeated device/inode pairs,
-  and hash only the remaining candidates when exact matches are requested.
-- For actual filesystem changes, write `/workspace/plan-*.json` in the Shell
-  workspace. It contains `{"summary":"…","operations":[…]}`. Supported operations
-  are `mkdir`, `move`, `hardlink`, `write`, and `delete`. For `move` and
-  `hardlink`, use `from` and `to`. Use `path` for the other operations, `text`
-  for `write`, and include `recursive: true` or `overwrite: true` only as needed.
-- Pass the sealed `planFile` returned by `host-ops.exec` to `host-ops.apply`
-  with the returned `approvalSummary`. Alternatively, use the same action with
-  `operations` in dry-run mode to prepare and seal the plan. Request approval
-  once for the whole batch. If a target changes, prepare a new plan for the
-  affected entries. Delete removes files from the allowed directory directly.
+- `host-ops.exec` runs a complete shell command offline with open directories
+  mounted read-only. Scan, group, and hash in one call. Write details to
+  `/workspace/report-*.txt`, `*.jsonl`, or `*.sqlite`; return a small summary.
+  Read the report on subsequent calls and rescan when the operator asks for
+  fresh results. For duplicates, exclude repeated device/inode pairs and hash
+  only same-size candidates when exact matches are needed.
+- `host-ops.exec_write` runs the submitted shell script once after human
+  approval. Its `summary` must say which files or directories will change and
+  describe their scope. Choose the same `workspace` to read a report directly.
+  Keep paths quoted, check that the report still matches the file identities
+  before destructive operations, and consolidate the intended changes in one
+  command. Approved changes are applied directly to the open directories.
+- Both levels run offline as an unprivileged user. The system filesystem and
+  excluded directories are read-only. The writable level grants write access
+  to configured open directories for the duration of the approved command.
+  Select a narrower directory configuration when setting up this capability.
 
-Use the existing Docker Manager actions for container operations and host
-diagnostics. An administrator enables and configures the Docker executor and
-its allowed mounts in the Host Operations page. The image must be preinstalled
-and provide Node.js, Bash, GNU coreutils, findutils, and awk.
+Use Docker Manager for container operations and host diagnostics. Select the
+executor and allowed directories on the Host Operations page. Automatic mode
+uses Bubblewrap where available, otherwise Docker. Remote access uses Docker
+on the configured host. Docker images must be preinstalled and provide Node,
+Bash, GNU coreutils, findutils, and awk.
