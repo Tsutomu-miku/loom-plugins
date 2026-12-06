@@ -41,5 +41,10 @@ const schedulerHost = await build({ ...shared, ...node,
   entryPoints: ["src/scheduler/host.mjs"], outfile: "plugins/scheduler/host.mjs" });
 await writeNotices("scheduler", [schedulerHost]);
 
+const memoryYaml = await build({ ...shared, platform: "browser", minify: true,
+  stdin: { contents: 'export { parseDocument, stringify } from "yaml";', sourcefile: "memory-yaml.mjs", resolveDir: "." },
+  outfile: "plugins/memory/generated-yaml.mjs" });
+await writeNotices("memory", [memoryYaml]);
+
 await build({ ...shared, ...node, entryPoints: ["src/docker-manager/local.mjs"],
   outfile: "plugins/docker-manager/generated-local.mjs" });
