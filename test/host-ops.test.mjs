@@ -10,7 +10,7 @@ import { createFiles } from "../deploy/docker-agent/files.mjs";
 import { apply } from "../plugins/host-ops/host.mjs";
 import { createConnection } from "../plugins/docker-manager/connection.mjs";
 import { localDocker } from "../plugins/docker-manager/generated-local.mjs";
-import { executeHostCommand, planHostCommand, redactHostOutput } from "../plugins/host-ops/commands.mjs";
+import { commandOutput, executeHostCommand, planHostCommand, redactHostOutput } from "../plugins/host-ops/commands.mjs";
 
 test("authenticated native files stay inside the mount and retain hard-link identity", async t => {
   const base = await mkdtemp(join(tmpdir(), "nas-files-"));
@@ -213,6 +213,38 @@ test("safe read pipelines and normal host maintenance work on local and SSH", as
     assert.equal(distro.ok,true);assert.match(distro.output,/NAME=/);
   }
   assert.doesNotMatch(redactHostOutput("--password private\nBearer test-token\n-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n"),/private|test-token|secret/);
+});
+
+test("local and SSH host previews drain large output and keep the real exit status", async t => {
+  const base = await mkdtemp(join(tmpdir(), "host-preview-"));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  await writeFile(join(base, "ssh"), '#!/bin/sh\nfor command do :; done\nexec /bin/sh -c "$command"\n', { mode: 0o700 });
+  const script = join(base, "emit.mjs");
+  await writeFile(script, String.raw`
+    process.stdout.write("loom_mcp_example-123\n");
+    process.stdout.write("x".repeat(256 * 1024));
+    process.exitCode = Number(process.argv[2]);
+  `);
+  for (const [name, exitCode] of [["dmesg", 0], ["uname", 7]]) {
+    await writeFile(join(base, name), `#!/bin/sh\nexec "${process.execPath}" "${script}" ${exitCode}\n`, { mode: 0o700 });
+  }
+  const previousPath = process.env.PATH;
+  process.env.PATH = base + ":" + previousPath;
+  t.after(() => { process.env.PATH = previousPath; });
+  for (const commandMode of ["local", "ssh"]) {
+    const settings = { commandMode, sshTarget: "dev@host" };
+    for (const [command, exitCode] of [["dmesg", 0], ["uname", 7]]) {
+      const result = await executeHostCommand(planHostCommand(command, "read"), settings);
+      assert.equal(result.ok, exitCode === 0);
+      assert.equal(result.exitCode, exitCode);
+      assert.equal(result.truncated, true);
+      assert.equal(Buffer.byteLength(result.output), 64 * 1024);
+      assert.ok(result.output.startsWith("[REDACTED]\n"));
+    }
+  }
+  const prefix = "x".repeat(64 * 1024 - 1);
+  assert.deepEqual(commandOutput({ ok: true, code: 0, stdout: prefix + "测" }),
+    { ok: true, exitCode: 0, output: prefix, truncated: true });
 });
 
 test("all three file backends share the configured roots and the ordinary confirmation contract", async t => {
