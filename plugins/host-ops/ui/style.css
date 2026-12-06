@@ -15,3 +15,9 @@
   .ho-dir { grid-template-columns: minmax(0,1fr) auto; }
   .ho-dir label:first-child { grid-column: 1 / -1; }
 }
+.ho-toggle { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.ho-toggle input { accent-color: var(--brand-primary); }
+.ho-fields,.ho-excluded { margin-top: 12px; }
+.ho-actions { display: grid; gap: 8px; }
+.ho-actions p { margin: 0; color: var(--text-secondary); }
+.ho-actions code { color: var(--brand-fg); }

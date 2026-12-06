@@ -1,210 +1,262 @@
-import { commandProbe, executeHostCommand, planHostCommand, validBinary, validSshTarget } from "./commands.mjs";
-import { cleanAgentUrl, cleanModes, defaults, fileBackend, validDirectories } from "./backends.mjs";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { posix } from "node:path";
+import { launch, redact, validTarget } from "./commands.mjs";
+import { defaultImage, sandbox, workspaceName } from "./sandbox.mjs";
 
-const text = (maxLength = 4096) => ({ type: "string", minLength: 1, maxLength });
-const natural = (maximum, minimum = 0) => ({ type: "integer", minimum, maximum });
-const bool = { type: "boolean" };
-const actions = [
-  ["list_dir", "列出目录，用 nextOffset 续查至 null", "read", "GET", "list", { path: text(),
-    limit: natural(Number.MAX_SAFE_INTEGER, 1), offset: natural(Number.MAX_SAFE_INTEGER), sort: { enum: ["name","size","mtime"] } }, ["path"]],
-  ["stat_path", "读取路径元信息", "read", "GET", "stat", { path: text() }, ["path"]],
-  ["search_files", "搜索文件", "read", "GET", "search", {
-    path: text(), keyword: text(255), suffix: text(64), minSize: natural(Number.MAX_SAFE_INTEGER),
-    kind: { enum: ["file", "dir", "symlink"] }, links: { type: "string", pattern: "^[+-]?\\d{1,15}$" },
-    limit: { ...natural(Number.MAX_SAFE_INTEGER, 1), description: "本页期望结果数。默认 50。" },
-    offset: { ...natural(Number.MAX_SAFE_INTEGER), description: "续查位置，直接传入上次返回的 nextOffset。" },
-  }, ["path"]],
-  ["disk_usage", "按子目录检查磁盘用量", "read", "GET", "du", { path: text(), limit: natural(200, 1) }, ["path"]],
-  ["read_text", "读取 UTF-8 文本片段", "read", "GET", "read", { path: text(), offset: natural(Number.MAX_SAFE_INTEGER), limit: natural(262144, 4) }, ["path"]],
-  ["mkdir", "创建目录", "write", "POST", "mkdir", { path: text(), recursive: bool }, ["path"]],
-  ["move", "移动或重命名路径", "write", "POST", "move", { from: text(), to: text() }, ["from","to"]],
-  ["move_overwrite", "覆盖目标并移动路径", "confirm", "POST", "move", { from: text(), to: text() }, ["from","to"]],
-  ["hardlink", "创建文件硬链接", "write", "POST", "hardlink", { from: text(), to: text() }, ["from","to"]],
-  ["write_text", "原子保存 UTF-8 文本", "write", "POST", "write", { path: text(), text: { type: "string", maxLength: 262144 } }, ["path","text"]],
-  ["delete", "直接删除路径", "confirm", "DELETE", "", { path: text(), recursive: bool, expectedInode: { type: "string", pattern: "^\\d{1,30}$" } }, ["path"]],
-];
-const schema = (properties, required) => ({ type: "object", properties, required, additionalProperties: false });
-const errorCode = error => /^[a-z_]+$/.test(error?.message) ? error.message : "host_operation_failed";
-const failure = error => ({ ok: false, summary: errorCode(error) });
-
-const settingsKey = "settings";
+const worker = readFileSync(new URL("./batch-worker.mjs",import.meta.url),"utf8") + "\nawait main(REQUEST);\n";
+const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const validPath = value => typeof value === "string" && value.startsWith("/") && value !== "/" &&
+  posix.normalize(value) === value && !/[\u0000-\u001f\u007f,:"\\]|\/$/.test(value);
+const within = (base,path) => path === base || path.startsWith(base + "/");
 const plain = value => value && typeof value === "object" && !Array.isArray(value);
-const publicSettings = ({ agent_token, ...value }) => ({...value, hasAgentToken:Boolean(agent_token)});
+const validImage = value => typeof value === "string" && /^[a-zA-Z0-9][\w./:@-]{0,255}$/.test(value);
+const maxPlan = 512 * 1024;
+const planReference = /^\/workspace\/.loom-plans\/[a-f0-9]{64}\.json$/;
+const readPlan = `
+  const fs = require("node:fs");
+  const file = fs.openSync("/workspace/"+process.argv[1],fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try {
+    const info=fs.fstatSync(file);
+    if (!info.isFile() || info.size>512*1024) process.exit(1);
+    const buffer=Buffer.alloc(512*1024+1);
+    const count=fs.readSync(file,buffer,0,buffer.length,0);
+    if(count>512*1024)process.exit(1);
+    process.stdout.write(buffer.subarray(0,count));
+  } finally { fs.closeSync(file); }
+`;
+const defaults = {shellEnabled:false,commandMode:"local",sshTarget:"",docker_bin:"",image:defaultImage,
+  uid:1000,gid:100,directories:[],excluded:[],retentionDays:7};
 
-async function deletePaths(files, stages, roots, signal, name) {
-  const paths = stages.map(([, path]) => path);
-  const recursive = stages[0][2] === "recursive";
-  const targets = [];
-  for (const path of paths) {
-    try {
-      signal.throwIfAborted();
-      if (roots.includes(path)) throw Error("file_root_protected");
-      if (recursive && paths.some(other => other.startsWith(path + "/"))) throw Error("overlapping_delete_paths");
-      const { inode } = await files("GET", "stat", { path }, signal);
-      if (typeof inode !== "string" || !/^\d+$/.test(inode)) throw Error("file_stat_unavailable");
-      targets.push({ path, recursive, expectedInode: inode });
-    } catch (error) {
-      return { ...failure(error), data: { path, deletedCount: 0 } };
-    }
-  }
-  if (targets.length === 1) {
-    signal.throwIfAborted();
-    const data = await files("DELETE", "", targets[0], signal);
-    return { ok: true, summary: name, data };
-  }
-  const results = [];
-  for (const [index, target] of targets.entries()) {
-    if (signal.aborted) {
-      results.push(...targets.slice(index).map(({ path }) => ({ path, status: "skipped" })));
-      break;
-    }
-    try {
-      await files("DELETE", "", target, signal);
-      results.push({ path: target.path, status: "deleted" });
-    } catch (error) {
-      results.push({ path: target.path, status: "failed", error: errorCode(error) });
-    }
-  }
-  const deletedCount = results.filter(item => item.status === "deleted").length;
-  const ok = deletedCount === targets.length;
-  return { ok, summary: ok ? "已删除 " + deletedCount + " 项" : deletedCount ? "file_delete_partial" : "file_delete_failed",
-    data: { deletedCount, results } };
+export function settingsFor(input) {
+  if (!plain(input)) throw new Error("invalid_settings");
+  const value = Object.fromEntries(Object.keys(defaults).map(key=>[key,input[key]??defaults[key]]));
+  if (typeof value.shellEnabled !== "boolean" || !["local","ssh"].includes(value.commandMode) ||
+      typeof value.sshTarget !== "string" || (value.sshTarget && !validTarget(value.sshTarget)) ||
+      (value.shellEnabled && value.commandMode === "ssh" && !value.sshTarget) ||
+      typeof value.docker_bin !== "string" ||
+      (value.docker_bin && value.docker_bin !== "docker" && !validPath(value.docker_bin)) ||
+      !validImage(value.image) ||
+      ![value.uid,value.gid].every(id=>Number.isSafeInteger(id)&&id>=1&&id<=65535) ||
+      !Number.isSafeInteger(value.retentionDays) || value.retentionDays<1 || value.retentionDays>365)
+    throw new Error("invalid_settings");
+  const reserved = ["/proc","/sys","/dev","/run","/var/run","/workspace","/tmp","/usr","/bin","/sbin","/lib","/lib64","/etc","/root"];
+  if (!Array.isArray(value.directories) || value.directories.some(row=>!plain(row)||!validPath(row.path)||
+      (row.label!==undefined&&(typeof row.label!=="string"||row.label.length>80))||
+      reserved.some(path=>within(path,row.path)||within(row.path,path)))) throw new Error("invalid_directories");
+  value.directories = value.directories.map(({path,label})=>({path,label:label?.trim()||""}));
+  if (value.directories.some(({path},index)=>value.directories.some((row,other)=>index!==other&&within(path,row.path))))
+    throw new Error("invalid_directories");
+  if (!Array.isArray(value.excluded) || value.excluded.some(path=>!validPath(path)||
+      !value.directories.some(row=>row.path!==path&&within(row.path,path)))) throw new Error("invalid_excluded_paths");
+  if (value.excluded.some((path,index)=>value.excluded.some((other,i)=>index!==i&&within(path,other))))
+    throw new Error("invalid_excluded_paths");
+  return value;
 }
 
-function checked(body, prior) {
-  if(!plain(body))throw new Error("invalid_settings");
-  const allowed = ["fileMode","commandMode","sshTarget","docker_bin","directories","agent_url","agent_token","services"];
-  if(Object.keys(body).some(key=>!allowed.includes(key)))throw new Error("invalid_settings");
-  const result = Object.fromEntries(allowed.map(key=>[key,Object.hasOwn(body,key)?body[key]:prior[key]]));
-  cleanModes(result);
-  result.directories=validDirectories(result.directories);
-  if(result.sshTarget!==""&&!validSshTarget(result.sshTarget))throw new Error("invalid_ssh_target");
-  if(result.docker_bin!==""&&!validBinary(result.docker_bin))throw new Error("invalid_docker_binary");
-  if(!Array.isArray(result.services) || result.services.length>32 ||
-      result.services.some(name=>typeof name!=="string"||!/^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,100}$/.test(name)))
-    throw new Error("invalid_services");
-  result.services=[...new Set(result.services)];
-  result.agent_url=cleanAgentUrl(result.agent_url);
-  if(typeof result.agent_token!=="string"||result.agent_token.length>512||/[\s]/.test(result.agent_token))
-    throw new Error("invalid_agent_token");
-  return result;
-}
+const schema = (properties,required=[]) => ({type:"object",properties,required,additionalProperties:false});
+const str = maxLength => ({type:"string",minLength:1,maxLength});
+const timeoutSeconds = {type:"integer",minimum:1,maximum:600};
+const description = {
+  exec:"在没有网络、业务目录只读的主机工作区运行完整 Shell。统计和查重只运行一次，把报告写到 /workspace/report-*，追问用相同 workspace 读取。",
+  apply:"一次审批批量修改宿主目录。使用 exec 返回的已冻结 planFile，或使用同一动作 --dry-run 为 operations 生成不可变清单。",
+};
+const types = {
+  mkdir:["path","recursive"], move:["from","to","overwrite"], hardlink:["from","to"],
+  write:["path","text"], delete:["path","recursive"],
+};
 
-export function apply(ctx) {
-  const settings = () => defaults({ ...ctx.config, ...ctx.kv.get(settingsKey) });
-  function request(method,endpoint,input,signal) {
-    return fileBackend(ctx,settings()).files(method,endpoint,input,signal);
+export function parseOperations(input) {
+  if (!Array.isArray(input)||!input.length||Buffer.byteLength(JSON.stringify(input))>maxPlan)
+    throw new Error("invalid_plan");
+  for (const item of input) {
+    if (!plain(item)||!Object.hasOwn(types,item.op)||Object.keys(item).some(key=>key!=="op"&&!types[item.op].includes(key)))
+      throw new Error("invalid_plan");
+    for (const key of types[item.op]) {
+      if (["from","to","path"].includes(key)&&!validPath(item[key])) throw new Error("invalid_path");
+      if (["recursive","overwrite"].includes(key)&&item[key]!==undefined&&typeof item[key]!=="boolean")
+        throw new Error("invalid_plan");
+      if (key==="text"&&typeof item.text!=="string") throw new Error("invalid_plan");
+    }
   }
-  async function status(config,signal) {
-    const deadline=AbortSignal.timeout(10000);
-    const testSignal=signal?AbortSignal.any([signal,deadline]):deadline;
-    const [files,commands]=await Promise.all([
-      fileBackend(ctx,config).test(testSignal).catch(()=>({available:false,directories:[]})),
-      commandProbe(config,testSignal).catch(()=>({ready:false})),
-    ]);
-    return {files,commands};
+  return input;
+}
+function planStats(operations, states) {
+  const groups = {};
+  const examples = operations.slice(0,4).map(item=>item.path || item.from + " → " + item.to);
+  let affectedBytes = 0;
+  for (const [index,item] of operations.entries()) {
+    groups[item.op] = (groups[item.op]??0)+1;
+    affectedBytes += states[index].reduce((sum,entry)=>sum+(entry?.bytes??0),0);
   }
-  function route(method,path,handle) {
-    ctx.registerRoute({method,path,auth:"admin",async handler(request){
-      try {return {body:await handle(request)};}
+  return {count:operations.length,groups,examples,affectedBytes};
+}
+const errorCode = error => /^[a-z_]+$/.test(error?.message) ? error.message : "host_operation_failed";
+const result = (ok,summary,data) => ({ok,summary,...(data&&{data})});
+
+export function apply(ctx, makeSandbox = sandbox) {
+  const current = () => settingsFor({...ctx.config,...ctx.kv.get("settings"),...ctx.kv.get("workspace-settings")});
+  let active, activeKey;
+  function backend(config) {
+    const key=digest(config);
+    if (activeKey!==key) {
+      active?.close();
+      const next=makeSandbox(config,ctx.dataDir);
+      next.persistence?.(
+        name=>ctx.kv.get("workspace-use")?.[name]??null,
+        (name,value)=>{
+          const times=ctx.kv.get("workspace-use")??{};
+          if (value===null) delete times[name];
+          else times[name]=value;
+          ctx.kv.set("workspace-use",times);
+        },
+      );
+      active=next;
+      activeKey=key;
+    }
+    return active;
+  }
+  const housekeeping = setInterval(async ()=>{
+    try {
+      const config=current();
+      const expiration = Date.now()-86_400_000*config.retentionDays;
+      const entries = ctx.kv.get("plan-index")??{};
+      for (const [reference,stored] of Object.entries(entries)) {
+        if(stored>=expiration) continue;
+        ctx.kv.delete(reference);
+        delete entries[reference];
+      }
+      ctx.kv.set("plan-index",entries);
+      if (config.shellEnabled) await backend(config).sweep(config.retentionDays,AbortSignal.timeout(30_000));
+    } catch { /* A disconnected Docker host can be retried at the next interval. */ }
+  }, 60*60_000);
+  housekeeping.unref();
+  ctx.onDispose?.(()=>{clearInterval(housekeeping);active?.close();});
+
+  async function status(config, test, signal) {
+    if (!test && !config.shellEnabled) return {ready:false,enabled:false,directories:[]};
+    if (config.commandMode === "ssh" && !config.sshTarget) throw new Error("invalid_settings");
+    const scope = backend(config);
+    if (!test) {
+      const state=await scope.status().catch(()=>({ready:false}));
+      return {...state,enabled:config.shellEnabled,directories:config.directories};
+    }
+    const engine=await launch(config,["info","--format","{{.Name}} {{.OperatingSystem}}"],{signal});
+    if (!engine.ok) throw new Error("sandbox_unavailable");
+    const text=await scope.reports("human:connection-check","connection-check",signal,
+      'const fs=require("node:fs");console.log(JSON.stringify(process.argv.slice(1).map(path=>{try{fs.accessSync(path,fs.constants.R_OK);return {path,ready:true}}catch{return {path,ready:false}}})))',
+      config.directories.map(row=>row.path));
+    const directories=JSON.parse(text);
+    return {ready: directories.every(row=>row.ready),enabled:config.shellEnabled,
+      host:redact(engine.stdout.trim()),directories};
+  }
+  function route(method,path,run) {
+    ctx.registerRoute({method,path,auth:"admin", async handler(request) {
+      try { return {body:await run(request)}; }
       catch(error){return {status:422,body:{error:errorCode(error)}};}
     }});
   }
-  route("GET","/settings",()=>publicSettings(settings()));
+  route("GET","/settings",()=>current());
   route("PUT","/settings",({body})=>{
-    const next=checked(body,settings());
-    ctx.kv.set(settingsKey,next);
-    return publicSettings(next);
+    const updated=settingsFor(body);
+    ctx.kv.set("workspace-settings",updated);
+    if (!updated.shellEnabled) void active?.close(true)?.catch(()=>{});
+    return updated;
   });
-  route("GET","/status",({signal})=>status(settings(),signal));
-  route("POST","/test",({body,signal})=>status(checked(body,settings()),signal));
-  for (const [id,name,risk,method,endpoint,properties,required] of actions) {
-    const description = id === "search_files"
-      ? "搜索已开放目录。保持筛选条件不变，用返回的 nextOffset 作为下一次的 offset，直到 nextOffset 为 null。空页也可能需要续查。"
-      : name + "，仅限已开放目录。";
-    ctx.registerAction({ id, name, risk, description,
-      timeout_seconds: id === "delete" || id === "disk_usage" ? 120 : 30, input_schema: schema(properties, required),
-      async handler({ input }, { signal }) {
-        try {
-          if (id === "move_overwrite") input = { ...input, overwrite: true };
-          let before;
-          if (id === "delete") {
-            before = await request("GET", "stat", { path: input.path }, signal);
-            input = { expectedInode: before.inode, ...input };
-          }
-          const data = await request(method, endpoint, input, signal);
-          return { ok: true, summary: before ? "已删除 " + before.path + " · " + before.kind + " · " + before.size + " bytes" : name, data };
-        } catch (error) { return failure(error); }
-      },
-    });
+  route("GET","/status",({signal})=>status(current(),false,signal));
+  route("POST","/test",({body,signal})=>status(settingsFor(body),true,signal));
+  route("GET","/batch-results/:runId",({params})=>{
+    const report=/^run_[a-f0-9-]{36}$/.test(params.runId)&&ctx.kv.get("batch-result:"+params.runId);
+    if(!report)throw new Error("batch_report_unavailable");
+    return report;
+  });
+
+  async function trusted(config, operations, states, timeout, signal) {
+    const value=await backend(config).trusted(worker,{
+      directories:config.directories.map(row=>row.path),excluded:config.excluded,operations,states,
+    },timeout,signal);
+    if(!value.ok || value.truncated) throw new Error(states?"batch_result_unavailable":"plan_check_failed");
+    const data=JSON.parse(value.stdout);
+    if(data.error) throw new Error(data.error);
+    return data;
   }
-  for (const [id,name,risk,timeout_seconds,description] of [
-    ["host_read","只读检查主机","read",30,"检查主机与开放目录，例如 ls -la /path | head -n 5、du -sh /path、ps、dmesg、cat /etc/os-release 和 docker logs。"],
-    ["host_exec","执行主机运维任务","write",120,"创建开放目录内的目录（mkdir [-p] /path）、执行 sync 或管理已配置的服务。写文件请用 write_text。"],
-    ["host_destructive","执行需确认的主机任务","confirm",120,"用 rm [-r] -- 后接开放目录内的一至多个绝对路径批量删除，或对已配置服务执行 systemctl stop/disable。"],
-  ]) ctx.registerAction({
-    id,name,risk,description,timeout_seconds,input_schema:schema({ command: text(1200) },["command"]),
-    async handler({ input }, { signal }) {
+  async function seal(actor, config, workspace, rows, summary, timeout, signal) {
+    const operations=parseOperations(rows);
+    const {states}=await trusted(config,operations,undefined,timeout,signal);
+    const stats=planStats(operations,states);
+    const approvalSummary=redact([
+      summary || "主机目录批量变更", String(stats.count)+" 项", JSON.stringify(stats.groups),
+      "影响体积约 "+stats.affectedBytes+" B", ...stats.examples,
+    ].join(" · ")).slice(0,500);
+    const record={actor,workspace,config:digest(config),operations,states,stats,approvalSummary,created:Date.now()};
+    const reference=digest(record);
+    const index=ctx.kv.get("plan-index")??{};
+    ctx.kv.set("plan:"+reference,record);
+    index["plan:"+reference]=record.created;
+    ctx.kv.set("plan-index",index);
+    return {planFile:"/workspace/.loom-plans/"+reference+".json",approvalSummary,...stats};
+  }
+
+  ctx.registerAction({
+    id:"exec",name:"执行工作区 Shell",description:description.exec,risk:"write",timeout_seconds:610,
+    input_schema:schema({command:str(32768),workspace:str(80),cwd:str(4096),timeoutSeconds,summary:str(500)},["command"]),
+    async handler({actor,input},{signal}) {
       try {
-        const config=settings();
-        const stages=planHostCommand(input.command,risk,config);
-        const deadline=AbortSignal.timeout(risk==="read"?28000:115000);
-        const runSignal=signal?AbortSignal.any([signal,deadline]):deadline;
-        const [op,path,recursive]=stages[0];
-        if(op==="@delete"){
-          return await deletePaths(fileBackend(ctx,config).files,stages,config.directories.map(row=>row.path),runSignal,name);
-        }
-        if(op==="@mkdir"){
-          const data=await request("POST","mkdir",{path,recursive:Boolean(recursive)},runSignal);
-          return {ok:true,summary:name,data};
-        }
-        if(op==="@disk_usage"){
-          if(stages.length!==1)throw new Error("host_command_unsupported");
-          const data=await request("GET","du",{path},runSignal);
-          return {ok:true,summary:name,data};
-        }
-        if(op==="@df"){
-          await request("GET","stat",{path},runSignal);
-          const data=await executeHostCommand([["df","-h",path],...stages.slice(1)],config,runSignal);
-          return {ok:data.ok,summary:data.ok?name:"host_command_failed",data};
-        }
-        if(op==="@find"){
-          const [, , kind, links]=stages[0];
-          const result=await request("GET","search",{path,limit:Number.MAX_SAFE_INTEGER,
-            ...(kind&&{kind}),...(links&&{links})},runSignal);
-          const text=result.items.map(item=>item.path.replace(/[\r\n]/g," ")).join("\n");
-          const data=await executeHostCommand(stages.slice(1),config,runSignal,text&&text+"\n");
-          return {ok:data.ok,summary:data.ok?name:"host_command_failed",
-            data:{...data,truncated:Boolean(data.truncated||result.truncated),nextOffset:result.nextOffset}};
-        }
-        if(op==="@list_dir" || op==="@disk_summary"){
-          const target=path ?? config.directories[0]?.path;
-          if (!target) throw new Error("file_root_unavailable");
-          let lines, truncated, nextOffset;
-          if(op==="@list_dir"){
-            const result=await request("GET","list",{path:target,limit:Number.MAX_SAFE_INTEGER},runSignal);
-            const includeHidden=stages[0][3]==="all";
-            lines=result.items.filter(item=>includeHidden||!item.name.startsWith(".")).map(item=>recursive==="long" ?
-              [item.kind,item.mode,item.nlink,item.size,item.mtime,item.name].join("\t") : item.name);
-            truncated=result.truncated||result.nextOffset!==null&&result.nextOffset!==undefined;
-            nextOffset=result.nextOffset;
-          } else {
-            const result=await request("GET","du",{path:target,limit:200},runSignal);
-            const bytes=result.totalBytes;
-            if (!Number.isFinite(bytes)) throw Error("disk_total_unavailable");
-            const units=["B","KiB","MiB","GiB","TiB"];
-            const unit=Math.min(units.length-1,Math.floor(Math.log(Math.max(1,bytes))/Math.log(1024)));
-            lines=[(bytes/1024**unit).toFixed(unit ? 1 : 0)+" "+units[unit]+"\t"+target];
-            truncated=result.truncated;
+        const config=current();
+        if(!config.shellEnabled) return result(false,"shell_disabled");
+        if(!input.command.trim()||Buffer.byteLength(input.command)>32768||input.command.includes("\0"))
+          throw new Error("invalid_command");
+        const runtime=backend(config);
+        const data=await runtime.run(actor,input,signal);
+        if(data.ok) {
+          const planFiles=data.reportFiles.filter(path=>path.startsWith("/workspace/plan-")&&path.endsWith(".json"));
+          if(planFiles.length) data.planFiles=[];
+          for (const path of planFiles) {
+            try {
+              const text=await runtime.reports(actor,data.workspace,signal,readPlan,[posix.basename(path)]);
+              const plan=JSON.parse(text);
+              data.planFiles.push({path,...await seal(actor,config,data.workspace,
+                Array.isArray(plan)?plan:plan.operations,plan.summary??input.summary,input.timeoutSeconds??120,signal)});
+            } catch (error) { data.planFiles.push({path,error:errorCode(error)}); }
           }
-          const listing=lines.map(line=>line.replace(/[\r\n]/g," ")).join("\n");
-          const data=await executeHostCommand(stages.slice(1),config,runSignal,listing&&listing+"\n");
-          return {ok:data.ok,summary:data.ok?name:"host_command_failed",
-            data:{...data,truncated:Boolean(data.truncated||truncated),...(nextOffset !== undefined && {nextOffset})}};
         }
-        const data=await executeHostCommand(stages,config,runSignal);
-        return { ok:data.ok, summary:data.ok ? name : "host_command_failed", data };
-      } catch (error) { return failure(error); }
+        return result(data.ok,data.ok?"host_command_completed":"host_command_failed",data);
+      } catch(error){return result(false,errorCode(error));}
+    },
+  });
+  ctx.registerAction({
+    id:"apply",name:"应用已冻结主机变更",description:description.apply,risk:"confirm",supports_dry_run:true,timeout_seconds:610,
+    input_schema:{...schema({planFile:str(4096),operations:{type:"array",minItems:1,items:{type:"object",
+      properties:{text:{type:"string","x-secret":true}}}},
+      workspace:str(80),timeoutSeconds,summary:str(500)}),oneOf:[{required:["planFile"]},{required:["operations"]}]},
+    async handler({actor,input,dry_run,run_id},{signal}) {
+      try {
+        const config=current();
+        if(!config.shellEnabled)return result(false,"shell_disabled");
+        const workspace=workspaceName(input.workspace);
+        const timeout=input.timeoutSeconds??180;
+        if(dry_run&&input.operations) return result(true,"host_plan_prepared",await seal(actor,config,workspace,input.operations,input.summary,timeout,signal));
+        if(!input.planFile||!planReference.test(input.planFile)) throw new Error("sealed_plan_required");
+        const name="plan:"+posix.basename(input.planFile,".json");
+        const plan=ctx.kv.get(name);
+        if(!plan||plan.actor!==actor||plan.config!==digest(config)||
+          (input.workspace!==undefined&&plan.workspace!==workspace)||
+          plan.created<Date.now()-config.retentionDays*86_400_000) throw new Error("invalid_plan_reference");
+        if (dry_run) return result(true,"host_plan_prepared",plan.stats);
+        if (input.summary!==plan.approvalSummary) throw new Error("plan_summary_mismatch");
+        if (plan.consumed) throw new Error("plan_already_used");
+        ctx.kv.set(name,{...plan,consumed:true});
+        const {results}=await trusted(config,plan.operations,plan.states,timeout,signal);
+        const counts={total:results.length,applied:results.filter(row=>row.status==="applied").length};
+        const bounded=Buffer.byteLength(JSON.stringify(results))>160*1024;
+        if(bounded && run_id) {
+          const key="batch-result:"+run_id, created=Date.now();
+          ctx.kv.set(key,{results,created});
+          ctx.kv.set("plan-index",{...ctx.kv.get("plan-index"),[key]:created});
+        }
+        return result(counts.applied===counts.total,counts.applied===counts.total?"host_batch_applied":"host_batch_partial",
+          {...counts,results:bounded?results.slice(0,100):results,truncated:bounded,...(bounded&&run_id&&{report:run_id})});
+      } catch(error){return result(false,errorCode(error));}
     },
   });
 }

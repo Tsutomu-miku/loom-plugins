@@ -1,320 +1,160 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { link, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createDockerAgent } from "../deploy/nas-docker-agent.mjs";
-import { createFiles } from "../deploy/docker-agent/files.mjs";
-import { apply } from "../plugins/host-ops/host.mjs";
 import { createConnection } from "../plugins/docker-manager/connection.mjs";
 import { localDocker } from "../plugins/docker-manager/generated-local.mjs";
-import { commandOutput, executeHostCommand, planHostCommand, redactHostOutput } from "../plugins/host-ops/commands.mjs";
+import { launch, preview } from "../plugins/host-ops/commands.mjs";
+import { apply, parseOperations, settingsFor } from "../plugins/host-ops/host.mjs";
+import { sandbox } from "../plugins/host-ops/sandbox.mjs";
+import { createBatch } from "../plugins/host-ops/batch-worker.mjs";
 
-test("authenticated native files stay inside the mount and retain hard-link identity", async t => {
-  const base = await mkdtemp(join(tmpdir(), "nas-files-"));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  const media = join(base, "media"), work = join(base, "work"), secret = join(work, "nas-hub"), outside = join(base,"outside");
-  await Promise.all([mkdir(media),mkdir(secret,{recursive:true})]);
-  await writeFile(outside,"unreachable");
-  await symlink(base,join(media,"escape"));
-  await symlink(outside,join(media,"outside.txt"));
-  await writeFile(join(secret,"operational.json"),"{}");
-  await mkdir(join(work,".git"));
-  for(const name of [".env","secrets.ts","app.db"]) await writeFile(join(work,name),"fixture");
-  const token = "testing-host-ops-without-a-real-token";
-  const app = await createDockerAgent({ token,stateDir:join(base,"state"),fileRoots:[media,work],fileDeniedPaths:[secret] });
-  app.listen(0,"127.0.0.1");
-  await once(app,"listening");
-  t.after(() => { app.closeAllConnections();app.close(); });
-  const origin = "http://127.0.0.1:" + app.address().port + "/v1";
-  async function call(path, args, method = "GET", auth = true) {
-    const response = await fetch(origin+path+(method==="GET"&&args ? "?"+new URLSearchParams(args) : ""), {
-      method, headers: auth ? { authorization:"Bearer "+token } : {},
-      ...(method!=="GET"&&{body:JSON.stringify(args)}),
-    });
-    return { status:response.status, body:await response.json() };
-  }
-  assert.equal((await call("/files/list",{path:media},"GET",false)).status,401);
-  const caps = (await call("/capabilities")).body;
-  assert.equal(caps.agentVersion,"2.4.0");
-  assert.deepEqual(caps.fileRoots.sort(),[media,work].sort());
-  for (const path of [outside,media+"/../outside",join(secret,"operational.json"),join(media,"escape/outside"),join(media,"outside.txt")])
-    assert.ok((await call("/files/read",{path})).status>=400,path);
-  assert.deepEqual((await call("/files/list",{path:work})).body.items.map(item=>item.name).sort(),
-    [".env",".git","app.db","secrets.ts"]);
-  for(const name of [".env","secrets.ts","app.db"])
-    assert.equal((await call("/files/read",{path:join(work,name)})).body.text,"fixture");
-  assert.equal((await call("/files/stat",{path:join(work,".git")})).body.kind,"dir");
-  const moves=await Promise.all(["one.tmp","two.tmp"].map(async name=>{
-    const from=join(media,name);
-    await writeFile(from,name);
-    return {from,to:from+".moved"};
-  }));
-  assert.deepEqual(await Promise.all(moves.map(async move=>(await call("/files/move",move,"POST")).status)),[200,200]);
-  const from=join(media,"source.txt"), to=join(media,"linked.txt"), moved=join(media,"moved.txt");
-  const text="开始abcdef".repeat(16000);
-  assert.equal((await call("/files/write",{path:from,text},"POST")).status,200);
-  const partial=(await call("/files/read",{path:from,limit:4})).body;
-  assert.deepEqual(partial,{text:"开",offset:0,nextOffset:3,truncated:true});
-  assert.equal((await call("/files/read",{path:from,offset:3,limit:5})).body.text,"始ab");
-  assert.equal((await call("/files/hardlink",{from,to},"POST")).status,200);
-  const before=(await call("/files/stat",{path:from})).body;
-  assert.equal(before.nlink,2);
-  assert.equal((await call("/files/stat",{path:to})).body.inode,before.inode);
-  assert.equal((await call("/files/move",{from,to},"POST")).status,409);
-  assert.equal((await call("/files/move",{from,to:moved},"POST")).status,200);
-  assert.equal((await call("/files/stat",{path:moved})).body.inode,before.inode);
-  assert.equal((await call("/files",{path:media,recursive:true},"DELETE")).status,403);
-  assert.equal((await call("/files",{path:moved,expectedInode:"1"},"DELETE")).status,409);
-  assert.equal((await call("/files",{path:moved,expectedInode:before.inode},"DELETE")).status,200);
-  assert.equal(await readFile(to,"utf8"),text);
-  assert.equal((await call("/files/search",{path:media,suffix:".txt",minSize:1000})).body.items.length,1);
-  assert.ok((await call("/files/du",{path:media})).body.items.find(item=>item.path===to).bytes>0);
-  const dir=join(work,"one","two");
-  await call("/files/mkdir",{path:dir,recursive:true},"POST");
-  await link(outside,join(dir,"notes.txt"));
-  await call("/files",{path:join(work,"one"),recursive:true},"DELETE");
-  assert.equal(await readFile(outside,"utf8"),"unreachable");
-  assert.equal((await call("/files",{path:join(media,"escape")},"DELETE")).status,200);
-  assert.equal(await readFile(outside,"utf8"),"unreachable");
-  await writeFile(join(work,"binary.dat"),Buffer.from([1,0,3]));
-  assert.equal((await call("/files/read",{path:join(work,"binary.dat")})).status,422);
+test("the shell accepts composition and exits naturally after exceeding the preview",async t=>{
+  const workspace=await mkdtemp(join(tmpdir(),"host-shell-"));
+  t.after(()=>rm(workspace,{recursive:true,force:true}));
+  const fixture=join(workspace,"executor");
+  await writeFile(fixture,'#!/bin/sh\nexec /bin/bash -s\n',{mode:0o700});
+  const runtime={docker_bin:fixture,commandMode:"local"};
+  const command=`
+cd "${workspace}"
+for number in 1 2 3; do printf '%s\n' "$number"; done | awk '{n+=$1} END {print n}' > report-total.txt
+printf '%s\n' "$(cat report-total.txt)"; printf '%s\n' 'Bearer temporary-token'
+head -c 262144 /dev/zero | tr '\\000' x
+`;
+  const checked=preview(await launch(runtime,[],{stdin:command}));
+  assert.equal(checked.ok,true);
+  assert.equal(checked.exitCode,0);
+  assert.equal(checked.truncated,true);
+  assert.equal(Buffer.byteLength(checked.output),65536);
+  assert.match(checked.output,/^6\n\[REDACTED\]\n/);
+  assert.equal((await launch(runtime,[],{stdin:'exit 7'})).exitCode,7);
+  assert.equal((await readFile(join(workspace,"report-total.txt"),"utf8")).trim(),"6");
+});
 
-  const searchRoot=join(media,"search fixture");
-  await mkdir(searchRoot);
-  const matches=Array.from({length:280},(_,i)=>join(searchRoot,"result "+String(i).padStart(3,"0")+".txt"));
-  await Promise.all(matches.map(path=>writeFile(path,"fixture")));
-  const search=async (limit,offset=0)=>(await call("/files/search",{path:searchRoot,suffix:".txt",limit,offset})).body;
-  const first=await search(250), next=await search(250,first.nextOffset);
-  assert.equal(first.items.length,250);
-  assert.equal(first.nextOffset,250);
-  assert.equal(next.nextOffset,null);
-  assert.deepEqual([...first.items,...next.items].map(item=>item.path),matches);
+test("the Docker sandbox reuses the current mount and changes volumes across caller workspaces",async()=>{
+  const calls=[];
+  let running=null;
+  const transport=async (_config,args,options)=>{
+    calls.push([args,options?.stdin]);
+    const success=(stdout="")=>({ok:true,stdout,stderr:"",exitCode:0,truncated:false});
+    if(args[0]==="inspect")return running?success(JSON.stringify(running)):
+      {ok:false,stderr:"No such object",exitCode:1};
+    if(args[0]==="rm"){running=null;return success();}
+    if(args[0]==="run"){
+      const labels=args.flatMap((item,index)=>item==="--label"?[args[index+1].split("=")]:[]);
+      running={State:{Running:true},Config:{Labels:Object.fromEntries(labels)}};
+    }
+    if(options?.stdin)return success(JSON.stringify({ok:true,exitCode:0,stdout:"summary",stderr:"",truncated:false,reports:["/workspace/report-total.txt"]}));
+    return success();
+  };
+  const config=settingsFor({shellEnabled:true,directories:[{path:"/media/library"}],excluded:["/media/library/credentials"]});
+  const worker=sandbox(config,"test-state",transport);
+  const signal=AbortSignal.timeout(2000);
+  try{
+    assert.deepEqual((await worker.run("agent:one",{command:"printf summary",workspace:"media"},signal)).reportFiles,["/workspace/report-total.txt"]);
+    await worker.run("agent:one",{command:"cat /workspace/report-total.txt",workspace:"media"},signal);
+    assert.equal(calls.filter(([args])=>args[0]==="run").length,1);
+    await worker.run("agent:two",{command:"printf summary",workspace:"media"},signal);
+    const starts=calls.filter(([args])=>args[0]==="run").map(([args])=>args);
+    assert.equal(starts.length,2);
+    assert.ok(starts.every(args=>args.includes("--read-only")&&args.includes("none")&&args.includes("type=bind,src=/media/library,dst=/media/library,readonly")));
+    assert.ok(starts.every(args=>args.includes("/media/library/credentials:ro,nosuid,nodev,noexec,size=4096")));
+    assert.notEqual(starts[0].find(arg=>arg.startsWith("type=volume")),starts[1].find(arg=>arg.startsWith("type=volume")));
+    assert.ok(calls.some(([args,stdin])=>args[0]==="exec"&&args.includes("1000:100")&&stdin==="cat /workspace/report-total.txt"));
+  }finally{worker.close();}
+});
 
-  const actions = new Map();
-  apply({ config: { fileMode:"agent", agent_url:origin.slice(0,-3), agent_token:token, directories:[{path:media}] },
-    kv:new Map(), registerRoute() {}, registerAction(action) { actions.set(action.id,action); } });
-  const destructive = actions.get("host_destructive");
-  const batch = command => destructive.handler({input:{command}},{});
-  assert.equal(destructive.risk,"confirm");
-  const files = Array.from({length:15},(_,i)=>join(media,"样本 "+i+".txt"));
-  await Promise.all(files.map(path=>writeFile(path,"fixture")));
-  const input = paths=>"rm -- "+paths.map(path=>JSON.stringify(path)).join(" ");
-  for (const [path,error] of [[media,"file_root_protected"],[outside,"file_path_forbidden"],
-    [join(media,"missing.txt"),"file_not_found"]]) {
-    const refused=await batch(input([files[0],path]));
-    assert.equal(refused.summary,error);
-    assert.equal(refused.data.deletedCount,0);
-    assert.equal(await readFile(files[0],"utf8"),"fixture");
-  }
-  const deleted=await batch(input(files));
-  assert.equal(deleted.ok,true,deleted.summary);
-  assert.equal(deleted.data.deletedCount,15);
-  assert.deepEqual(deleted.data.results,files.map(path=>({path,status:"deleted"})));
-  await Promise.all(files.map(path=>assert.rejects(readFile(path),{code:"ENOENT"})));
-  const directory=join(media,"nonempty");
+test("approved batches create, move, link, write and delete only the frozen state", async t=>{
+  const base=await mkdtemp(join(tmpdir(),"host-batch-"));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const root=join(base,"allowed"), outside=join(base,"outside");
+  await Promise.all([mkdir(root),mkdir(outside)]);
+  const fixture=name=>join(root,name);
+  for(const name of [".env","old","delete","victim"])await writeFile(fixture(name),name);
+  await mkdir(fixture(".git"));
+  await symlink(outside,fixture("escape"));
+  const grouped=parseOperations([
+    {op:"mkdir",path:fixture("folder")},
+    {op:"write",path:fixture(".env"),text:"fixture configuration"},
+    {op:"move",from:fixture("old"),to:fixture("new")},
+    {op:"hardlink",from:fixture(".env"),to:fixture("link")},
+    {op:"delete",path:fixture("delete")},
+    {op:"delete",path:fixture("victim")},
+  ]);
+  // The write intentionally changes an entry another operation references.
+  const linkedAndRemoved=grouped.filter(op=>op.op!=="write");
+  const worker=await createBatch([root]);
+  await assert.rejects(worker.checkOperations([{op:"delete",path:root}]),/file_root_protected/);
+  await assert.rejects(worker.checkOperations([{op:"delete",path:join(outside,"file")}]),/file_path_forbidden/);
+  await assert.rejects(worker.checkOperations([{op:"write",path:fixture("escape/file"),text:"outside"}]));
+  assert.ok(await worker.checkOperations([{op:"mkdir",path:fixture(".git/references")}]));
+  const frozen=await worker.checkOperations(linkedAndRemoved);
+  await writeFile(fixture("victim"),"changed while awaiting approval");
+  const results=await worker.execute(linkedAndRemoved,frozen);
+  assert.deepEqual(results.map(row=>row.status),["applied","applied","applied","applied","failed"]);
+  assert.equal(results.at(-1).error,"file_changed");
+  assert.equal((await stat(fixture("link"))).ino,(await stat(fixture(".env"))).ino);
+  assert.equal(await readFile(fixture("new"),"utf8"),"old");
+  assert.equal(existsSync(fixture("delete")),false);
+  const write=grouped.filter(op=>op.op==="write");
+  assert.equal((await worker.execute(write,await worker.checkOperations(write)))[0].status,"applied");
+  assert.equal(await readFile(fixture(".env"),"utf8"),"fixture configuration");
+});
+
+test("recursive batches can delete over twenty thousand fixture entries", async t=>{
+  const root=await mkdtemp(join(tmpdir(),"host-batch-large-"));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const directory=join(root,"bulk");
   await mkdir(directory);
-  await writeFile(join(directory,"child.txt"),"fixture");
-  assert.equal((await batch("rm -r -- "+JSON.stringify(directory)+" "+JSON.stringify(join(directory,"child.txt")))).summary,
-    "overlapping_delete_paths");
-  const later=join(media,"ordinary.txt");
-  await writeFile(later,"fixture");
-  const mixed=await batch(input([directory,later]));
-  assert.equal(mixed.ok,false);
-  assert.equal(mixed.summary,"file_delete_partial");
-  assert.deepEqual(mixed.data,{deletedCount:1,results:[
-    {path:directory,status:"failed",error:"directory_not_empty"},{path:later,status:"deleted"},
-  ]});
-  assert.equal(await readFile(join(directory,"child.txt"),"utf8"),"fixture");
-  await assert.rejects(readFile(later),{code:"ENOENT"});
+  const origin=join(root,"source");
+  await writeFile(origin,"fixture");
+  for(let i=0;i<20001;i+=120)
+    await Promise.all(Array.from({length:Math.min(120,20001-i)},(_,offset)=>link(origin,join(directory,String(i+offset)))));
+  const worker=await createBatch([root]);
+  const operations=[{op:"delete",path:directory,recursive:true}];
+  const states=await worker.checkOperations(operations);
+  assert.equal((await worker.execute(operations,states))[0].status,"applied");
+  assert.equal(existsSync(directory),false);
+  assert.equal(await readFile(origin,"utf8"),"fixture");
 });
 
-test("native file search continues beyond the old 20,000-entry scan boundary", async t => {
-  const root=await mkdtemp(join(tmpdir(),"host-search-"));
-  t.after(()=>rm(root,{recursive:true,force:true}));
-  for(let start=0;start<20_008;start+=128)
-    await Promise.all(Array.from({length:Math.min(128,20_008-start)},(_,i)=>
-      writeFile(join(root,String(start+i).padStart(5,"0")+".txt"),"")));
-  const files=await createFiles([root]);
-  const search=(offset,limit)=>files.request("GET","/files/search",new URLSearchParams({path:root,offset,limit}));
-  const first=await search(19_995,10), last=await search(first.nextOffset,10);
-  assert.equal(first.nextOffset,20_005);
-  assert.equal(last.nextOffset,null);
-  assert.deepEqual([...first.items,...last.items].map(item=>item.name),
-    Array.from({length:13},(_,i)=>String(19_995+i).padStart(5,"0")+".txt"));
-  const list = await files.request("GET","/files/list",new URLSearchParams({path:root,offset:20_000,limit:20}));
-  assert.equal(list.items.length,8);
-  assert.equal(list.total,20_008);
-  assert.equal(list.nextOffset,null);
+test("Host Ops exposes two standard actions and consumes only sealed plans",async()=>{
+  const actions=new Map(), rows=new Map(), actor="agent:plugin:loom-bot";
+  let writes=0;
+  const ctx={dataDir:"test",config:{},kv:{get:key=>rows.get(key),set:(key,value)=>rows.set(key,structuredClone(value)),delete:key=>rows.delete(key)},
+    registerAction:value=>actions.set(value.id,value),registerRoute(){},onDispose(){}};
+  apply(ctx,()=>({
+    close(){},run:async()=>({ok:true,workspace:"default",reportFiles:["/workspace/plan-example.json"]}),
+    reports:async()=>JSON.stringify({operations:[{op:"delete",path:"/media/library/old"}]}),
+    trusted:async (_worker,input)=>{
+      if(input.states)writes++;
+      return {ok:true,stdout:JSON.stringify(input.states?{results:[{status:"applied"}]}:{states:[[{state:["1"],bytes:15}]]})};
+    },
+  }));
+  assert.deepEqual([...actions.keys()],["exec","apply"]);
+  assert.equal(actions.get("exec").risk,"write");
+  assert.equal(actions.get("apply").risk,"confirm");
+  const doAction=(id,input,{dry_run=false,who=actor}={})=>actions.get(id).handler({actor:who,input,dry_run},{signal:AbortSignal.timeout(500)});
+  assert.equal((await doAction("exec",{command:"printf tree"})).summary,"shell_disabled");
+  rows.set("settings",settingsFor({shellEnabled:true,directories:[{path:"/media/library"}]}));
+  const plans=(await doAction("exec",{command:"printf tree"})).data.planFiles;
+  const [sealed]=plans;
+  assert.match(sealed.approvalSummary,/15 B/);
+  assert.equal((await doAction("apply",{planFile:sealed.planFile},{who:"agent:other"})).summary,"invalid_plan_reference");
+  assert.equal((await doAction("apply",{planFile:sealed.planFile,summary:"different scope"})).summary,"plan_summary_mismatch");
+  const request={planFile:sealed.planFile,summary:sealed.approvalSummary};
+  assert.equal((await doAction("apply",request)).ok,true);
+  assert.equal((await doAction("apply",request)).summary,"plan_already_used");
+  assert.equal(writes,1);
+  const operations=[{op:"mkdir",path:"/media/library/new"}];
+  assert.equal((await doAction("apply",{operations})).summary,"sealed_plan_required");
+  assert.equal((await doAction("apply",{operations},{dry_run:true})).summary,"host_plan_prepared");
+  assert.equal(writes,1);
 });
-
-test("site totals include all paths and escaped text resumes at the byte boundary", async t=>{
-  const root=await mkdtemp(join(tmpdir(),"host-file-results-"));
-  t.after(()=>rm(root,{recursive:true,force:true}));
-  const actions=new Map();
-  apply({config:{directories:[{path:root}]},kv:new Map(),registerRoute(){},registerAction(action){actions.set(action.id,action);}});
-  const run=(id,input)=>actions.get(id).handler({input},{});
-  const usage=join(root,"usage");
-  await mkdir(usage);
-  for(let i=0;i<201;i+=32)await Promise.all(Array.from({length:Math.min(32,201-i)},(_,j)=>
-    writeFile(join(usage,"entry"+(i+j)),"x".repeat(4096))));
-  const disk=(await run("disk_usage",{path:usage,limit:200})).data;
-  assert.equal(disk.items.length,200);
-  assert.ok(disk.totalBytes>disk.items.reduce((sum,row)=>sum+row.bytes,0));
-  const report=await run("host_read",{command:"du -sh "+usage});
-  assert.equal(report.data.truncated,false);
-  assert.equal((await run("host_read",{command:"df -h "+usage})).ok,true);
-  const source=join(usage,"entry0");
-  await link(source,join(usage,"link0"));
-  const found=await run("host_read",{command:"find "+usage+" -type f -links +1"});
-  assert.deepEqual(found.data.output.trim().split("\n"),[source,join(usage,"link0")]);
-  const deep=join(root,"tree"), leaf=join(deep,...Array(66).fill("d"));
-  await mkdir(leaf,{recursive:true});
-  await writeFile(join(leaf,"temporary"),"fixture");
-  assert.equal((await run("delete",{path:deep,recursive:true})).ok,true);
-  const path=join(root,"escaped.txt"), text="\\".repeat(192 * 1024)+"补充𝄞";
-  await writeFile(path,text);
-  const first=await run("read_text",{path,limit:256*1024});
-  assert.ok(Buffer.byteLength(JSON.stringify(first))<256*1024);
-  assert.equal(first.data.truncated,true);
-  const next=await run("read_text",{path,offset:first.data.nextOffset,limit:256*1024});
-  assert.equal(first.data.text+next.data.text,text);
-});
-
-
-test("safe read pipelines and normal host maintenance work on local and SSH", async t => {
-  const base=await mkdtemp(join(tmpdir(),"host-commands-"));
-  t.after(()=>rm(base,{recursive:true,force:true}));
-  await writeFile(join(base,"ssh"),"#!/bin/sh\nfor command do :; done\nexec /bin/sh -c \"$command\"\n",{mode:0o700});
-  await writeFile(join(base,"ps"),"#!/bin/sh\nprintf 'PID COMMAND STAT\\n1 init S\\n2 worker R\\n3 server S\\n'\n",{mode:0o700});
-  const previous=process.env.PATH;process.env.PATH=base+":"+previous;t.after(()=>process.env.PATH=previous);
-  for(const command of ["rm -rf /","mkfs /dev/sda","dd of=/dev/sda","reboot","shutdown","chmod -R 777 /",
-    "cat /proc/1/environ","cat /run/agent.token","cat /tmp/runs.sqlite","hostname; id","ps | tee /tmp/state",
-    "uname -sr > file","ps | awk 'BEGIN {system(\"id\")}'","docker exec app sh","systemctl restart sshd"])
-    for(const risk of ["read","write"]) assert.throws(()=>planHostCommand(command,risk,{services:["sshd"]}),/unsupported/);
-  assert.deepEqual(planHostCommand("systemctl restart demo.service","write",{services:["demo.service"]}),[["systemctl","restart","demo.service"]]);
-  assert.throws(()=>planHostCommand("systemctl restart demo.service","write"),/unsupported/);
-  assert.deepEqual(planHostCommand("rm -- /media/clip","confirm"),[["@delete","/media/clip"]]);
-  assert.deepEqual(planHostCommand("rm -r -- '/media/clip one' '/media/clip two'","confirm"),
-    [["@delete","/media/clip one","recursive"],["@delete","/media/clip two","recursive"]]);
-  for (const risk of ["read","write"]) assert.throws(()=>planHostCommand("rm -- /media/clip /media/other",risk),/unsupported/);
-  for (const command of ["rm -- /media/clip | head","rm -- /media/clip relative","rm -- /media/clip; rm -- /media/other",
-    "rm -- "+Array.from({length:33},(_,i)=>"/d/"+i).join(" ")])
-    assert.throws(()=>planHostCommand(command,"confirm"),/unsupported/);
-  for(const commandMode of ["local","ssh"]){
-    const config={commandMode,sshTarget:"dev@host"};
-    const output=await executeHostCommand(planHostCommand("ps | grep -E 'PID|worker' | head -n 3","read"),config);
-    assert.equal(output.ok,true);assert.match(output.output,/PID/);assert.ok(output.output.trim().split("\n").length<=3);
-    const system=await executeHostCommand(planHostCommand("uname -sr","write"),config);
-    assert.equal(system.ok,true);assert.match(system.output,/Linux/);
-    const distro=await executeHostCommand(planHostCommand("cat /etc/os-release | head -n 2","read"),config);
-    assert.equal(distro.ok,true);assert.match(distro.output,/NAME=/);
-  }
-  assert.doesNotMatch(redactHostOutput("--password private\nBearer test-token\n-----BEGIN OPENSSH PRIVATE KEY-----\nsecret\n"),/private|test-token|secret/);
-});
-
-test("local and SSH host previews drain large output and keep the real exit status", async t => {
-  const base = await mkdtemp(join(tmpdir(), "host-preview-"));
-  t.after(() => rm(base, { recursive: true, force: true }));
-  await writeFile(join(base, "ssh"), '#!/bin/sh\nfor command do :; done\nexec /bin/sh -c "$command"\n', { mode: 0o700 });
-  const script = join(base, "emit.mjs");
-  await writeFile(script, String.raw`
-    process.stdout.write("loom_mcp_example-123\n");
-    process.stdout.write("x".repeat(256 * 1024));
-    process.exitCode = Number(process.argv[2]);
-  `);
-  for (const [name, exitCode] of [["dmesg", 0], ["uname", 7]]) {
-    await writeFile(join(base, name), `#!/bin/sh\nexec "${process.execPath}" "${script}" ${exitCode}\n`, { mode: 0o700 });
-  }
-  const previousPath = process.env.PATH;
-  process.env.PATH = base + ":" + previousPath;
-  t.after(() => { process.env.PATH = previousPath; });
-  for (const commandMode of ["local", "ssh"]) {
-    const settings = { commandMode, sshTarget: "dev@host" };
-    for (const [command, exitCode] of [["dmesg", 0], ["uname", 7]]) {
-      const result = await executeHostCommand(planHostCommand(command, "read"), settings);
-      assert.equal(result.ok, exitCode === 0);
-      assert.equal(result.exitCode, exitCode);
-      assert.equal(result.truncated, true);
-      assert.equal(Buffer.byteLength(result.output), 64 * 1024);
-      assert.ok(result.output.startsWith("[REDACTED]\n"));
-    }
-  }
-  const prefix = "x".repeat(64 * 1024 - 1);
-  assert.deepEqual(commandOutput({ ok: true, code: 0, stdout: prefix + "测" }),
-    { ok: true, exitCode: 0, output: prefix, truncated: true });
-});
-
-test("all three file backends share the configured roots and the ordinary confirmation contract", async t => {
-  const base=await mkdtemp(join(tmpdir(),"host-ops-"));
-  t.after(()=>rm(base,{recursive:true,force:true}));
-  const root=join(base,"media with spaces");await mkdir(root);
-  await writeFile(join(root,"item.txt"),"sample");
-  await writeFile(join(base,"ssh"),"#!/bin/sh\nfor command do :; done\nexport PATH=/usr/bin:/bin\ncommand -v node >/dev/null && exit 86\nexec /bin/sh -c \"$command\"\n",{mode:0o700});
-  const previous=process.env.PATH;process.env.PATH=base+":"+previous;t.after(()=>process.env.PATH=previous);
-  const actions=new Map(),routes=new Map(),stored=new Map(),calls=[];
-  apply({config:{},kv:stored,registerRoute(route){routes.set(route.method+route.path, route.handler);},
-    registerAction(action){actions.set(action.id,action);},
-    getService:id=>id==="host-agent"?{
-      capabilities:async()=>({files:true,fileRoots:[root],agentVersion:"2.4.0"}),
-      files(method,path,input){
-        calls.push({method,path,input});
-        return method==="GET" ? {path:input.path,inode:"128",kind:"file",size:42,items:[]} : {ok:true};
-      }}:null});
-  const route=(key,body)=>routes.get(key)({body});
-  const run=(key,input)=>actions.get(key).handler({input},{});
-  for(const key of ["move_overwrite","delete","host_destructive"]){
-    assert.equal(actions.get(key).risk,"confirm");assert.equal(actions.get(key).confirm_always,undefined);
-  }
-  assert.equal((await route("GET/settings")).body.fileMode,"local");
-  for(const fileMode of ["local","ssh","agent"]){
-    const config={fileMode,directories:[{path:root,label:"Files"}],sshTarget:"fixture"};
-    assert.equal((await route("PUT/settings",config)).body.fileMode,fileMode);
-    const result=await run("stat_path",{path:join(root,"item.txt")});
-    assert.equal(result.ok,true,result.summary);assert.match(result.data.inode,/^\d+$/);
-    assert.equal((await run("stat_path",{path:base})).summary,"file_path_forbidden");
-    assert.equal((await run("delete",{path:root})).summary,"file_root_protected");
-    if (fileMode === "agent") continue;
-    const directory=join(root,fileMode);
-    assert.equal((await run("host_exec",{command:'mkdir "'+directory+'"'})).ok,true);
-    const file=join(directory,".env"), linked=join(directory,"item 2"), moved=join(directory,"item 3");
-    const large="开始 words\n"+"a".repeat(140_000);
-    assert.equal((await run("write_text",{path:file,text:large})).ok,true);
-    assert.deepEqual((await run("read_text",{path:file,limit:4})).data,{text:"开",offset:0,nextOffset:3,truncated:true});
-    assert.equal((await run("hardlink",{from:file,to:linked})).ok,true);
-    assert.equal((await run("stat_path",{path:linked})).data.nlink,2);
-    assert.equal((await run("move",{from:linked,to:moved})).ok,true);
-    const ls=await run("host_read",{command:'ls -la "'+directory+'" | head -n 5'});
-    assert.equal(ls.ok,true,ls.summary);
-    assert.match(ls.data.output,/\.env[\s\S]*item 3/);
-    assert.equal((await run("search_files",{path:directory,suffix:".env"})).data.items.length,1);
-    assert.ok((await run("disk_usage",{path:directory})).data.items[0].bytes>0);
-    const du=await run("host_read",{command:'du -sh "'+directory+'"'});
-    assert.match(du.data.output,/KiB|MiB/);
-    await symlink(base,join(directory,"escape"));
-    assert.equal((await run("read_text",{path:join(directory,"escape","ssh")})).ok,false);
-    assert.equal((await run("delete",{path:directory,recursive:true})).ok,true);
-    if (fileMode === "ssh") {
-      const names=Array.from({length:246},(_,i)=>"搜索 "+i+" 'sample'.txt");
-      await Promise.all(names.map(name=>writeFile(join(root,name),"fixture")));
-      const input={path:root,keyword:"搜索",suffix:".TXT",minSize:4,limit:230};
-      const first=await run("search_files",input);
-      assert.equal(first.ok,true,first.summary);
-      assert.equal(first.data.items.length,230);
-      const next=await run("search_files",{...input,offset:first.data.nextOffset});
-      assert.equal(next.ok,true,next.summary);
-      assert.equal(next.data.nextOffset,null);
-      assert.deepEqual([...first.data.items,...next.data.items].map(item=>item.name).sort(),names.sort());
-    }
-  }
-  assert.ok(calls.length);
-  const result=await run("delete",{path:join(root,"item.txt")});
-  assert.match(result.summary,/item.txt.*42 bytes/);
-  assert.equal(calls.at(-1).input.expectedInode,"128");
-});
-
 test("Docker Manager uses the Unix socket in local mode and preserves configured Agent fallback", async t=>{
   const base=await mkdtemp(join(tmpdir(),"native-docker-"));
   t.after(()=>rm(base,{recursive:true,force:true}));

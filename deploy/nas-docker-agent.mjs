@@ -33,7 +33,6 @@ import {
 } from "./docker-agent/engine.mjs";
 import { safeLog, secretValues } from "./docker-agent/logs.mjs";
 import { createDiagnostics } from "./docker-agent/diagnostics.mjs";
-import { createFiles } from "./docker-agent/files.mjs";
 import { composeSources, inspectDetails, publishedPorts, within } from "./docker-agent/details.mjs";
 import { canChangeContainer, changeContainer, changeStack, groupStacks, management, stackSummaries } from "./docker-agent/management.mjs";
 
@@ -45,7 +44,7 @@ const runPattern = /^run_[a-f0-9-]{1,80}$/;
 const lockedName = /^(?:loom|nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
 const finished = new Set(["updated", "starting", "check_logs", "failed"]);
 const encode = encodeURIComponent;
-const agentVersion = "2.4.0";
+const agentVersion = "2.5.0";
 const identityPattern = /^[a-f0-9]{64}$/;
 
 async function defaultRun(binary, args, timeout, options = {}) {
@@ -102,8 +101,6 @@ export async function createDockerAgent({
   dockerHost,
   craneBin = "crane",
   composeRoots = [],
-  fileRoots = [],
-  fileDeniedPaths = [],
   defaultProxyUrl,
   defaultProtectedPatterns = ["mihomo", "clash"],
   selfLockContainers = [],
@@ -159,7 +156,6 @@ export async function createDockerAgent({
     wait,
     rollbackImages: () => new Set(Object.values(history).map(row => row.oldImageId).filter(Boolean)),
   });
-  const files = await createFiles(fileRoots, fileDeniedPaths);
   const diagnostics = createDiagnostics({ docker, stats: resources.stats, token, path: hostSnapshot, captureHost });
 
   async function mutate(callback) {
@@ -897,8 +893,6 @@ export async function createDockerAgent({
           agentVersion,
           management: true,
           hostDiagnostics: true,
-          files: files.fileRoots.length > 0,
-          fileRoots: files.fileRoots,
           defaultProxyUrl: defaultProxyUrl ?? "",
           proxyReachable: await canConnect(defaultProxyUrl),
           stateDirFreeMb: Math.floor((disk.bavail * disk.bsize) / 1048576),
@@ -967,22 +961,6 @@ export async function createDockerAgent({
         return result
           ? send(response, 200, result)
           : send(response, 404, { error: "run_not_found" });
-      }
-      if (/^\/v1\/files(?:\/|$)/.test(path)) {
-        const input = request.method === "GET" ? undefined : await parse(request, false, path.endsWith("/write") ? 1_580_000 : 100000);
-        const controller = new AbortController();
-        const close = () => controller.abort();
-        response.once?.("close", close);
-        try {
-          if (response.destroyed) return;
-          const signal = request.signal ? AbortSignal.any([request.signal, controller.signal]) : controller.signal;
-          const result = await files.request(request.method, path.slice(3), url.searchParams, input, signal);
-          if (!response.destroyed) send(response, 200, result);
-          return;
-        } catch (error) {
-          if (!controller.signal.aborted) throw error;
-          return;
-        } finally { response.removeListener?.("close", close); }
       }
       const result = await managementRequest(request, url);
       if (result !== undefined) return send(response, 200, result);

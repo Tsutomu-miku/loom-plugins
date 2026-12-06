@@ -41,7 +41,5 @@ const schedulerHost = await build({ ...shared, ...node,
   entryPoints: ["src/scheduler/host.mjs"], outfile: "plugins/scheduler/host.mjs" });
 await writeNotices("scheduler", [schedulerHost]);
 
-await build({ ...shared, ...node, entryPoints: ["deploy/docker-agent/files.mjs"],
-  outfile: "plugins/host-ops/generated-files.mjs" });
 await build({ ...shared, ...node, entryPoints: ["src/docker-manager/local.mjs"],
   outfile: "plugins/docker-manager/generated-local.mjs" });
