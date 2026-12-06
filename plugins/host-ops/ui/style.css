@@ -21,3 +21,8 @@
 .ho-actions { display: grid; gap: 8px; }
 .ho-actions p { margin: 0; color: var(--text-secondary); }
 .ho-actions code { color: var(--brand-fg); }
+.ho-intro { display: grid; gap: 10px; }
+.ho-intro .ho-status { margin: 0; color: var(--text-secondary); }
+.ho-intro .lm-actions { margin: 0; }
+.ho-advanced > summary { cursor: pointer; font-weight: 600; }
+.ho-actions p { margin-top: 4px; }
