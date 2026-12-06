@@ -2,22 +2,22 @@
 import { access, stat as stat2, constants as constants2 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
-import { delimiter, isAbsolute as isAbsolute4, join as join5 } from "node:path";
+import { delimiter, isAbsolute as isAbsolute3, join as join4 } from "node:path";
 
 // deploy/nas-docker-agent.mjs
 import { execFile } from "node:child_process";
-import { randomUUID as randomUUID2, timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import {
-  mkdir as mkdir2,
+  mkdir,
   readFile as readFile2,
-  realpath as realpath3,
-  rename as rename2,
+  realpath as realpath2,
+  rename,
   statfs,
   writeFile
 } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
-import { dirname as dirname2, isAbsolute as isAbsolute3, join as join3 } from "node:path";
+import { dirname, isAbsolute as isAbsolute2, join as join2 } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 
@@ -41,10 +41,10 @@ function canonicalTag(reference) {
   return tag;
 }
 var AgentError = class extends Error {
-  constructor(code, status2 = 422) {
+  constructor(code, status = 422) {
     super(code);
     this.code = code;
-    this.status = status2;
+    this.status = status;
   }
 };
 function registryError(error) {
@@ -239,10 +239,10 @@ function dockerEngine(socketPath2 = "/var/run/docker.sock") {
         });
         response.on("error", reject);
         response.on("end", () => {
-          const status2 = response.statusCode;
-          if (status2 < 300 || accepted.includes(status2)) {
+          const status = response.statusCode;
+          if (status < 300 || accepted.includes(status)) {
             try {
-              resolve(status2 === 404 ? null : text2 ? JSON.parse(text2) : null);
+              resolve(status === 404 ? null : text2 ? JSON.parse(text2) : null);
             } catch {
               reject(new AgentError("engine_invalid_response"));
             }
@@ -250,7 +250,7 @@ function dockerEngine(socketPath2 = "/var/run/docker.sock") {
             reject(
               new AgentError(
                 "engine_request_failed",
-                status2 === 409 ? 409 : 502
+                status === 409 ? 409 : 502
               )
             );
           }
@@ -457,12 +457,12 @@ function createDiagnostics({ docker, stats, token, path, captureHost: captureHos
     const anomalies = [];
     const ids = [...names.keys()].slice(0, 128);
     for (let offset = 0; offset < ids.length; offset += 24) {
-      const info2 = await docker(
+      const info = await docker(
         ["inspect", "--type", "container", "--format", stateFormat, ...ids.slice(offset, offset + 24)],
         5e3,
         { maxBuffer: 128 * 1024 }
       ).catch((error) => error.stdout ?? "");
-      for (const line of info2.split(/\r?\n/)) {
+      for (const line of info.split(/\r?\n/)) {
         const row = readState(line);
         if (!row || !names.has(row.id)) continue;
         const reasons = [];
@@ -553,510 +553,13 @@ function createDiagnostics({ docker, stats, token, path, captureHost: captureHos
   return { capture, disks, logs, resolveId };
 }
 
-// deploy/docker-agent/files.mjs
-import { constants as flags, existsSync, fstatSync, lstatSync, realpathSync } from "node:fs";
-import { link, lstat as lstat2, mkdir, open, opendir, readdir, realpath, rename, rmdir, unlink } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
-import { basename, dirname, isAbsolute, join as join2, relative, sep } from "node:path";
-var maxText = 256 * 1024;
-var status = {
-  ENOENT: ["file_not_found", 404],
-  EEXIST: ["file_exists", 409],
-  ENOTEMPTY: ["directory_not_empty", 409],
-  EXDEV: ["different_filesystem", 409],
-  EACCES: ["file_access_denied", 403],
-  EPERM: ["file_access_denied", 403],
-  ELOOP: ["symlink_not_allowed", 403],
-  ENOTDIR: ["not_a_directory", 422],
-  EISDIR: ["not_a_text_file", 422]
-};
-var folderFlags = flags.O_RDONLY | flags.O_DIRECTORY | flags.O_NOFOLLOW;
-var descriptorPaths = process.platform === "linux" && existsSync("/proc/self/fd");
-var physicalPaths = /* @__PURE__ */ new WeakMap();
-function fdPath(handle) {
-  if (descriptorPaths) return "/proc/self/fd/" + handle.fd;
-  const path = physicalPaths.get(handle);
-  const opened = fstatSync(handle.fd, { bigint: true });
-  const current = lstatSync(path, { bigint: true });
-  if (realpathSync(path) !== path || current.ino !== opened.ino || current.dev !== opened.dev)
-    fail("file_changed", 409);
-  return path;
-}
-async function openDirectory(path) {
-  const handle = await open(path, folderFlags);
-  if (!descriptorPaths) physicalPaths.set(handle, path);
-  return handle;
-}
-var within = (root, path) => path === root || path.startsWith(root + sep);
-var decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-function fail(code, httpStatus = 422) {
-  throw new AgentError(code, httpStatus);
-}
-function pathname(path) {
-  if (typeof path !== "string" || path.length > 4096 || !isAbsolute(path) || /[\u0000-\u001f\u007f\\]/.test(path) || path === "/" || path.split("/").some((part, i) => i > 0 && (!part || part === "." || part === "..")))
-    fail("invalid_path");
-  return path;
-}
-function integer(value, fallback, min, max) {
-  if (value === void 0 || value === null) return fallback;
-  if (typeof value !== "number" && !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > max) fail("invalid_number");
-  return Number(value);
-}
-var searchPageBytes = 240 * 1024;
-var searchSliceMs = 2500;
-function fileSearchPage(query) {
-  const offset = integer(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER);
-  const limit = integer(query.get("limit"), 50, 1, Number.MAX_SAFE_INTEGER);
-  const minSize = integer(query.get("minSize"), 0, 0, Number.MAX_SAFE_INTEGER);
-  const keyword = (query.get("keyword") ?? "").toLowerCase(), suffix = (query.get("suffix") ?? "").toLowerCase();
-  const kind = query.get("kind"), links = query.get("links");
-  if (keyword.length > 255 || suffix.length > 64 || kind && !["file", "dir", "symlink"].includes(kind) || links != null && !/^[+-]?\d{1,15}$/.test(links)) fail("invalid_filter");
-  const items = [];
-  let bytes = 0;
-  return {
-    offset,
-    limit,
-    needsMetadata: Boolean(minSize || kind || links),
-    matchesName(name2) {
-      const lower = name2.toLowerCase();
-      return lower.includes(keyword) && lower.endsWith(suffix);
-    },
-    get full() {
-      return items.length >= limit;
-    },
-    add(row) {
-      if (!row || row.size < minSize || kind && row.kind !== kind) return true;
-      if (links) {
-        const count2 = Math.abs(Number(links));
-        if (!(links[0] === "+" ? row.nlink > count2 : links[0] === "-" ? row.nlink < count2 : row.nlink === count2))
-          return true;
-      }
-      const size = Buffer.byteLength(JSON.stringify(row)) + 1;
-      if (items.length >= limit || bytes + size > searchPageBytes) return false;
-      bytes += size;
-      items.push(row);
-      return true;
-    },
-    result(position, more) {
-      return { items, scanned: Math.max(0, position - offset), truncated: more, nextOffset: more ? position : null };
-    }
-  };
-}
-function directoryPage(rows, offset, limit) {
-  const items = [];
-  let bytes = 0;
-  for (let index = offset; index < rows.length && items.length < limit; index++) {
-    bytes += Buffer.byteLength(JSON.stringify(rows[index])) + 1;
-    if (bytes > searchPageBytes) break;
-    items.push(rows[index]);
-  }
-  return {
-    items,
-    total: rows.length,
-    truncated: false,
-    nextOffset: offset + items.length < rows.length ? offset + items.length : null
-  };
-}
-function boundedText(text2, offset, truncated) {
-  const fits = (end) => Buffer.byteLength(JSON.stringify(text2.slice(0, end))) <= searchPageBytes;
-  if (!fits(text2.length)) {
-    let lo = 0, hi = text2.length;
-    while (lo < hi) {
-      const end = Math.ceil((lo + hi) / 2);
-      if (fits(end)) lo = end;
-      else hi = end - 1;
-    }
-    if (/[\uD800-\uDBFF]/.test(text2[lo - 1] ?? "")) lo--;
-    text2 = text2.slice(0, lo);
-    truncated = true;
-  }
-  return { text: text2, offset, nextOffset: offset + Buffer.byteLength(text2), truncated };
-}
-function boolean(value) {
-  if (value === void 0) return false;
-  if (typeof value !== "boolean") fail("invalid_request");
-  return value;
-}
-function info(stat3, path) {
-  return {
-    name: basename(path),
-    path,
-    kind: stat3.isDirectory() ? "dir" : stat3.isSymbolicLink() ? "symlink" : stat3.isFile() ? "file" : "other",
-    size: Number(stat3.size),
-    mtime: stat3.mtime.toISOString(),
-    inode: String(stat3.ino),
-    nlink: Number(stat3.nlink),
-    mode: (Number(stat3.mode) & 4095).toString(8).padStart(4, "0")
-  };
-}
-async function at(parent, name2) {
-  return lstat2(join2(fdPath(parent), name2), { bigint: true }).catch((error) => {
-    if (error.code !== "ENOENT") throw error;
-  });
-}
-function regular(stat3) {
-  if (!stat3?.isFile()) fail("not_a_text_file");
-}
-async function textChunk(path, limit, offset) {
-  const file = await open(path, flags.O_RDONLY | flags.O_NOFOLLOW | flags.O_NONBLOCK);
-  try {
-    const stat3 = await file.stat();
-    regular(stat3);
-    const buffer = Buffer.alloc(limit);
-    const { bytesRead } = await file.read(buffer, 0, limit, offset);
-    const truncated = offset + bytesRead < stat3.size;
-    let text2;
-    try {
-      text2 = decode.decode(buffer.subarray(0, bytesRead), { stream: truncated });
-    } catch {
-      fail("not_a_text_file");
-    } finally {
-      try {
-        decode.decode();
-      } catch {
-      }
-    }
-    if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text2)) fail("not_a_text_file");
-    return boundedText(text2, offset, truncated);
-  } finally {
-    await file.close();
-  }
-}
-async function createFiles(fileRoots, fileDeniedPaths = []) {
-  if (!Array.isArray(fileRoots) || fileRoots.length > 16 || !Array.isArray(fileDeniedPaths) || fileDeniedPaths.length > 100)
-    throw new Error("Invalid file roots");
-  const roots = await Promise.all([...new Set(fileRoots.map(pathname))].map(async (path) => ({ path, real: await realpath(path) })));
-  if (roots.some((root) => root.real === "/")) throw new Error("File root cannot be /");
-  if (roots.some((root, i) => roots.some((other, j) => i !== j && (within(root.path, other.path) || within(root.real, other.real)))))
-    throw new Error("File roots cannot overlap");
-  roots.sort((a, b) => b.path.length - a.path.length);
-  const denied = [...new Set((await Promise.all(fileDeniedPaths.map(async (value) => {
-    const path = pathname(value);
-    return [path, await realpath(path).catch((error) => {
-      if (error.code !== "ENOENT") throw error;
-      return path;
-    })];
-  }))).flat())];
-  const blocked = (path) => denied.some((item) => within(item, path));
-  const physical = (root, path) => join2(root.real, relative(root.path, path));
-  const protectedPath = (root, path) => blocked(path) || blocked(physical(root, path));
-  function locate(input) {
-    const path = pathname(input);
-    const root = roots.find((item) => within(item.path, path));
-    const parts = root && relative(root.path, path).split(sep).filter(Boolean);
-    if (!root || protectedPath(root, path)) fail("file_path_forbidden", 403);
-    return { root, path, parts };
-  }
-  async function withDir(root, parts, operation) {
-    let dir = await openDirectory(root.real);
-    try {
-      for (const part of parts) {
-        const next = await openDirectory(join2(fdPath(dir), part));
-        await dir.close();
-        dir = next;
-      }
-      return await operation(dir);
-    } finally {
-      await dir.close();
-    }
-  }
-  function withParent(input, operation) {
-    const { root, path, parts } = locate(input);
-    if (!parts.length) fail("file_root_protected", 403);
-    const name2 = parts.pop();
-    return withDir(root, parts, (parent) => operation(parent, name2, path, root));
-  }
-  function list(input, query, signal) {
-    const { root, path, parts } = locate(input);
-    const limit = integer(query.get("limit"), 100, 1, Number.MAX_SAFE_INTEGER);
-    const offset = integer(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER);
-    const sort = query.get("sort") ?? "name";
-    if (!["name", "size", "mtime"].includes(sort)) fail("invalid_sort");
-    return withDir(root, parts, async (dir) => {
-      const rows = [];
-      const handle = await opendir(fdPath(dir));
-      for await (const member of handle) {
-        signal?.throwIfAborted();
-        const child = join2(path, member.name);
-        if (protectedPath(root, child)) continue;
-        const stat4 = await at(dir, member.name);
-        if (stat4) rows.push(info(stat4, child));
-      }
-      rows.sort((a, b) => (sort === "size" ? b.size - a.size : sort === "mtime" ? b.mtime.localeCompare(a.mtime) : 0) || a.name.localeCompare(b.name, void 0, { numeric: true }));
-      return directoryPage(rows, offset, limit);
-    });
-  }
-  function stat3(input) {
-    const { root, path, parts } = locate(input);
-    if (!parts.length) return withDir(root, [], async (dir) => info(await dir.stat({ bigint: true }), path));
-    return withParent(path, async (dir, name2) => {
-      const value = await at(dir, name2);
-      if (!value) fail("file_not_found", 404);
-      return info(value, path);
-    });
-  }
-  async function traverse(root, parts, path, visit, signal) {
-    let scanned = 0;
-    async function walk(dir, folder) {
-      const handle = await opendir(fdPath(dir));
-      for await (const member of handle) {
-        signal?.throwIfAborted();
-        scanned++;
-        const child = join2(folder, member.name);
-        if (protectedPath(root, child)) continue;
-        const stat4 = await at(dir, member.name);
-        if (!stat4) continue;
-        visit(stat4, child);
-        if (!stat4.isDirectory()) continue;
-        const subdir = await openDirectory(join2(fdPath(dir), member.name)).catch((error) => {
-          if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
-        });
-        if (!subdir) continue;
-        try {
-          await walk(subdir, child);
-        } finally {
-          await subdir.close();
-        }
-      }
-    }
-    await withDir(root, parts, (dir) => walk(dir, path));
-    return scanned;
-  }
-  async function search(path, query, signal) {
-    const { root, path: base, parts } = locate(path);
-    const page = fileSearchPage(query);
-    let position = 0, deadline;
-    async function walk(dir, folder) {
-      const members = await readdir(fdPath(dir), { withFileTypes: true });
-      members.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-      for (const member of members) {
-        signal?.throwIfAborted();
-        const child = join2(folder, member.name);
-        if (protectedPath(root, child)) continue;
-        if (position >= page.offset) {
-          if (page.full || deadline !== void 0 && Date.now() >= deadline) return true;
-          deadline ??= Date.now() + searchSliceMs;
-          if (page.matchesName(member.name)) {
-            const stat4 = await at(dir, member.name);
-            if (stat4 && !page.add(info(stat4, child))) return true;
-          }
-        }
-        position++;
-        if (!member.isDirectory()) continue;
-        const subdir = await openDirectory(join2(fdPath(dir), member.name)).catch((error) => {
-          if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code)) throw error;
-        });
-        if (!subdir) continue;
-        try {
-          if (await walk(subdir, child)) return true;
-        } finally {
-          await subdir.close();
-        }
-      }
-      return false;
-    }
-    const more = await withDir(root, parts, (dir) => walk(dir, base));
-    return page.result(position, more);
-  }
-  async function diskUsage(path, query, signal) {
-    const { root, path: base, parts } = locate(path);
-    const limit = integer(query.get("limit"), 15, 1, 200);
-    const bins = /* @__PURE__ */ new Map(), seen = /* @__PURE__ */ new Set(), unique = /* @__PURE__ */ new Set();
-    let totalBytes = 0;
-    const scanned = await traverse(root, parts, base, (stat4, path2) => {
-      const head = join2(base, relative(base, path2).split(sep)[0]);
-      const inode = stat4.dev + ":" + stat4.ino;
-      const bytes = Number(stat4.blocks) * 512;
-      if (!unique.has(inode)) {
-        unique.add(inode);
-        totalBytes += bytes;
-      }
-      const key = head + ":" + inode;
-      if (seen.has(key)) return;
-      seen.add(key);
-      bins.set(head, (bins.get(head) ?? 0) + bytes);
-    }, signal);
-    return {
-      items: [...bins].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([path2, bytes]) => ({ path: path2, bytes })),
-      totalBytes,
-      scanned,
-      truncated: false
-    };
-  }
-  function makeDirectory(input) {
-    const recursive = boolean(input.recursive);
-    if (!recursive) return withParent(input.path, (parent, name2) => mkdir(join2(fdPath(parent), name2), { mode: 493 }));
-    const { root, parts } = locate(input.path);
-    return withDir(root, [], async (first) => {
-      let current = first;
-      try {
-        for (const part of parts) {
-          const next = join2(fdPath(current), part);
-          await mkdir(next, { mode: 493 }).catch((error) => {
-            if (error.code !== "EEXIST") throw error;
-          });
-          const opened = await openDirectory(next);
-          if (current !== first) await current.close();
-          current = opened;
-        }
-      } finally {
-        if (current !== first) await current.close();
-      }
-    });
-  }
-  function transfer(input, hardlink) {
-    const overwrite = boolean(input.overwrite);
-    if (input.from === input.to) fail("same_path");
-    return withParent(input.from, (sourceDir, from, fromPath, fromRoot) => withParent(input.to, async (targetDir, to, toPath, toRoot) => {
-      const source = join2(fdPath(sourceDir), from), target = join2(fdPath(targetDir), to);
-      const before = await at(sourceDir, from);
-      if (!before) fail("file_not_found", 404);
-      if (!before.isFile() && !before.isDirectory()) fail("symlink_not_allowed", 403);
-      if (before.isDirectory() && [fromPath, toPath, physical(fromRoot, fromPath), physical(toRoot, toPath)].some((path) => denied.some((item) => within(path, item))))
-        fail("file_path_forbidden", 403);
-      if (hardlink && !before.isFile()) fail("not_a_file");
-      if (before.dev !== (await targetDir.stat({ bigint: true })).dev) fail("different_filesystem", 409);
-      const existing = await at(targetDir, to);
-      if (existing && (!overwrite || hardlink)) fail("file_exists", 409);
-      if (existing?.isSymbolicLink()) fail("symlink_not_allowed", 403);
-      if (hardlink) return link(source, target);
-      if (overwrite) return rename(source, target);
-      if (before.isDirectory()) await mkdir(target, { mode: 448 });
-      else await link(source, target);
-      const claimed = await at(targetDir, to);
-      try {
-        if ((await at(sourceDir, from))?.ino !== before.ino || !before.isDirectory() && claimed?.ino !== before.ino) fail("file_changed", 409);
-        if (before.isDirectory()) await rename(source, target);
-        else await unlink(source);
-      } catch (error) {
-        if (claimed && (await at(targetDir, to))?.ino === claimed.ino)
-          await (before.isDirectory() ? rmdir(target) : unlink(target)).catch(() => {
-          });
-        throw error;
-      }
-    }));
-  }
-  function write(input) {
-    const { text: text2 } = input;
-    if (typeof text2 !== "string" || Buffer.byteLength(text2) > maxText || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(text2)) fail("invalid_text");
-    return withParent(input.path, async (parent, name2) => {
-      const current = await at(parent, name2);
-      const target = join2(fdPath(parent), name2);
-      if (current) {
-        regular(current);
-        await textChunk(target, maxText, 0);
-      }
-      const stage = join2(fdPath(parent), ".loom-write-" + randomUUID());
-      const file = await open(stage, "wx", current ? Number(current.mode) & 511 : 420);
-      try {
-        try {
-          await file.writeFile(text2);
-          await file.sync();
-        } finally {
-          await file.close();
-        }
-        if (current) {
-          if ((await at(parent, name2))?.ino !== current.ino) fail("file_changed", 409);
-          await rename(stage, target);
-        } else await link(stage, target);
-      } finally {
-        await unlink(stage).catch((error) => {
-          if (error.code !== "ENOENT") throw error;
-        });
-      }
-    });
-  }
-  function remove(input, signal) {
-    const recursive = boolean(input.recursive);
-    return withParent(input.path, async (parent, name2, path, root) => {
-      const value = await at(parent, name2);
-      if (!value) fail("file_not_found", 404);
-      const expected = input.expectedInode;
-      if (expected !== void 0 && String(value.ino) !== expected) fail("file_changed", 409);
-      const before = info(value, path);
-      async function check(dir, member, path2, deleting) {
-        signal?.throwIfAborted();
-        if (protectedPath(root, path2)) fail("file_path_forbidden", 403);
-        const target = join2(fdPath(dir), member);
-        const meta = await at(dir, member);
-        if (!meta) return;
-        if (meta.dev !== value.dev) fail("different_filesystem", 409);
-        if (!meta.isDirectory()) {
-          if (deleting) await unlink(target);
-          return;
-        }
-        if (recursive) {
-          const children = await openDirectory(target);
-          try {
-            const handle = await opendir(fdPath(children));
-            for await (const entry of handle) await check(children, entry.name, join2(path2, entry.name), deleting);
-          } finally {
-            await children.close();
-          }
-        }
-        if (deleting) await rmdir(target);
-      }
-      if (recursive) await check(parent, name2, path, false);
-      await check(parent, name2, path, true);
-      return { deleted: before };
-    });
-  }
-  async function request2(method, endpoint, query, input, signal) {
-    try {
-      if (!roots.length) fail("files_disabled", 404);
-      if (method === "GET") {
-        const path = query.get("path");
-        switch (endpoint) {
-          case "/files/list":
-            return await list(path, query, signal);
-          case "/files/stat":
-            return await stat3(path);
-          case "/files/search":
-            return await search(path, query, signal);
-          case "/files/du":
-            return await diskUsage(path, query, signal);
-          case "/files/read":
-            return await withParent(path, (dir, name2) => textChunk(
-              join2(fdPath(dir), name2),
-              integer(query.get("limit"), 64 * 1024, 4, maxText),
-              integer(query.get("offset"), 0, 0, Number.MAX_SAFE_INTEGER)
-            ));
-        }
-      }
-      if (method === "DELETE" && endpoint === "/files") return await remove(input, signal);
-      if (method !== "POST") fail("file_route_not_found", 404);
-      switch (endpoint) {
-        case "/files/mkdir":
-          await makeDirectory(input);
-          break;
-        case "/files/move":
-          await transfer(input, false);
-          break;
-        case "/files/hardlink":
-          await transfer(input, true);
-          break;
-        case "/files/write":
-          await write(input);
-          break;
-        default:
-          fail("file_route_not_found", 404);
-      }
-      return { ok: true };
-    } catch (error) {
-      if (status[error.code]) fail(...status[error.code]);
-      throw error;
-    }
-  }
-  return { request: request2, fileRoots: roots.map((item) => item.path) };
-}
-
 // deploy/docker-agent/details.mjs
 import { constants } from "node:fs";
-import { open as open2, realpath as realpath2 } from "node:fs/promises";
-import { isAbsolute as isAbsolute2, relative as relative2 } from "node:path";
-function within2(root, path) {
-  const rel = relative2(root, path);
-  return !rel || !isAbsolute2(rel) && rel !== ".." && !rel.startsWith("../");
+import { open, realpath } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
+function within(root, path) {
+  const rel = relative(root, path);
+  return !rel || !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../");
 }
 function publishedPorts(container) {
   const config = container.HostConfig?.PortBindings ?? {};
@@ -1082,9 +585,9 @@ function inspectDetails(container, state, token) {
     });
   };
   const environment = (config.Env ?? []).map((entry) => {
-    const at2 = entry.indexOf("=");
-    const key = at2 < 0 ? entry : entry.slice(0, at2);
-    const value = at2 < 0 ? "" : entry.slice(at2 + 1);
+    const at = entry.indexOf("=");
+    const key = at < 0 ? entry : entry.slice(0, at);
+    const value = at < 0 ? "" : entry.slice(at + 1);
     return { key: redact(key), value: sensitiveKey(key) ? "[REDACTED]" : redact(value) };
   });
   const health = config.Healthcheck;
@@ -1171,16 +674,16 @@ async function composeSources(files, roots, containers, token) {
   let remaining = 1024 * 1024;
   const result = [];
   for (const path of files) {
-    const actual = await realpath2(path).catch(() => "");
-    if (!actual || !roots.some((root) => within2(root, path) && within2(root, actual)))
+    const actual = await realpath(path).catch(() => "");
+    if (!actual || !roots.some((root) => within(root, path) && within(root, actual)))
       throw new AgentError("compose_path_forbidden", 403);
-    const file = await open2(actual, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
+    const file = await open(actual, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => {
       throw new AgentError("compose_unavailable", 404);
     });
     try {
       if (process.platform === "linux") {
-        const opened = await realpath2("/proc/self/fd/" + file.fd).catch(() => "");
-        if (!opened || !roots.some((root) => within2(root, opened)))
+        const opened = await realpath("/proc/self/fd/" + file.fd).catch(() => "");
+        if (!opened || !roots.some((root) => within(root, opened)))
           throw new AgentError("compose_path_forbidden", 403);
       }
       const stat3 = await file.stat();
@@ -1419,7 +922,7 @@ var runPattern = /^run_[a-f0-9-]{1,80}$/;
 var lockedName = /^(?:loom|nas-hub|nas-docker-agent|debian-runtime)(?:-|$)/i;
 var finished = /* @__PURE__ */ new Set(["updated", "starting", "check_logs", "failed"]);
 var encode3 = encodeURIComponent;
-var agentVersion = "2.4.0";
+var agentVersion = "2.5.0";
 var identityPattern = /^[a-f0-9]{64}$/;
 async function defaultRun(binary, args, timeout, options = {}) {
   const { both, ...rest } = options;
@@ -1431,9 +934,9 @@ async function defaultRun(binary, args, timeout, options = {}) {
   return both ? result.stdout + "\n" + result.stderr : result.stdout;
 }
 async function privateJson(path, data) {
-  const tmp = path + "." + randomUUID2();
+  const tmp = path + "." + randomUUID();
   await writeFile(tmp, JSON.stringify(data), { mode: 384, flag: "wx" });
-  await rename2(tmp, path);
+  await rename(tmp, path);
 }
 function containerStatus(row) {
   return {
@@ -1471,8 +974,6 @@ async function createDockerAgent({
   dockerHost,
   craneBin = "crane",
   composeRoots = [],
-  fileRoots = [],
-  fileDeniedPaths = [],
   defaultProxyUrl,
   defaultProtectedPatterns = ["mihomo", "clash"],
   selfLockContainers = [],
@@ -1484,19 +985,19 @@ async function createDockerAgent({
   hostSnapshot = "/run/nashub/diagnostics/snapshot.json",
   captureHost: captureHost2
 }) {
-  if (typeof token !== "string" || token.length < 32 || !isAbsolute3(stateDir ?? ""))
+  if (typeof token !== "string" || token.length < 32 || !isAbsolute2(stateDir ?? ""))
     throw new Error("Docker agent token and absolute state directory required");
-  if (!composeRoots.every((root) => isAbsolute3(root) && root !== "/"))
+  if (!composeRoots.every((root) => isAbsolute2(root) && root !== "/"))
     throw new Error("Compose roots must be absolute directories");
   if (defaultProxyUrl) defaultProxyUrl = proxyAddress(defaultProxyUrl);
   const auth = Buffer.from("Bearer " + token);
-  const historyFile = join3(stateDir, "history.json");
-  const tmpDir = join3(stateDir, "tmp");
-  const specDir = join3(stateDir, "standalone");
-  const jobsDir = join3(stateDir, "updates");
+  const historyFile = join2(stateDir, "history.json");
+  const tmpDir = join2(stateDir, "tmp");
+  const specDir = join2(stateDir, "standalone");
+  const jobsDir = join2(stateDir, "updates");
   await Promise.all(
     [tmpDir, specDir, jobsDir].map(
-      (path) => mkdir2(path, { recursive: true, mode: 448 })
+      (path) => mkdir(path, { recursive: true, mode: 448 })
     )
   );
   const history = JSON.parse(
@@ -1526,7 +1027,6 @@ async function createDockerAgent({
     wait,
     rollbackImages: () => new Set(Object.values(history).map((row) => row.oldImageId).filter(Boolean))
   });
-  const files = await createFiles(fileRoots, fileDeniedPaths);
   const diagnostics = createDiagnostics({ docker, stats: resources.stats, token, path: hostSnapshot, captureHost: captureHost2 });
   async function mutate(callback) {
     if (mutating) throw new AgentError("another_docker_change_running", 409);
@@ -1554,17 +1054,17 @@ async function createDockerAgent({
     const service = labels["com.docker.compose.service"];
     if (!name.test(stack ?? "") || !name.test(service ?? "") || labels["com.docker.compose.oneoff"]?.toLowerCase() === "true")
       return null;
-    const files2 = (labels["com.docker.compose.project.config_files"] ?? "").split(",").filter(Boolean);
-    if (!files2.length || files2.length > 16) return null;
-    const cwd = labels["com.docker.compose.project.working_dir"] || dirname2(files2[0]);
-    const cacheKey = JSON.stringify([stack, cwd, files2]);
+    const files = (labels["com.docker.compose.project.config_files"] ?? "").split(",").filter(Boolean);
+    if (!files.length || files.length > 16) return null;
+    const cwd = labels["com.docker.compose.project.working_dir"] || dirname(files[0]);
+    const cacheKey = JSON.stringify([stack, cwd, files]);
     if (!cache.has(cacheKey)) {
       const load = async () => {
-        for (const path of [cwd, ...files2]) {
-          if (!isAbsolute3(path) || !composeRoots.some((root) => within2(root, path)))
+        for (const path of [cwd, ...files]) {
+          if (!isAbsolute2(path) || !composeRoots.some((root) => within(root, path)))
             return null;
-          const actual = await realpath3(path);
-          if (!composeRoots.some((root) => within2(root, actual))) return null;
+          const actual = await realpath2(path);
+          if (!composeRoots.some((root) => within(root, actual))) return null;
         }
         const args = [
           "compose",
@@ -1572,7 +1072,7 @@ async function createDockerAgent({
           cwd,
           "-p",
           stack,
-          ...files2.flatMap((file) => ["-f", file])
+          ...files.flatMap((file) => ["-f", file])
         ];
         const definition2 = JSON.parse(
           await docker([...args, "config", "--format", "json"], 12e3)
@@ -1590,7 +1090,7 @@ async function createDockerAgent({
     return {
       stack,
       service,
-      files: files2,
+      files,
       args: definition.args,
       image: definition.services[service].image
     };
@@ -1728,24 +1228,24 @@ async function createDockerAgent({
     for (; ; ) {
       const container = await inspect(engine, id);
       if (!container) throw new AgentError("container_not_found", 404);
-      const status2 = containerStatus(container);
-      const failing = status2.oomKilled || ["exited", "dead", "restarting"].includes(status2.state) || status2.healthStatus === "unhealthy";
+      const status = containerStatus(container);
+      const failing = status.oomKilled || ["exited", "dead", "restarting"].includes(status.state) || status.healthStatus === "unhealthy";
       if (failing)
         return {
           phase: "check_logs",
-          containerState: status2,
+          containerState: status,
           logsTail: await readLogs(container, 100)
         };
-      if (status2.healthStatus === "healthy" && status2.state === "running")
-        return { phase: "updated", containerState: status2 };
-      deadline ??= Date.now() + (status2.healthStatus ? Math.min(
+      if (status.healthStatus === "healthy" && status.state === "running")
+        return { phase: "updated", containerState: status };
+      deadline ??= Date.now() + (status.healthStatus ? Math.min(
         (container.Config?.Healthcheck?.StartPeriod ?? 0) / 1e6 + 3e4,
         9e4
       ) : 1e4);
       if (Date.now() >= deadline)
         return {
-          phase: status2.state === "running" && !status2.healthStatus ? "updated" : "starting",
-          containerState: status2
+          phase: status.state === "running" && !status.healthStatus ? "updated" : "starting",
+          containerState: status
         };
       await wait(500);
     }
@@ -1797,7 +1297,7 @@ async function createDockerAgent({
     const stale = await inspect(engine, record.prevContainerName);
     if (stale && (stale.Id !== previous?.prevContainerId || stale.State?.Running))
       throw new AgentError("previous_container_name_occupied", 409);
-    await privateJson(join3(specDir, record.containerName + ".json"), spec);
+    await privateJson(join2(specDir, record.containerName + ".json"), spec);
     if (stale) await removeContainer(engine, stale.Id);
     await stopContainer(engine, original.Id);
     await renameContainer(engine, original.Id, record.prevContainerName);
@@ -1942,8 +1442,8 @@ async function createDockerAgent({
     await startContainer(engine, prev.Id);
     return observeRestored(prev.Id);
   }
-  function send(response, status2, body) {
-    response.writeHead(status2, {
+  function send(response, status, body) {
+    response.writeHead(status, {
       "Content-Type": "application/json",
       "Cache-Control": "no-store"
     });
@@ -2071,7 +1571,7 @@ async function createDockerAgent({
     if (!runPattern.test(runId)) throw new AgentError("invalid_run", 400);
     if (active.has(runId)) return active.get(runId);
     const job = JSON.parse(
-      await readFile2(join3(jobsDir, runId + ".json"), "utf8").catch((error) => {
+      await readFile2(join2(jobsDir, runId + ".json"), "utf8").catch((error) => {
         if (error.code === "ENOENT") return "null";
         throw error;
       })
@@ -2081,7 +1581,7 @@ async function createDockerAgent({
     return job;
   }
   async function startJob(input, operation, response) {
-    const runId = input.runId ?? "run_" + randomUUID2();
+    const runId = input.runId ?? "run_" + randomUUID();
     if (!runPattern.test(runId)) throw new AgentError("invalid_run", 400);
     if (mutating) throw new AgentError("another_docker_change_running", 409);
     mutating = true;
@@ -2098,7 +1598,7 @@ async function createDockerAgent({
       let job = { id: runId, targetKey: row.public.targetKey, operation };
       const phase = async (step, fields = {}) => {
         job = { ...job, ...fields, phase: step };
-        await privateJson(join3(jobsDir, runId + ".json"), job);
+        await privateJson(join2(jobsDir, runId + ".json"), job);
         active.set(runId, job);
       };
       await phase(operation === "rollback" ? "tagging" : "pulling");
@@ -2155,8 +1655,6 @@ async function createDockerAgent({
           agentVersion,
           management: true,
           hostDiagnostics: true,
-          files: files.fileRoots.length > 0,
-          fileRoots: files.fileRoots,
           defaultProxyUrl: defaultProxyUrl ?? "",
           proxyReachable: await canConnect(defaultProxyUrl),
           stateDirFreeMb: Math.floor(disk.bavail * disk.bsize / 1048576),
@@ -2216,24 +1714,6 @@ async function createDockerAgent({
         const result2 = await readJob(job[1]);
         return result2 ? send(response, 200, result2) : send(response, 404, { error: "run_not_found" });
       }
-      if (/^\/v1\/files(?:\/|$)/.test(path)) {
-        const input = request2.method === "GET" ? void 0 : await parse(request2, false, path.endsWith("/write") ? 158e4 : 1e5);
-        const controller = new AbortController();
-        const close = () => controller.abort();
-        response.once?.("close", close);
-        try {
-          if (response.destroyed) return;
-          const signal = request2.signal ? AbortSignal.any([request2.signal, controller.signal]) : controller.signal;
-          const result2 = await files.request(request2.method, path.slice(3), url.searchParams, input, signal);
-          if (!response.destroyed) send(response, 200, result2);
-          return;
-        } catch (error) {
-          if (!controller.signal.aborted) throw error;
-          return;
-        } finally {
-          response.removeListener?.("close", close);
-        }
-      }
       const result = await managementRequest(request2, url);
       if (result !== void 0) return send(response, 200, result);
       send(response, 404, { error: "route_not_found" });
@@ -2268,8 +1748,8 @@ if (import.meta.main) {
 
 // deploy/docker-agent/host-probe.mjs
 import { execFile as execFile2 } from "node:child_process";
-import { open as open3, readFile as readFile3, readdir as readdir2, rename as rename3, stat, writeFile as writeFile2 } from "node:fs/promises";
-import { basename as basename2, dirname as dirname3, join as join4 } from "node:path";
+import { open as open2, readFile as readFile3, readdir, rename as rename2, stat, writeFile as writeFile2 } from "node:fs/promises";
+import { basename, dirname as dirname2, join as join3 } from "node:path";
 import { setTimeout as delay2 } from "node:timers/promises";
 import { promisify as promisify2 } from "node:util";
 import { pathToFileURL } from "node:url";
@@ -2277,7 +1757,7 @@ var exec2 = promisify2(execFile2);
 var diskName = /^(?:sd[a-z]+|nvme\d+n\d+|mmcblk\d+|hd[a-z]+)$/;
 var arrayName = /^md\d+$/;
 var text = async (path) => readFile3(path, "utf8").catch(() => "");
-var entries = async (path) => readdir2(path).catch(() => []);
+var entries = async (path) => readdir(path).catch(() => []);
 var metric = (value) => {
   const number3 = Number(value.trim());
   return value.trim() && Number.isFinite(number3) ? number3 : null;
@@ -2309,16 +1789,16 @@ function processContainer(cgroup) {
 }
 function commandSummary(raw) {
   const [program, ...args] = raw.split("\0");
-  if (!program || !/^[a-z0-9_.+-]+$/i.test(basename2(program))) return null;
-  const flags2 = args.flatMap((arg) => /^--[a-z][a-z0-9-]{0,24}$/i.test(arg) && !/token|secret|password|passwd|cookie|credential|auth|private|key|login/i.test(arg) ? [arg] : []);
-  return safeLog([basename2(program), ...flags2].join(" "), []).slice(0, 120);
+  if (!program || !/^[a-z0-9_.+-]+$/i.test(basename(program))) return null;
+  const flags = args.flatMap((arg) => /^--[a-z][a-z0-9-]{0,24}$/i.test(arg) && !/token|secret|password|passwd|cookie|credential|auth|private|key|login/i.test(arg) ? [arg] : []);
+  return safeLog([basename(program), ...flags].join(" "), []).slice(0, 120);
 }
 async function processMetadata(proc, item) {
-  const base = join4(proc, String(item.pid));
-  const cgroup = await text(join4(base, "cgroup"));
+  const base = join3(proc, String(item.pid));
+  const cgroup = await text(join3(base, "cgroup"));
   let cmdSummary = null;
   try {
-    const file = await open3(join4(base, "cmdline"), "r");
+    const file = await open2(join3(base, "cmdline"), "r");
     try {
       const buffer = Buffer.alloc(2048);
       const { bytesRead } = await file.read(buffer);
@@ -2328,17 +1808,17 @@ async function processMetadata(proc, item) {
     }
   } catch {
   }
-  if (processStat(await text(join4(base, "stat")))?.start !== item.start)
+  if (processStat(await text(join3(base, "stat")))?.start !== item.start)
     return { containerId: null, cmdSummary: null };
   return { containerId: processContainer(cgroup), cmdSummary };
 }
 async function captureProcesses(proc) {
-  const cpu = (await text(join4(proc, "stat"))).split("\n", 1)[0].trim().split(/\s+/);
+  const cpu = (await text(join3(proc, "stat"))).split("\n", 1)[0].trim().split(/\s+/);
   const ticks = cpu[0] === "cpu" ? cpu.slice(1, 9).reduce((sum, part) => sum + Number(part), 0) : 0;
   const tasks = [];
   for (const entry of await entries(proc)) {
     if (!/^[1-9]\d{0,9}$/.test(entry)) continue;
-    const item = processStat(await text(join4(proc, entry, "stat")));
+    const item = processStat(await text(join3(proc, entry, "stat")));
     if (item) tasks.push(item);
   }
   return { ticks, tasks };
@@ -2353,8 +1833,8 @@ async function topProcesses(proc, wait) {
   for (const item of second.tasks) {
     const before = previous.get(item.pid);
     const cpuPct = before?.start === item.start && total > 0 ? Math.round(Math.max(0, Math.min(100, 100 * (item.ticks - before.ticks) / total)) * 10) / 10 : null;
-    const status2 = await text(join4(proc, String(item.pid), "status"));
-    const rss = /^VmRSS:\s*(\d+)\s*kB/m.exec(status2);
+    const status = await text(join3(proc, String(item.pid), "status"));
+    const rss = /^VmRSS:\s*(\d+)\s*kB/m.exec(status);
     ranked.push({ pid: item.pid, name: item.name, start: item.start, state: item.state, cpuPct, memBytes: rss ? Number(rss[1]) * 1024 : 0 });
   }
   const cpu = [...ranked].sort((a, b) => (b.cpuPct ?? 0) - (a.cpuPct ?? 0) || b.memBytes - a.memBytes);
@@ -2393,11 +1873,11 @@ function kernelSummary(output) {
   }).filter(Boolean).slice(-10).reverse();
 }
 async function diskHealth(name2, sys, command) {
-  const base = join4(sys, "block", name2, "device", "hwmon");
+  const base = join3(sys, "block", name2, "device", "hwmon");
   let temperatureC = null, smart = null;
   for (const driver of await entries(base)) {
     if (!/^hwmon\d+$/.test(driver)) continue;
-    temperatureC = temperature(await text(join4(base, driver, "temp1_input")));
+    temperatureC = temperature(await text(join3(base, driver, "temp1_input")));
     if (temperatureC !== null) break;
   }
   const device = "/dev/" + name2;
@@ -2418,17 +1898,17 @@ async function captureHost({
   wait = delay2,
   command = async (file, args) => exec2(file, args, { timeout: 1500, maxBuffer: 512 * 1024 }).then((result) => result.stdout).catch((error) => error.stdout ?? "")
 } = {}) {
-  const sensors = join4(sys, "class", "hwmon");
+  const sensors = join3(sys, "class", "hwmon");
   const fans = [];
-  for (const driver of await entries(sensors)) for (const file of await entries(join4(sensors, driver))) {
+  for (const driver of await entries(sensors)) for (const file of await entries(join3(sensors, driver))) {
     if (!/^hwmon\d+$/.test(driver) || !/^fan\d+_input$/.test(file)) continue;
-    const rpm = metric(await text(join4(sensors, driver, file)));
+    const rpm = metric(await text(join3(sensors, driver, file)));
     if (rpm !== null && rpm >= 0) fans.push({ name: driver + "/" + file.replace("_input", ""), rpm });
   }
   const [top, disks, mdstat, kernel] = await Promise.all([
     topProcesses(proc, wait),
-    entries(join4(sys, "block")).then((list) => Promise.all(list.filter((name2) => diskName.test(name2)).slice(0, 24).map((name2) => diskHealth(name2, sys, command)))),
-    text(join4(proc, "mdstat")),
+    entries(join3(sys, "block")).then((list) => Promise.all(list.filter((name2) => diskName.test(name2)).slice(0, 24).map((name2) => diskHealth(name2, sys, command)))),
+    text(join3(proc, "mdstat")),
     command("dmesg", [])
   ]);
   return {
@@ -2442,12 +1922,12 @@ async function captureHost({
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const path = process.argv[2];
-  if (!path || dirname3(path) === ".") throw new Error("A snapshot path is required");
+  if (!path || dirname2(path) === ".") throw new Error("A snapshot path is required");
   const stage = path + ".next";
   do {
     const snapshot2 = await captureHost();
     await writeFile2(stage, JSON.stringify(snapshot2), { mode: 420 });
-    await rename3(stage, path);
+    await rename2(stage, path);
     if (process.argv[3] !== "--watch") break;
     await delay2(15e3);
   } while (true);
@@ -2457,11 +1937,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 function socketPath(value = "", env = process.env.DOCKER_HOST) {
   const input = value || env || "/var/run/docker.sock";
   const path = input.startsWith("unix://") ? input.slice(7) : input;
-  if (!isAbsolute4(path) || /[\u0000-\u001f\u007f]/.test(path)) throw new Error("invalid_docker_socket");
+  if (!isAbsolute3(path) || /[\u0000-\u001f\u007f]/.test(path)) throw new Error("invalid_docker_socket");
   return path;
 }
 async function find(bin) {
-  const paths = isAbsolute4(bin) ? [bin] : (process.env.PATH ?? "").split(delimiter).filter(isAbsolute4).map((path) => join5(path, bin));
+  const paths = isAbsolute3(bin) ? [bin] : (process.env.PATH ?? "").split(delimiter).filter(isAbsolute3).map((path) => join4(path, bin));
   for (const path of paths) {
     try {
       await access(path, constants2.X_OK);
@@ -2482,7 +1962,7 @@ async function localDocker(config, dataDir, { engine: injected, run, capture = c
     throw new Error("docker_socket_unavailable");
   }
   const token = randomBytes(32).toString("hex");
-  const roots = config.compose_roots?.length ? config.compose_roots : [homedir()].filter((root) => isAbsolute4(root) && root !== "/");
+  const roots = config.compose_roots?.length ? config.compose_roots : [homedir()].filter((root) => isAbsolute3(root) && root !== "/");
   const app = await createDockerAgent({
     token,
     dockerBin,
@@ -2490,7 +1970,7 @@ async function localDocker(config, dataDir, { engine: injected, run, capture = c
     engine,
     run,
     composeRoots: roots,
-    stateDir: join5(dataDir, "native-docker", createHash("sha256").update(socket).digest("hex").slice(0, 16)),
+    stateDir: join4(dataDir, "native-docker", createHash("sha256").update(socket).digest("hex").slice(0, 16)),
     hostSnapshot: null,
     captureHost: capture,
     selfLockContainers: config.self_lock_containers ?? []
@@ -2511,8 +1991,8 @@ async function localDocker(config, dataDir, { engine: injected, run, capture = c
         }
       };
       const response = {
-        writeHead(status2) {
-          code = status2;
+        writeHead(status) {
+          code = status;
         },
         end(json) {
           try {

@@ -1,27 +1,28 @@
 # Host operations
 
-For load and heat, start with `docker-manager.host_diagnostics`. Use process
-CPU, container names, and redacted command summaries to narrow the diagnosis.
-For logs use `docker-manager.container_logs` or the supported `host_read` commands.
+Use `host-ops.exec` for host directory analysis. Run a complete Shell pipeline in
+one call, including filters, grouping, and optional content hashes. The selected
+directories are read-only. The working directory `/workspace` is writable and
+persists across calls for the same caller and workspace name.
 
-Use `host-ops.list_dir` or `stat_path` first. Compare inode and link counts
-before moving hard-linked files. Use `move_overwrite` for replacement and
-`delete` for direct deletion. Both require standard confirmation. Report
-the actual path, size, and inode before asking to delete a file.
+- Use a distinct workspace name per task and reuse it for follow-up questions.
+  Save the full scan in `/workspace/report-*.txt`, `*.jsonl`, or `*.sqlite`. Return
+  counts and a small representative preview. Read the report for follow-up
+  answers. Rescan when the operator asks for a fresh view.
+- For duplicate candidates, group by size, exclude repeated device/inode pairs,
+  and hash only the remaining candidates when exact matches are requested.
+- For actual filesystem changes, write `/workspace/plan-*.json` in the Shell
+  workspace. It contains `{"summary":"…","operations":[…]}`. Supported operations
+  are `mkdir`, `move`, `hardlink`, `write`, and `delete`. For `move` and
+  `hardlink`, use `from` and `to`. Use `path` for the other operations, `text`
+  for `write`, and include `recursive: true` or `overwrite: true` only as needed.
+- Pass the sealed `planFile` returned by `host-ops.exec` to `host-ops.apply`
+  with the returned `approvalSummary`. Alternatively, use the same action with
+  `operations` in dry-run mode to prepare and seal the plan. Request approval
+  once for the whole batch. If a target changes, prepare a new plan for the
+  affected entries. Delete removes files from the allowed directory directly.
 
-`host_read` accepts approved command pipelines such as `ps | head -n 5`,
-`docker ps | grep -F app`, and `cat /proc/mdstat`. Use `read_text` for
-arbitrary text inside configured roots. For `host_exec`, use diagnostic
-commands, `sync`, or `systemctl start|restart|reload` for an administrator-approved
-service. Use `host_destructive` with `rm -- '/absolute/path one' '/absolute/path two'`
-to request one confirmation for a batch within the configured roots. Use
-`rm -r --` when recursive deletion is intentional. Give exact paths and
-review each result before retrying a partial batch.
-Choose the node where the plugin is installed for local access to that host.
-SSH file operations use the remote shell and system filesystem tools, including stat and base64.
-
-`search_files` supports larger pages and continued searches. Keep the directory
-and filters unchanged, pass back the previous `nextOffset` as `offset`, and
-continue until `nextOffset` is `null`, even if a page contains no matches.
-`limit` is the desired page size. Search offsets refer to the directory traversal
-and should be used against a stable tree.
+Use the existing Docker Manager actions for container operations and host
+diagnostics. An administrator enables and configures the Docker executor and
+its allowed mounts in the Host Operations page. The image must be preinstalled
+and provide Node.js, Bash, GNU coreutils, findutils, and awk.

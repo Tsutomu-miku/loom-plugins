@@ -129,7 +129,7 @@ async function agentFixture(t) {
 test("Docker management keeps bearer auth, hard locks and protection in the agent", async t => {
   const { api, changes } = await agentFixture(t);
   assert.equal((await api("/containers/stats", "GET", undefined, false)).status, 401);
-  assert.equal((await api("/capabilities")).json.agentVersion, "2.4.0");
+  assert.equal((await api("/capabilities")).json.agentVersion, "2.5.0");
   assert.equal((await api("/containers/standalone:anonymous-self/restart", "POST")).json.error, "host_self_lock");
   assert.equal((await api("/containers/standalone:mihomo/stop", "POST")).json.error, "service_protected");
   assert.equal((await api("/stacks/core/restart", "POST")).json.error, "host_self_lock");

@@ -58,23 +58,6 @@ function cleanSettings(value) {
 export function apply(ctx) {
   const connection = createConnection(ctx);
   const { agent } = connection;
-  const fileRoutes = {
-    GET: new Set(["list", "stat", "search", "du", "read"]),
-    POST: new Set(["mkdir", "move", "hardlink", "write"]),
-    DELETE: new Set([""]),
-  };
-  const access = {
-    capabilities: signal => agent("/capabilities", { signal }),
-    files: (method, operation, input, signal) => {
-      if (!Object.hasOwn(fileRoutes, method) || !fileRoutes[method].has(operation)) throw new RemoteError("unsupported_file_operation", 422);
-      const path = "/files" + (operation ? "/" + operation : "");
-      const timeout = 115000;
-      return method === "GET" ? agent(path + "?" + new URLSearchParams(input), { signal, timeout })
-        : agent(path, { method, body: input, signal, timeout });
-    },
-  };
-  ctx.provideService?.("host-agent", access);
-  ctx.provideService?.("nas-agent", access);
   async function preferences(rows, capabilities, persist = true) {
     const saved = ctx.kv.get("settings");
     if (saved) return saved;

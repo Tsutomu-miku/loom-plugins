@@ -2,7 +2,7 @@ api_version: hub-plugin/v1
 id: host-ops
 name: 主机运维
 version: 1.0.0
-description: 管理开放目录并检查本机、节点或远程主机。
+description: 在隔离工作区运行 Shell，并批量确认宿主目录变更。
 tags: [ops, host]
 host: { entry: host.mjs }
 skills: [skills/host-ops.md]
