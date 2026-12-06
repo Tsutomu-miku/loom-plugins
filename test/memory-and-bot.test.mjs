@@ -108,7 +108,6 @@ test("Bot persists native continuity and memory, switches engine, and serializes
   };
   const engines = ["codex", "any-engine"].map(id => ({ id, supportsMcp: true, status: "ready" }));
   f.ctx.engines = { list: () => engines, get: id => engines.find(engine => engine.id === id), listModels: async () => [{ id: "dynamic/model" }], async run(engine, request) {
-    if (request.prompt.startsWith("Extract only")) return { ok: true, text: "- 以后使用简洁格式" };
     invocations.push({ ...request, engine });
     const tools = request.prompt.includes("approval-probe") ? [
       { action: "ops.confirm", status: "pending_approval", runId: "run_00000000-0000-4000-8000-000000000001" },
@@ -136,7 +135,9 @@ test("Bot persists native continuity and memory, switches engine, and serializes
   assert.equal(revoked, 4);
   assert.match((await f.action("send_message", { sessionId: id, text: "/tools" })).data.reply.content, /read_core/);
   await f.action("send_message", { sessionId: id, text: "/new" });
-  assert.equal((await f.services.get("memory").search("简洁格式"))[0].kind, "daily");
+  assert.equal(invocations.length, 3);
+  assert.equal((await f.services.get("memory").search("简洁格式")).length, 0);
+  assert.ok(f.services.get("bot-history").listRecentSince(0).messages.some(message => message.content === "以后使用简洁格式"));
   assert.equal((await f.action("send_message", { text: "blocked" }, "agent:plugin:loom-bot")).ok, false);
   assert.equal(revoked, 5);
 

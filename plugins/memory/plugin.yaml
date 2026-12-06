@@ -1,8 +1,8 @@
 api_version: hub-plugin/v1
 id: memory
 name: 长期记忆
-version: 0.2.0
-description: 查看、编辑和检索供 Loom 插件共享的长期记忆。
+version: 0.3.0
+description: 维护个人 Wiki、跨层检索与回滚记忆变更。
 tags: [ai, memory]
 provides: [memory]
 host: { entry: ./host.mjs }

@@ -1,12 +1,40 @@
 .lm-memory-actions { margin-top: 8px; }
 .lm-memory-tags { margin-block: 6px; }
 .lm-memory-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-[data-document] textarea { font-family: var(--font-mono); }
 .lm-memory-search .lm-input { width: auto; flex: 1 1 140px; }
 .lm-memory-search .lm-input[name='q'] { flex: 2 1 250px; }
 .lm-memory-page { container: memory / inline-size; }
-.lm-memory-core > [data-add] { grid-column: 1 / -1; }
-@container memory (min-width: 1480px) {
-  .lm-memory-core { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(300px, .7fr); align-items: start; }
-  .lm-memory-core > [data-add] { grid-column: auto; }
+
+.lm-memory-page .lm-tabs { flex-wrap: wrap; }
+.lm-wiki-layout { display: grid; grid-template-columns: minmax(220px, 275px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.lm-wiki-directory, .lm-wiki-detail { min-width: 0; }
+.lm-wiki-directory .lm-card-head { flex-wrap: wrap; }
+.lm-wiki-directory .lm-field { margin-block: 12px; }
+.lm-wiki-group { display: grid; gap: 3px; margin-top: 14px; }
+.lm-wiki-group h3, .lm-wiki-group summary { margin-block: 0 5px; color: var(--lm-muted, var(--muted-foreground)); font-size: .82rem; }
+.lm-wiki-page { background: transparent; color: inherit; font: inherit; text-align: left; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; overflow-wrap: anywhere; }
+.lm-wiki-page:hover, .lm-wiki-page[aria-current="page"] { background: var(--lm-hover, var(--accent)); }
+.lm-wiki-page[aria-current="page"] { font-weight: 650; }
+.lm-wiki-link { background: none; border: 0; padding: 0; color: var(--lm-brand, var(--primary)); text-decoration: underline; text-underline-offset: 2px; font: inherit; }
+.lm-wiki-doc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.lm-wiki-doc-head h2 { margin-block: 2px 0; font-size: 1.16rem; font-weight: 650; }
+.lm-wiki-tags { margin-top: 8px; flex-wrap: wrap; }
+.lm-wiki-summary { margin: 12px 0; }
+.lm-wiki-body { padding-top: 14px; overflow-wrap: anywhere; line-height: 1.65; }
+.lm-wiki-body :is(h2, h3, h4, h5) { font-weight: 650; margin: .8rem 0 .3rem; }
+.lm-wiki-body h2 { font-size: 1.05rem; }
+.lm-wiki-body :is(p, blockquote) { margin: 0 0 .65rem; }
+.lm-wiki-body ul { list-style: disc; padding-inline-start: 1.5rem; margin: 0 0 .65rem; }
+.lm-wiki-body blockquote { border-inline-start: 2px solid var(--lm-border, var(--border)); padding-inline-start: 10px; }
+.lm-wiki-backlinks { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--lm-border, var(--border)); }
+.lm-wiki-backlinks h3 { margin: 0 0 8px; }
+.lm-wiki-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.lm-wiki-source { font-family: var(--font-mono); resize: vertical; }
+.lm-wiki-revision { border-top: 1px solid var(--lm-border, var(--border)); padding-block: 12px; margin-block: 8px; overflow-wrap: anywhere; }
+.lm-wiki-revision details { margin-block: 8px 0; }
+.lm-wiki-revision pre, .lm-wiki-body pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--lm-hover, var(--accent)); border-radius: 6px; }
+.lm-wiki-organize { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.lm-wiki-organize form { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--lm-border, var(--border)); }
+@container memory (max-width: 690px) {
+  .lm-wiki-layout, .lm-wiki-organize, .lm-wiki-fields { grid-template-columns: minmax(0, 1fr); }
 }
