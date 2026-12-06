@@ -12,7 +12,7 @@ const redact = value => String(value ?? "")
   .replace(/\b(?:bearer|basic)\s+[^\s,;]+/gi, "[REDACTED]")
   .replace(/\b[\w.-]*(?:token|password|passwd|secret|cookie|api[-_]?key|credential|authorization|run-key)[\w.-]*\b\s*(?:[:=]\s*|\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/gi, "[REDACTED]")
   .replace(/\b[a-z][\w+.-]*:\/\/[^\s/@]+@/gi, "[REDACTED]@")
-  .replace(/\b(?:gh[pousr]_[\w]+|github_pat_[\w]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|[a-f0-9]{32,})\b/gi, "[REDACTED]")
+  .replace(/\b(?:loom_mcp_[\w-]+|gh[pousr]_[\w]+|github_pat_[\w]+|eyJ[\w-]+\.[\w-]+\.[\w-]+|[a-f0-9]{32,})\b/gi, "[REDACTED]")
   .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
 
 export const redactHostOutput = redact;
@@ -159,20 +159,24 @@ export function planHostCommand(input, risk, config = {}) {
   return stages.map((stage,index)=>readStage(stage,index>0,docker));
 }
 
-export function startProcess(file,args,{signal,stdin,cap=128*1024,piped=false}={}) {
+export function startProcess(file,args,{signal,stdin,cap=128*1024,piped=false,preview=false}={}) {
   const child=spawn(file,args,{signal,stdio:["pipe","pipe","pipe"]});
   let size=0, clipped=false, problem, output=[], errors=[];
   const capture=chunks=>data=>{
     const remaining=cap-size;
     if (remaining>0) { const part=data.subarray(0,remaining); chunks.push(part); size+=part.length; }
-    if (data.length>remaining) { clipped=true; child.kill(); }
+    if (data.length>remaining && !clipped) {
+      clipped=true;
+      // Structured SSH responses require a complete record. Command previews keep draining.
+      if (!preview) child.kill();
+    }
   };
   if(!piped)child.stdout.on("data",capture(output));
   child.stderr.on("data",capture(errors));
   child.stdin.on("error",()=>{});
   child.on("error",error=>{problem=error;});
   const result=new Promise(resolve=>child.on("close",code=>resolve({
-    ok:code===0&&!problem&&!clipped, stdout:Buffer.concat(output).toString("utf8"),
+    ok:code===0&&!problem&&(preview||!clipped), stdout:Buffer.concat(output).toString("utf8"),
     stderr:Buffer.concat(errors).toString("utf8"), clipped, code, problem,
   })));
   if(stdin!==undefined)child.stdin.end(stdin);
@@ -195,13 +199,15 @@ async function localShell(script, signal) {
 }
 async function localPipeline(stages,signal,stdin="") {
   const active = stages.map(([file,...args],index)=>startProcess(file==="@temperature"?"/bin/sh":file,
-    file==="@temperature"?["-c",temperature]:args,{signal,piped:index<stages.length-1}));
+    file==="@temperature"?["-c",temperature]:args,{signal,piped:index<stages.length-1,preview:true}));
   active[0].child.stdin.end(stdin);
   for(let i=1;i<active.length;i++)active[i-1].child.stdout.pipe(active[i].child.stdin);
   const results=await Promise.all(active.map(item=>item.result));
   const last=results.at(-1);
+  const failure = !last.ok ? last : results.slice(0,-1).findLast(item=>
+    !item.ok && (item.problem || (item.code!==null && item.code!==141)));
   return {...last,stderr:results.map(result=>result.stderr).filter(Boolean).join("\n"),
-    ok:last.ok && results.slice(0,-1).every(item=>item.ok || !item.problem && (item.code===null || item.code===141))};
+    ok:!failure,code:failure ? failure.code : last.code,clipped:results.some(result=>result.clipped)};
 }
 export async function commandProbe(settings,signal) {
   const docker = settings.docker_bin;
@@ -212,11 +218,13 @@ export async function commandProbe(settings,signal) {
 }
 export function commandOutput(result) {
   const output=Buffer.from(redact([result.stdout,result.stderr].filter(Boolean).join("\n")));
-  return {ok:result.ok,output:output.subarray(0,32768).toString("utf8"),truncated:result.clipped||output.length>32768};
+  const limit=64*1024;
+  const preview=new TextDecoder("utf-8",{ignoreBOM:true}).decode(output.subarray(0,limit),{stream:true});
+  return {ok:result.ok,exitCode:result.code??null,output:preview,truncated:Boolean(result.clipped||output.length>limit)};
 }
 export async function executeHostCommand(stages,settings,signal,stdin) {
-  const result = !stages.length ? {ok:true,stdout:stdin} : settings.commandMode === "ssh" && stdin === undefined
-    ? await runSsh(settings.sshTarget,stages.map(commandText).join(" | "),{signal,stdin:""})
+  const result = !stages.length ? {ok:true,code:0,stdout:stdin} : settings.commandMode === "ssh" && stdin === undefined
+    ? await runSsh(settings.sshTarget,stages.map(commandText).join(" | "),{signal,stdin:"",preview:true})
     : await localPipeline(stages,signal,stdin);
   return commandOutput(result);
 }
