@@ -82,15 +82,27 @@ export function diagnostics({ ctx, t, node, button, show, open, dialog, formatEr
 
   function logs(row) {
     let active = true, watching = false, timer, serial = 0, entries = [], cursor, payload, failure;
-    let tail = 100, query = "", timestamps = false, statusBox, logBox, healthBox;
+    let tail = 100, query = "", timestamps = false, statusBox, logBox, healthBox, logsShown = false;
     const filtered = () => entries.filter(line => !query || line.text.toLowerCase().includes(query.trim().toLowerCase()));
     const line = entry => (timestamps && entry.timestamp ? entry.timestamp + " " : "") + entry.text;
     function repaint() {
       if (!active || !logBox) return;
-      statusBox.replaceChildren(payload ? status(payload) : node("p", failure ? formatError(failure) : t("loadingShort")));
+      if (payload) {
+        statusBox.replaceChildren(status(payload));
+        if (!logsShown) { logBox.classList.add("lm-enter"); logsShown = true; }
+      } else {
+        const placeholder = node("p", failure ? formatError(failure) : t("loadingShort"), "dm-log-loading");
+        placeholder.setAttribute("role", "status");
+        if (!failure) {
+          const skeleton = node("span", undefined, "lm-skeleton");
+          skeleton.setAttribute("aria-hidden", "true");
+          placeholder.append(skeleton);
+        }
+        statusBox.replaceChildren(placeholder);
+      }
       if (payload && failure) statusBox.append(node("p", formatError(failure), "lm-banner is-warn"));
       const pin = watching && logBox.scrollHeight - logBox.scrollTop - logBox.clientHeight < 35;
-      logBox.textContent = filtered().map(line).join("\n") || t("noLogs");
+      logBox.textContent = payload ? filtered().map(line).join("\n") || t("noLogs") : "";
       if (pin) logBox.scrollTop = logBox.scrollHeight;
       const health = payload?.healthLog ?? [];
       healthBox.replaceChildren(...(health.length ?

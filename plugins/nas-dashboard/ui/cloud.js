@@ -1,5 +1,6 @@
 import { esc } from "./format.js";
 import { icon } from "./icons.js";
+import { progress } from "./storage.js";
 
 const gb = bytes => Number.isFinite(bytes) ? (bytes / 1e9).toFixed(2) + " GB" : "—";
 const tone = level => level === "critical" || level === "exceeded" ? "danger" : level === "warning" ? "warn" : "ok";
@@ -24,7 +25,6 @@ export function cloudPanel(t, traffic, labels = {}) {
   const start = '<section class="lm-card nas-panel nas-cloud">' + header;
   if (!traffic.quotaBytes) return start + '<p class="nas-muted">' +
     t("配置腾讯云月度流量套餐以开启配额监控与提醒。", "Set your Tencent Cloud monthly allowance to enable monitoring and alerts.") + '</p></section>';
-  const progress = Math.min(100, Math.max(0, traffic.usedPct));
   const apps = traffic.apps.slice(0, 3).map(({ appKey, bytes }) => {
     const name = labels[appKey] ?? (appKey === "loom:web" ? t("Loom 控制台", "Loom console") :
       appKey === "loom:terminal" ? t("Loom 终端", "Loom terminal") : appKey.replace(/^proxy:/, ""));
@@ -32,8 +32,8 @@ export function cloudPanel(t, traffic, labels = {}) {
   }).join("");
   return start + '<div class="nas-cloud-usage"><strong class="nas-mono">' + gb(traffic.usedBytes) +
     '</strong><span> / ' + gb(traffic.quotaBytes) + '</span><strong>' + esc(traffic.usedPct.toFixed(1)) + '%</strong></div>' +
-    '<progress class="nas-cloud-progress is-' + tone(traffic.level) + '" max="100" value="' + progress + '" aria-label="' +
-    t("公网流量占比", "Public traffic usage") + '"></progress><div class="nas-cloud-foot"><span>' +
+    progress(traffic.usedPct, tone(traffic.level), t("公网流量占比", "Public traffic usage"), "nas-cloud-progress") +
+    '<div class="nas-cloud-foot"><span>' +
     t("剩余", "Remaining") + ' ' + gb(traffic.remainingBytes) + ' · ' +
     t(traffic.period.daysRemaining + " 天后重置", "Resets in " + traffic.period.daysRemaining + " days") + ' · ' +
     t("预计周期用量", "Projected cycle usage") + ' ' + gb(traffic.projectedBytes) + '</span><div>' + apps +

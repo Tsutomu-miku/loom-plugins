@@ -7,8 +7,31 @@ export function ring(value) {
   const amount = Number.isFinite(value) ? clamp(value, 0, 100) : 0;
   return '<svg class="nas-ring" viewBox="0 0 48 48" aria-hidden="true">' +
     '<circle class="nas-ring-track" cx="24" cy="24" r="20"/>' +
-    (amount ? '<circle class="nas-ring-value" cx="24" cy="24" r="20" pathLength="100" ' +
-      'stroke-dasharray="' + decimal(amount) + ' 100" transform="rotate(-90 24 24)"/>' : "") + '</svg>';
+    '<circle class="nas-ring-value" cx="24" cy="24" r="20" pathLength="100" stroke-dasharray="100 100" ' +
+    'stroke-dashoffset="' + decimal(100 - amount) + '" transform="rotate(-90 24 24)"/></svg>';
+}
+
+export const meterElements = ".nas-ring-value, .lm-progress-bar";
+
+export function moveMeters(previous, next, root) {
+  for (const bar of next) {
+    if (bar.dataset.meterFill !== undefined) bar.style.width = bar.dataset.meterFill + "%";
+  }
+  if (!previous.length || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const css = getComputedStyle(root);
+  const duration = parseFloat(css.getPropertyValue("--dur-slow"));
+  const easing = css.getPropertyValue("--ease-out").trim();
+  if (!(duration > 0) || !easing) return;
+  for (const [index, element] of next.entries()) {
+    const prior = previous[index];
+    const ring = element.matches(".nas-ring-value");
+    if (!prior || prior.tagName !== element.tagName) continue;
+    const property = ring ? "strokeDashoffset" : "width";
+    const values = ring ? [prior.getAttribute("stroke-dashoffset"), element.getAttribute("stroke-dashoffset")]
+      .map(value => value + "px") : [prior.style.width, element.style.width];
+    if (values[0] !== values[1])
+      element.animate(values.map(value => ({ [property]: value })), { duration, easing });
+  }
 }
 
 export function ioBars(samples, maximum) {

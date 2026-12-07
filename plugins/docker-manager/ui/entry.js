@@ -856,8 +856,11 @@ export function mountPage(root, ctx) {
     else void loadResource(next);
   }
 
+  let renderedTab;
   function render() {
     if (disposed) return;
+    const enter = renderedTab !== undefined && renderedTab !== tab;
+    renderedTab = tab;
     const activeSearch =
       document.activeElement?.classList.contains("dm-search");
     const cursor = activeSearch ? document.activeElement.selectionStart : null;
@@ -902,7 +905,7 @@ export function mountPage(root, ctx) {
     head.append(node("h1", t("title"), "lm-title"));
     if(connection)head.append(node("span",t(connection.activeMode==="agent"?"agentConnection":"localConnection"),"lm-badge"));
     toolbar.append(navigation, controls);
-    const panel = node("section", undefined, "dm-panel");
+    const panel = node("section", undefined, enter ? "dm-panel lm-enter" : "dm-panel");
     panel.id = "dm-panel";
     panel.setAttribute("role", "tabpanel");
     panel.setAttribute("aria-labelledby", "dm-tab-" + tab);

@@ -49,7 +49,7 @@ test("dashboard shows quota and threshold banners when gateway panel data is ava
   assert.match(panel, /103.00 GB/);
   assert.match(panel, /0.00 GB/);
   assert.match(panel, /&lt;Media&gt;/);
-  assert.match(panel, /max="100" value="100"/);
+  assert.match(panel, /role="progressbar" aria-valuenow="100"/);
   assert.match(trafficBanner(t, sample), /Public proxying is paused/);
   assert.match(trafficBanner(t, { ...sample, level: "warning" }), /is-warn/);
 });

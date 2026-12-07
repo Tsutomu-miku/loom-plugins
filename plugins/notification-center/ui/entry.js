@@ -106,7 +106,7 @@ export function mountBell(container,sdk) {
   wrapper.innerHTML=`<button type="button" class="lm-btn lm-btn-sm lm-btn-ghost nc-bell-trigger" aria-expanded="false">
     <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor">
       <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 10h18c0-3-3-3-3-10M10 21a2 2 0 0 0 4 0"/>
-    </svg><span class="nc-bell-count" hidden></span></button><section class="lm-card nc-bell-panel" hidden></section>`;
+    </svg><span class="nc-bell-count" hidden></span></button><section class="lm-card lm-pop-in nc-bell-panel" hidden></section>`;
   container.append(wrapper);
   const trigger=wrapper.querySelector("button"), count=wrapper.querySelector(".nc-bell-count");
   const panel=wrapper.querySelector(".nc-bell-panel");
@@ -330,8 +330,11 @@ export function mountPage(container,sdk) {
       <p class="lm-help">${escape(t("quietHelp"))}</p></section>
       <div class="lm-actions nc-save-rules"><button class="lm-btn lm-btn-primary" type="submit">${escape(t("save"))}</button></div></form>`;
   }
+  let renderedTab;
   function render(){
     if(sdk.signal.aborted)return;
+    const enter=renderedTab!==undefined&&renderedTab!==tab;
+    renderedTab=tab;
     disposeHooks?.();
     disposeHooks=undefined;
     root.innerHTML=`<header class="lm-page-head"><h1 class="lm-title">${escape(t("title"))}</h1>
@@ -340,7 +343,7 @@ export function mountPage(container,sdk) {
       <nav class="lm-tabs nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules","hooks"].map(key=>
         `<button type="button" class="lm-tab" data-tab="${key}" aria-pressed="${key===tab}">${escape(key==="hooks"?(sdk.locale==="en"?"Inbound webhooks":"外部入站"):t(key))}</button>`).join("")}</nav>
       ${error?`<p role="alert" class="lm-banner is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
-      ${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}`;
+      <div class="nc-view${enter?" lm-enter":""}">${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}</div>`;
     if(tab==="hooks")disposeHooks=mountWebhooks(root.querySelector("[data-hooks]"),sdk,signalChanged);
     const muted=root.querySelector("[data-muted]");
     if(muted)muted.ontoggle=()=>{showMuted=muted.open;};

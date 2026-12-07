@@ -120,13 +120,17 @@ export function mount(container, sdk) {
     const target = container.querySelector("[data-results]");
     if (target) { target.innerHTML = items(results, searched ? "none" : "type"); wiki.bind(target); }
   }
+  let renderedTab;
   function render() {
     if (sdk.signal.aborted) return;
+    const enter = renderedTab !== undefined && renderedTab !== tab;
+    renderedTab = tab;
     container.innerHTML = '<section class="lm-page lm-memory-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
       '</h1><p class="lm-subtitle">' + esc(t("about")) + '</p></div></header><nav class="lm-tabs" aria-label="' + esc(t("title")) + '">' +
       tabs.map(key => '<button type="button" class="lm-tab" data-tab="' + key +
         '" aria-pressed="' + String(key === tab) + '">' + esc(t(key)) + '</button>').join("") +
-      '</nav><div class="lm-banner ' + (["saved", "removed", "duplicate", "cleared"].includes(status) ? "is-ok" : "is-error") + '" role="status"' + (status ? "" : " hidden") + '>' + esc(t(status)) + '</div>' + panel() +
+      '</nav><div class="lm-banner ' + (["saved", "removed", "duplicate", "cleared"].includes(status) ? "is-ok" : "is-error") + '" role="status"' + (status ? "" : " hidden") + '>' + esc(t(status)) + '</div>' +
+      '<div class="lm-memory-panel' + (enter ? " lm-enter" : "") + '">' + panel() + '</div>' +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + esc(t("remove")) +
       '</h2></div><div class="lm-dialog-body" data-confirm-copy>' + esc(t("confirm")) + '</div><div class="lm-dialog-foot">' +
       '<button value="cancel" class="lm-btn">' + (sdk.locale === "en" ? "Cancel" : "取消") + '</button>' +
