@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="memory"]) {
 .lm-memory-actions { margin-top: 8px; }
 .lm-memory-tags { margin-block: 6px; }
 .lm-memory-text { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -66,3 +67,4 @@
 .lm-wiki-diff-add { color: var(--status-ok-fg); }
 .lm-wiki-diff-remove { color: var(--status-danger-fg); }
 .lm-wiki-diff-position { color: var(--text-muted); }
+}

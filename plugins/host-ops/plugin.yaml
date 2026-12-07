@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: host-ops
 name: 主机运维
-version: 1.0.0
+version: 1.0.1
 description: 在隔离工作区查询与分析，目录变更经人工确认后执行。
 tags: [ops, host]
 host: { entry: host.mjs }

@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="workflows"]) {
 .wf-page { --lm-page-max-width: none; display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 0; overflow: auto; }
 .wf-page:has([data-toolbar]) { overflow: hidden; }
 .wf-page h1, .wf-page h2, .wf-page h3, .wf-page p, .wf-dialog h3, .wf-dialog p { margin: 0; }
@@ -135,4 +136,5 @@ button.wf-var { cursor: pointer; }
   .wf-merge::before { inset-inline-end: 3px; }
   .wf-card { padding: 10px; }
   .wf-card-title { gap: 5px; }
+}
 }

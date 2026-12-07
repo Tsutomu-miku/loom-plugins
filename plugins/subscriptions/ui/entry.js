@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 const styleUrl = new URL("./style.css", import.meta.url).href;
 const english = {
   订阅账单: "Subscriptions",
@@ -39,10 +40,7 @@ function element(tag, text, className) {
 }
 
 export function mountPage(container, ctx) {
-  const asset = element("link");
-  asset.rel = "stylesheet";
-  asset.href = styleUrl;
-  document.head.append(asset);
+  usePluginStyles(container, ctx, "subscriptions", import.meta.url);
   const root = element("section", "", "subscriptions-panel lm-page");
   root.innerHTML = `<header class="lm-page-head"><div><h1 class="lm-title" data-label="订阅账单"></h1><p class="lm-subtitle" data-label="查看续费计划与原币种支出。"></p></div></header>
     <div class="subscriptions-overview">
@@ -229,7 +227,7 @@ export function mountPage(container, ctx) {
   void refresh().catch((failure) => showError(failure.message));
   return () => {
     unsubscribe();
-    asset.remove();
+
     root.remove();
   };
 }

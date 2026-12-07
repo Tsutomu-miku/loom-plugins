@@ -4,6 +4,11 @@ import { build } from "esbuild";
 for (const plugin of ["memory", "loom-bot", "mail-source"])
   await copyFile("src/context/external-text.mjs", `plugins/${plugin}/external-text.mjs`);
 
+for (const plugin of ["connectors", "docker-manager", "host-ops", "loom-bot", "mail-source",
+  "memory", "nas-dashboard", "notification-center", "reverse-proxy", "scheduler", "subscriptions", "workflows"]) {
+  await copyFile("src/ui/styles.js", `plugins/${plugin}/ui/generated-styles.js`);
+}
+
 const shared = { bundle: true, format: "esm", metafile: true, legalComments: "none" };
 const node = { platform: "node", target: "node24" };
 

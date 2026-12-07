@@ -1,3 +1,4 @@
+import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { markdown } from "./markdown.js";
 import { approvalText } from "./approval-text.js";
 
@@ -105,10 +106,7 @@ async function copyText(text) {
 }
 
 export function mount(container, sdk) {
-  const style = document.createElement("link");
-  style.rel = "stylesheet";
-  style.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(style);
+  usePluginStyles(container, sdk, "loom-bot", import.meta.url);
   let view = "chat", notice = "", sessions = [], active, thread, settingsData;
   let chatState = "loading", chatRequest, enginesLoaded = false, nextSessionOffset = null;
   let defaults = {}, applyToChannels = true, savedDefaults;
@@ -497,6 +495,7 @@ export function mount(container, sdk) {
   function render(distanceFromBottom, enter = []) {
     if (sdk.signal.aborted) return;
     const animateView = renderedView !== undefined && renderedView !== view;
+    const previousView = container.querySelector(".loom-bot-view");
     const threadChanged = renderedThread !== active;
     const oldMessages = container.querySelector(".loom-bot-messages");
     const previousScroll = !threadChanged && oldMessages &&
@@ -512,11 +511,13 @@ export function mount(container, sdk) {
       '>' + h(notice) + (notice === "saved" && savedDefaults ? ' · ' + escape(engineName(defaults.engine || null)) +
         ' · ' + escape(inheritedModel(defaults.engine)) + ' · ' + h("updatedSessions") + escape(savedDefaults.updatedSessions) : "") +
       '</div>' + (enginesLoaded && !engines.length ? noEngine() : "") +
-      (view === "chat" ? chat(new Set(enter), openTools) : '<div class="loom-bot-panel' + (animateView ? ' lm-enter' : '') + '">' + settingsPanel() + '</div>') +
+      '<div class="loom-bot-view">' + (view === "chat" ? chat(new Set(enter), openTools) :
+        '<div class="loom-bot-panel">' + settingsPanel() + '</div>') + '</div>' +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + h("remove") +
       '</h2></div><div class="lm-dialog-body">' + h("confirm") + '</div><div class="lm-dialog-foot">' +
       '<button class="lm-btn" value="cancel">' + h("cancel") + '</button><button class="lm-btn lm-btn-danger" value="confirm">' + h("remove") +
       '</button></div></form></dialog></section>';
+    keepTabPanel(previousView, container.querySelector(".loom-bot-view"), animateView);
     for (const button of container.querySelectorAll("[data-view]")) button.onclick = () => {
       if (view === button.dataset.view) return;
       view = button.dataset.view; notice = "";
@@ -581,7 +582,6 @@ export function mount(container, sdk) {
     if (model) model.onchange = () => change(engine.value || null, model.value || null);
     bind("[data-refresh-chat]", () => syncChatModels(thread?.session.effectiveEngine, true));
     const messages = container.querySelector(".loom-bot-messages");
-    if (animateView && view === "chat") container.querySelector(".loom-bot-chat")?.classList.add("lm-enter");
     if (openMenu) {
       const menu = container.querySelector(".loom-bot-session-menu");
       if (menu) { menu.open = true; menu.dataset.restored = ""; }
@@ -651,5 +651,5 @@ export function mount(container, sdk) {
       syncChatModels(thread?.session.effectiveEngine);
     }
   }).catch(error);
-  return () => { off(); clearInterval(poll); clearTimeout(approvalTimer); style.remove(); container.replaceChildren(); };
+  return () => { off(); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
 }

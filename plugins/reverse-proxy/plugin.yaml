@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: reverse-proxy
 name: 反代应用
-version: 0.1.0
+version: 0.1.1
 description: 管理路径反代应用与公网流量套餐。
 tags: [nas, ops]
 provides: [reverse-proxy-panel]

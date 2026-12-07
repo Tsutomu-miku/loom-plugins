@@ -1,3 +1,4 @@
+import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { diagnostics } from "./diagnostics.js";
 import { icon } from "./icons.js";
 import { mb, metrics, needsAttention, percent, resourcePanel, short, stopped } from "./resources.js";
@@ -214,10 +215,7 @@ export function mountLegacy(_root, ctx) {
 }
 
 export function mountPage(root, ctx) {
-  const css = document.createElement("link");
-  css.rel = "stylesheet";
-  css.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(css);
+  usePluginStyles(root, ctx, "docker-manager", import.meta.url);
   let locale = ctx.locale;
   const t = (id) => strings[id]?.[locale === "en" ? 1 : 0] ?? id;
   const formatError = (id) =>
@@ -860,6 +858,7 @@ export function mountPage(root, ctx) {
   function render() {
     if (disposed) return;
     const enter = renderedTab !== undefined && renderedTab !== tab;
+    const previousPanel = page.querySelector("#dm-panel");
     renderedTab = tab;
     const activeSearch =
       document.activeElement?.classList.contains("dm-search");
@@ -905,13 +904,14 @@ export function mountPage(root, ctx) {
     head.append(node("h1", t("title"), "lm-title"));
     if(connection)head.append(node("span",t(connection.activeMode==="agent"?"agentConnection":"localConnection"),"lm-badge"));
     toolbar.append(navigation, controls);
-    const panel = node("section", undefined, enter ? "dm-panel lm-enter" : "dm-panel");
-    panel.id = "dm-panel";
-    panel.setAttribute("role", "tabpanel");
-    panel.setAttribute("aria-labelledby", "dm-tab-" + tab);
+    const replacement = node("section", undefined, "dm-panel");
+    replacement.id = "dm-panel";
+    replacement.setAttribute("role", "tabpanel");
+    replacement.setAttribute("aria-labelledby", "dm-tab-" + tab);
     const focusTab = page.contains(document.activeElement) && document.activeElement.getAttribute("role") === "tab";
     page.replaceChildren(head, metrics({ t, node, rows, images: assets.get("images"), prefs,
-      actionable: row => checked(row)?.status === "update_available", protectedTarget }), toolbar, panel);
+      actionable: row => checked(row)?.status === "update_available", protectedTarget }), toolbar, replacement);
+    const panel = keepTabPanel(previousPanel, replacement, enter);
     if (focusTab) page.querySelector("#dm-tab-" + tab)?.focus({ preventScroll: true });
     if (tab !== "containers") {
       panel.append(resourcePanel(tab, assets.get(tab), assetErrors.has(tab), {
@@ -1021,7 +1021,7 @@ export function mountPage(root, ctx) {
     releaseDialog?.();
     clearInterval(timer);
     unsubscribe?.();
-    css.remove();
+
     root.replaceChildren();
   };
 }

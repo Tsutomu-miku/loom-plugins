@@ -1,3 +1,4 @@
+import { usePluginStyles } from "../ui/styles.js";
 import QRCode from "qrcode";
 
 const copy = {
@@ -371,10 +372,7 @@ function mountProvider(container, sdk, platform) {
 }
 
 export function mount(container, sdk) {
-  const style = document.createElement("link");
-  style.rel = "stylesheet";
-  style.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(style);
+  usePluginStyles(container, sdk, "channels", import.meta.url);
   const tabs = document.createElement("div");
   tabs.className = "lm-tabs";
   tabs.setAttribute("role", "group");
@@ -408,5 +406,5 @@ export function mount(container, sdk) {
   }
   const stop = sdk.onLocaleChange(() => show(platform));
   show("weixin");
-  return () => { stop(); controller.abort(); dispose?.(); style.remove(); container.replaceChildren(); };
+  return () => { stop(); controller.abort(); dispose?.(); container.replaceChildren(); };
 }

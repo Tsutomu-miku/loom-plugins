@@ -2106,6 +2106,24 @@ var require_browser = __commonJS({
   }
 });
 
+// src/ui/styles.js
+function usePluginStyles(container, sdk, id, entry) {
+  container.setAttribute?.("data-loom-plugin", id);
+  if (sdk.stylesManaged) return;
+  const url = new URL("./style.css", entry);
+  url.search = new URL(entry).search;
+  const links = document.head.querySelectorAll?.('link[rel="stylesheet"]') ?? [];
+  if ([...links].some((link2) => link2.href === url.href)) return;
+  for (const old of links) {
+    if (old.dataset?.loomFallback === id && new URL(old.href).pathname === url.pathname) old.remove();
+  }
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = url.href;
+  link.setAttribute?.("data-loom-fallback", id);
+  document.head.append(link);
+}
+
 // src/channels/ui.js
 var import_qrcode = __toESM(require_browser(), 1);
 var copy = {
@@ -2553,10 +2571,7 @@ function mountProvider(container, sdk, platform) {
   };
 }
 function mount(container, sdk) {
-  const style = document.createElement("link");
-  style.rel = "stylesheet";
-  style.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(style);
+  usePluginStyles(container, sdk, "channels", import.meta.url);
   const tabs = document.createElement("div");
   tabs.className = "lm-tabs";
   tabs.setAttribute("role", "group");
@@ -2600,7 +2615,6 @@ function mount(container, sdk) {
     stop();
     controller.abort();
     dispose?.();
-    style.remove();
     container.replaceChildren();
   };
 }

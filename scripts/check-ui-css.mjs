@@ -43,7 +43,11 @@ for (const plugin of readdirSync(pluginRoot, { withFileTypes: true })) {
     ...tokens, ...sheets.flatMap(file => declarations(read(file))),
     ...files.filter(file => !file.endsWith(".css")).flatMap(file => dynamicDeclarations(read(file))),
   ]);
-  for (const file of sheets) check(file, names);
+  for (const file of sheets) {
+    if (!read(file).trimStart().startsWith('@scope ([data-loom-plugin="' + plugin.name + '"]) {'))
+      issues.add(relative(process.cwd(), file) + " needs the plugin's stylesheet scope");
+    check(file, names);
+  }
 }
 if (issues.size) {
   console.error([...issues].join("\n"));

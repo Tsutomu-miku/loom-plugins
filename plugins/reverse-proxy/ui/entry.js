@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 const gb = value => Number.isFinite(value) ? (value / 1e9).toFixed(2) + " GB" : "—";
@@ -46,10 +47,7 @@ function barChart(rows, t) {
 }
 
 export function mountPage(container, sdk) {
-  const css = document.createElement("link");
-  css.rel = "stylesheet";
-  css.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(css);
+  usePluginStyles(container, sdk, "reverse-proxy", import.meta.url);
   const root = document.createElement("section");
   root.className = "rp-page lm-page";
   const dialog = document.createElement("dialog");
@@ -295,5 +293,5 @@ export function mountPage(container, sdk) {
   const unsubscribe = sdk.onLocaleChange(next => { locale = next; render(); });
   render();
   void read();
-  return () => { disposed = true; unsubscribe?.(); dialog.close(); dialog.remove(); root.remove(); css.remove(); };
+  return () => { disposed = true; unsubscribe?.(); dialog.close(); dialog.remove(); root.remove(); };
 }

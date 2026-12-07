@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 const copy = {
   title: ["定时任务", "Scheduled jobs"], add: ["新建任务", "New job"], edit: ["编辑", "Edit"], remove: ["删除", "Delete"],
   empty: ["暂无定时任务", "No scheduled jobs"], load: ["正在加载…", "Loading…"], reload: ["刷新", "Refresh"],
@@ -40,10 +41,7 @@ export function canAutoRefresh({ dialogOpen, hidden, pending, editingField }) {
 }
 
 export function mount(container, sdk) {
-  const style = document.createElement("link");
-  style.rel = "stylesheet";
-  style.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(style);
+  usePluginStyles(container, sdk, "scheduler", import.meta.url);
   const root = document.createElement("section");
   root.className = "lm-page scheduler-page";
   container.append(root);
@@ -234,5 +232,5 @@ export function mount(container, sdk) {
   }, 5000);
   render();
   void refresh().catch(err => { error = failure(err); render(); });
-  return () => { clearInterval(timer); unlisten(); dialog?.close(); root.remove(); style.remove(); };
+  return () => { clearInterval(timer); unlisten(); dialog?.close(); root.remove(); };
 }
