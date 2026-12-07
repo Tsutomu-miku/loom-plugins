@@ -1,3 +1,4 @@
+import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { bytes, esc, percent, scalar, status, tone, uptime } from "./format.js";
 import { connectCharts, heroView, performanceView } from "./charts.js";
 import { settingsForm, editService } from "./settings.js";
@@ -10,19 +11,12 @@ import { raidBadge, storageOverview, storagePage } from "./storage.js";
 const pagePath = "/p/nas-dashboard";
 const request = (sdk, path, method = "GET", body) => sdk.apiFetch(path, { method, body });
 const localeOf = sdk => sdk.locale === "en" ? "en" : "zh";
-function stylesheet() {
-  const link = document.createElement("link");
-  link.rel = "stylesheet";
-  link.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(link);
-  return () => link.remove();
-}
 const title = t => t("主机监控", "Host Monitor");
 const button = (label, action, opts = "") =>
   '<button type="button" class="lm-btn" data-' + action + " " + opts + ">" + esc(label) + "</button>";
 
 export function mountWidget(container, sdk) {
-  const removeStyle = stylesheet();
+  usePluginStyles(container, sdk, "nas-dashboard", import.meta.url);
   const pill = document.createElement("button");
   pill.type = "button";
   pill.className = "lm-btn nas-pill";
@@ -48,7 +42,7 @@ export function mountWidget(container, sdk) {
   render();
   void refresh();
   const timer = setInterval(refresh, 10_000);
-  return () => { off(); clearInterval(timer); pill.remove(); removeStyle(); };
+  return () => { off(); clearInterval(timer); pill.remove(); };
 }
 
 function pairedValues(firstLabel, first, secondLabel, second) {
@@ -128,7 +122,7 @@ function hostStrip(t, overview, navigation) {
 }
 
 export function mountPage(container, sdk) {
-  const removeStyle = stylesheet();
+  usePluginStyles(container, sdk, "nas-dashboard", import.meta.url);
   const root = document.createElement("section");
   root.className = "lm-page nas-page";
   container.append(root);
@@ -145,6 +139,7 @@ export function mountPage(container, sdk) {
     if (sdk.signal.aborted) return;
     if (dialog?.open) return; // Avoid replacing controls while editing a modal.
     const enter = renderedTab !== undefined && renderedTab !== current;
+    const previousPanel = root.querySelector("#nas-panel");
     const previous = enter ? [] : [...root.querySelectorAll(meterElements)];
     renderedTab = current;
     const standby = '<p class="lm-banner nas-standby" role="status">' + t("正在等待主机采样…", "Waiting for host metrics…") +
@@ -185,8 +180,9 @@ export function mountPage(container, sdk) {
       (current === "overview" ? trafficBanner(t, overview?.cloudTraffic) : "") +
       (feedback ? '<p role="status" class="lm-banner is-' + feedback[0] + '">' + esc(t(...feedback.slice(1))) + "</p>" : "") +
       (overview?.historyFault ? '<p class="lm-banner is-warn">' + t("历史记录暂时无法写入。", "Historical samples could not be saved.") + "</p>" : "") +
-      '<div id="nas-panel" role="tabpanel" aria-labelledby="nas-' + current + '"' + (enter ? ' class="lm-enter"' : "") + '>' + body + "</div>";
-    moveMeters(previous, [...root.querySelectorAll(meterElements)], root);
+      '<div id="nas-panel" role="tabpanel" aria-labelledby="nas-' + current + '">' + body + "</div>";
+    keepTabPanel(previousPanel, root.querySelector("#nas-panel"), enter);
+    moveMeters(previous, [...root.querySelectorAll(meterElements)]);
     if (focusedTab) root.querySelector("#nas-" + current)?.focus();
     if (heroControl) root.querySelector('[data-' + heroSelector + '="' + CSS.escape(heroControl.getAttribute("data-" + heroSelector)) + '"]')?.focus({ preventScroll: true });
     if (systemOpen) root.querySelector(".nas-system")?.setAttribute("open", "");
@@ -372,5 +368,5 @@ export function mountPage(container, sdk) {
   const timer = setInterval(() => {
     if (current !== "settings" && !root.querySelector(".nas-chart-surface:hover, .nas-chart-surface:focus")) void refresh();
   }, 10_000);
-  return () => { observer.disconnect(); off(); clearInterval(timer); dialog?.close(); root.remove(); removeStyle(); };
+  return () => { observer.disconnect(); off(); clearInterval(timer); dialog?.close(); root.remove(); };
 }

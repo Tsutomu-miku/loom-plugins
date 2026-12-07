@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="notification-center"]) {
 .nc-bell { position: relative; }
 .nc-bell-trigger { padding-inline: 7px; }
 .nc-bell-count {
@@ -174,4 +175,5 @@
   .nc-digest-schedule .lm-check { grid-column: 1 / -1; }
   .nc-item > .lm-actions { justify-content: start; }
   .nc-bell-panel { position: fixed; inset: 48px 8px auto; width: auto; }
+}
 }

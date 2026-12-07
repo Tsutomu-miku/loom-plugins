@@ -1,3 +1,5 @@
+@scope ([data-loom-plugin="loom-bot"]) {
+.loom-bot-view { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .loom-bot-chat {
   display: grid;
   grid-template-columns: 248px minmax(0, 1fr);
@@ -234,3 +236,4 @@
 .loom-bot-session-menu[data-restored] > div { animation: none; }
 .loom-bot-tools[open]:not([data-restored]) > .loom-bot-tool-list { animation: lm-enter var(--dur-base) var(--ease-out); }
 .loom-bot-loading .lm-skeleton { margin-block-start: 8px; width: min(160px, 60%); }
+}

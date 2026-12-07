@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="nas-dashboard"]) {
 .nas-page {
   container: nas-dashboard / inline-size;
   --nas-primary-line: var(--chart-primary, var(--brand-primary, var(--status-info-fg)));
@@ -407,3 +408,4 @@ button.nas-shortcut { cursor: pointer; text-align: start; font: inherit; }
 .nas-dot.is-danger { color: var(--status-danger-fg); }
 .nas-dot.is-warn { color: var(--status-warn-fg); }
 .nas-dot.is-info { color: var(--status-info-fg); }
+}

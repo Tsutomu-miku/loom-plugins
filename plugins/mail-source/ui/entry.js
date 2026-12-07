@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 const words = {
   title: ["邮箱上下文", "Mail context"], messages: ["同步邮件", "Synced mail"], accounts: ["邮箱配置", "Accounts"],
   add: ["添加邮箱", "Add account"], edit: ["编辑", "Edit"], close: ["取消", "Cancel"], save: ["保存", "Save"],
@@ -41,10 +42,7 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char =>
 const stamp = (value, locale) => value ? new Date(value).toLocaleString(locale) : "";
 
 export function mount(container, sdk) {
-  const stylesheet = document.createElement("link");
-  stylesheet.rel = "stylesheet";
-  stylesheet.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(stylesheet);
+  usePluginStyles(container, sdk, "mail-source", import.meta.url);
   let tab = "messages", accounts = [], rows = [], archiveAvailable = true, message, activeDialog, busy = false, revision = 0, nextOffset;
   let filter = { accountId: "", q: "", sender: "", tags: "" };
   const t = key => words[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
@@ -222,5 +220,5 @@ export function mount(container, sdk) {
   const off = sdk.onLocaleChange(render);
   render();
   refresh().catch(error => banner(explain(error), true));
-  return () => { off(); activeDialog?.close(); stylesheet.remove(); container.replaceChildren(); };
+  return () => { off(); activeDialog?.close(); container.replaceChildren(); };
 }

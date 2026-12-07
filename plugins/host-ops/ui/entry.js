@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 const labels={
   title:["主机运维","Host operations"], enabled:["启用主机 Shell","Enable host shell"],
   folders:["开放目录","Allowed directories"], label:["标签","Label"], path:["绝对路径","Absolute path"],
@@ -24,11 +25,9 @@ const modes=["auto","local","ssh","bwrap"];
 
 export function mountLegacy(_root,sdk){sdk.navigate("/p/host-ops");}
 export function mount(container,sdk){
-  const root=document.createElement("section"), style=document.createElement("link");
+  const root=document.createElement("section");
   root.className="lm-page ho-page";
-  style.rel="stylesheet";
-  style.href=new URL("./style.css",import.meta.url).href;
-  document.head.append(style);
+  usePluginStyles(container, sdk, "host-ops", import.meta.url);
   container.append(root);
   const t=key=>labels[key][sdk.locale==="en"?1:0];
   let settings,status,advancedOpen=false,busy=true,feedback="";
@@ -132,5 +131,5 @@ export function mount(container,sdk){
   void sdk.apiFetch("settings",{method:"GET"}).then(saved=>{settings=saved;})
     .catch(()=>{feedback="failure";}).finally(()=>{busy=false;render();});
   void sdk.apiFetch("status",{method:"GET"}).then(info=>{status=info;render();}).catch(()=>{});
-  return ()=>{unsubscribe();style.remove();root.remove();};
+  return ()=>{unsubscribe();root.remove();};
 }

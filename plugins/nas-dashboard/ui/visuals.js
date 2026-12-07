@@ -1,4 +1,5 @@
 import { esc, scalar } from "./format.js";
+import { playPluginMotion } from "./generated-styles.js";
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const decimal = value => value.toFixed(1);
@@ -13,15 +14,10 @@ export function ring(value) {
 
 export const meterElements = ".nas-ring-value, .lm-progress-bar";
 
-export function moveMeters(previous, next, root) {
+export function moveMeters(previous, next) {
   for (const bar of next) {
     if (bar.dataset.meterFill !== undefined) bar.style.width = bar.dataset.meterFill + "%";
   }
-  if (!previous.length || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const css = getComputedStyle(root);
-  const duration = parseFloat(css.getPropertyValue("--dur-slow"));
-  const easing = css.getPropertyValue("--ease-out").trim();
-  if (!(duration > 0) || !easing) return;
   for (const [index, element] of next.entries()) {
     const prior = previous[index];
     const ring = element.matches(".nas-ring-value");
@@ -30,7 +26,7 @@ export function moveMeters(previous, next, root) {
     const values = ring ? [prior.getAttribute("stroke-dashoffset"), element.getAttribute("stroke-dashoffset")]
       .map(value => value + "px") : [prior.style.width, element.style.width];
     if (values[0] !== values[1])
-      element.animate(values.map(value => ({ [property]: value })), { duration, easing });
+      playPluginMotion(element, values.map(value => ({ [property]: value })), "--dur-slow");
   }
 }
 

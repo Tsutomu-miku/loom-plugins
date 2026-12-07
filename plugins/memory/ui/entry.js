@@ -1,3 +1,4 @@
+import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { createWikiView, memoryTabs } from "./wiki-view.js";
 
 const translations = {
@@ -21,8 +22,7 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 }[char]));
 
 export function mount(container, sdk) {
-  const style = document.createElement("link");
-  style.rel = "stylesheet"; style.href = new URL("./style.css", import.meta.url).href; document.head.append(style);
+  usePluginStyles(container, sdk, "memory", import.meta.url);
   const requested = new URLSearchParams(location.search).get("tab");
   const tabs = ["wiki", "daily", "external", "search", "history", "organize"];
   let tab = tabs.includes(requested) ? requested : "wiki", daily = [], results = [], searched = false, status = "", verify = null;
@@ -124,17 +124,19 @@ export function mount(container, sdk) {
   function render() {
     if (sdk.signal.aborted) return;
     const enter = renderedTab !== undefined && renderedTab !== tab;
+    const previousView = container.querySelector(".lm-memory-panel");
     renderedTab = tab;
     container.innerHTML = '<section class="lm-page lm-memory-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
       '</h1><p class="lm-subtitle">' + esc(t("about")) + '</p></div></header><nav class="lm-tabs" aria-label="' + esc(t("title")) + '">' +
       tabs.map(key => '<button type="button" class="lm-tab" data-tab="' + key +
         '" aria-pressed="' + String(key === tab) + '">' + esc(t(key)) + '</button>').join("") +
       '</nav><div class="lm-banner ' + (["saved", "removed", "duplicate", "cleared"].includes(status) ? "is-ok" : "is-error") + '" role="status"' + (status ? "" : " hidden") + '>' + esc(t(status)) + '</div>' +
-      '<div class="lm-memory-panel' + (enter ? " lm-enter" : "") + '">' + panel() + '</div>' +
+      '<div class="lm-memory-panel">' + panel() + '</div>' +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + esc(t("remove")) +
       '</h2></div><div class="lm-dialog-body" data-confirm-copy>' + esc(t("confirm")) + '</div><div class="lm-dialog-foot">' +
       '<button value="cancel" class="lm-btn">' + (sdk.locale === "en" ? "Cancel" : "取消") + '</button>' +
       '<button value="confirm" class="lm-btn lm-btn-danger">' + esc(t("remove")) + '</button></div></form></dialog></section>';
+    keepTabPanel(previousView, container.querySelector(".lm-memory-panel"), enter);
     wiki.bind(container);
     for (const option of container.querySelectorAll("[data-tab]")) option.onclick = () => selectTab(option.dataset.tab);
     const form = container.querySelector("[data-add]");
@@ -185,5 +187,5 @@ export function mount(container, sdk) {
   const off = sdk.onLocaleChange(render);
   render();
   refresh().catch(error);
-  return () => { off(); clearTimeout(timer); style.remove(); container.replaceChildren(); };
+  return () => { off(); clearTimeout(timer); container.replaceChildren(); };
 }

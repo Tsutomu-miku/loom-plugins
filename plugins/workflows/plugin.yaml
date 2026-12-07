@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: workflows
 name: 工作流
-version: 0.1.0
+version: 0.1.1
 description: 用确定性的流程编排 Loom 动作、条件和通知。
 tags: [automation, workflows]
 skills: [skills/workflows.md]

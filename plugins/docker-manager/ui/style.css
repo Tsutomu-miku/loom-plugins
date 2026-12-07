@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="docker-manager"]) {
 .docker-simple {
   min-width: 0;
   container: docker-manager / inline-size;
@@ -174,4 +175,5 @@
   .docker-simple .dm-resource-meta { grid-column: 1; }
   .docker-simple .dm-resource-actions { grid-column: 2; }
   .docker-simple .dm-search { flex-basis: 100%; max-width: none; }
+}
 }

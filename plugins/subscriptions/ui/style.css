@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="subscriptions"]) {
 .subscriptions-panel {
   container: subscriptions / inline-size;
 }
@@ -54,4 +55,5 @@
   gap: 10px 14px;
   color: var(--text-secondary);
   font-size: var(--text-sm);
+}
 }

@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 import { connectorEditor, display, esc, writeModeLabel } from "./editor.js";
 import { canMutate, capabilityPanel, previewDraft, queryDraft, writeDraft } from "./workbench.js";
 
@@ -42,10 +43,7 @@ const words = {
 const newWorkbench = () => ({ draft: queryDraft(), write: { draft: writeDraft() } });
 
 export function mountPage(container, sdk) {
-  const stylesheet = document.createElement("link");
-  stylesheet.rel = "stylesheet";
-  stylesheet.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(stylesheet);
+  usePluginStyles(container, sdk, "connectors", import.meta.url);
   const root = document.createElement("section");
   root.className = "lm-page con-page";
   container.append(root);
@@ -284,5 +282,5 @@ export function mountPage(container, sdk) {
   const unsubscribe = sdk.onLocaleChange(render);
   render(); void refresh();
   const timer = setInterval(() => { if (tab === 0 && !modal?.open && !running) void refresh(); }, 20_000);
-  return () => { clearInterval(timer); unsubscribe(); modal?.close(); root.remove(); stylesheet.remove(); };
+  return () => { clearInterval(timer); unsubscribe(); modal?.close(); root.remove(); };
 }

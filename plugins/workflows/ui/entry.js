@@ -1,3 +1,4 @@
+import { usePluginStyles } from "./generated-styles.js";
 import { canvas, miniFlow, replaySteps } from "./canvas.js";
 import { editInspector, parseOperand, runInspector } from "./inspector.js";
 import { setSchemaValue } from "./schema-form.js";
@@ -7,10 +8,7 @@ import { active, blank, elapsed, escape, fields, json, readJson, triggerSummary,
 export function mount(container, sdk) {
   const root = document.createElement("section");
   root.className = "lm-page wf-page";
-  const style = document.createElement("link");
-  style.rel = "stylesheet";
-  style.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(style);
+  usePluginStyles(container, sdk, "workflows", import.meta.url);
   container.append(root);
 
   const api = (path, method = "GET", body) => sdk.apiFetch(path, { method, body });
@@ -585,7 +583,7 @@ export function mount(container, sdk) {
     clearInterval(ticker);
     unsubscribe?.();
     modal?.close();
-    style.remove();
+
     root.remove();
   };
 }

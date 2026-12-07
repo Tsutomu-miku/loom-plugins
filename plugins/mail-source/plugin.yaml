@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: mail-source
 name: 邮箱上下文
-version: 0.1.0
+version: 0.1.1
 description: 只读同步指定 IMAP 文件夹，并向可用的外部上下文归档服务交付摘要。
 tags: [context, mail]
 host:

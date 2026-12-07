@@ -1,3 +1,4 @@
+import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { mountWebhooks } from "./webhooks.js";
 import { openInvestigation, snapshotMarkup } from "./snapshot.js";
 import { digestMarkup, muteMarkup, triageCopy } from "./triage-settings.js";
@@ -65,13 +66,6 @@ function badge(text, tone = "") { return `<span class="lm-badge ${tone}">${escap
 const stamp = (sdk, value) => new Date(value).toLocaleString(sdk.locale);
 const request = (sdk, path, method = "GET", body) => sdk.apiFetch(path,{method,body});
 const signalChanged = () => window.dispatchEvent(new Event(signalName));
-function sheet() {
-  const asset = document.createElement("link");
-  asset.rel = "stylesheet";
-  asset.href = new URL("./style.css", import.meta.url).href;
-  document.head.append(asset);
-  return () => asset.remove();
-}
 function uri(raw) {
   if (typeof raw !== "string" || /[\u0000-\u0020\\]/.test(raw)) return undefined;
   if (/^\/(?!\/)/.test(raw)) return { path: raw };
@@ -99,7 +93,7 @@ function observe(update, period = 10000) {
 }
 
 export function mountBell(container,sdk) {
-  const cleanup = sheet();
+  usePluginStyles(container, sdk, "notification-center", import.meta.url);
   const t = key => label(sdk,key);
   const wrapper=document.createElement("div");
   wrapper.className="nc-bell";
@@ -180,7 +174,7 @@ export function mountBell(container,sdk) {
   const unlisten=sdk.onLocaleChange(render), stop=observe(refresh);
   render();void refresh();
   return ()=>{
-    stop();unlisten();cleanup();
+    stop();unlisten();
     document.removeEventListener("click",outside);
     document.removeEventListener("keydown",escapeKey);
     wrapper.remove();
@@ -188,7 +182,8 @@ export function mountBell(container,sdk) {
 }
 
 export function mountPage(container,sdk) {
-  const cleanup=sheet(), t=key=>label(sdk,key);
+  usePluginStyles(container, sdk, "notification-center", import.meta.url);
+  const t=key=>label(sdk,key);
   const root=document.createElement("section");
   root.className="lm-page nc-page";
   container.append(root);
@@ -334,6 +329,7 @@ export function mountPage(container,sdk) {
   function render(){
     if(sdk.signal.aborted)return;
     const enter=renderedTab!==undefined&&renderedTab!==tab;
+    const previousView=root.querySelector(".nc-view");
     renderedTab=tab;
     disposeHooks?.();
     disposeHooks=undefined;
@@ -343,7 +339,8 @@ export function mountPage(container,sdk) {
       <nav class="lm-tabs nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules","hooks"].map(key=>
         `<button type="button" class="lm-tab" data-tab="${key}" aria-pressed="${key===tab}">${escape(key==="hooks"?(sdk.locale==="en"?"Inbound webhooks":"外部入站"):t(key))}</button>`).join("")}</nav>
       ${error?`<p role="alert" class="lm-banner is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
-      <div class="nc-view${enter?" lm-enter":""}">${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}</div>`;
+      <div class="nc-view">${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}</div>`;
+    keepTabPanel(previousView,root.querySelector(".nc-view"),enter);
     if(tab==="hooks")disposeHooks=mountWebhooks(root.querySelector("[data-hooks]"),sdk,signalChanged);
     const muted=root.querySelector("[data-muted]");
     if(muted)muted.ontoggle=()=>{showMuted=muted.open;};
@@ -522,5 +519,5 @@ export function mountPage(container,sdk) {
   };
   const unlisten=sdk.onLocaleChange(render), stop=observe(refresh);
   render();void refresh({force:true});
-  return ()=>{disposeHooks?.();stop();unlisten();cleanup();root.remove();};
+  return ()=>{disposeHooks?.();stop();unlisten();root.remove();};
 }

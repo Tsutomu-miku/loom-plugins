@@ -1,3 +1,4 @@
+@scope ([data-loom-plugin="channels"]) {
 .ntf-fields {
   display: grid;
   gap: 13px;
@@ -23,4 +24,5 @@
   padding-block: 10px;
   text-align: center;
   font: 600 18px/1.5 var(--font-mono);
+}
 }
