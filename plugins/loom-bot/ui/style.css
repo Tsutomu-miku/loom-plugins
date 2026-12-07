@@ -206,3 +206,31 @@
   .loom-bot-session-menu summary { min-height: var(--control-h); }
   .loom-bot-composer-foot small { font-size: 10.5px; }
 }
+
+.loom-bot-session {
+  position: relative;
+  transition: background-color var(--control-transition), border-color var(--control-transition),
+    box-shadow var(--control-transition);
+}
+.loom-bot-session::before {
+  content: "";
+  position: absolute;
+  inset-block: 7px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-fg);
+  opacity: 0;
+  transform: scaleY(0.55);
+  transition: opacity var(--control-transition), transform var(--control-transition);
+}
+.loom-bot-session[aria-pressed="true"] {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  box-shadow: var(--shadow-card);
+}
+.loom-bot-session[aria-pressed="true"]::before { opacity: 1; transform: none; }
+.loom-bot-session-menu > div { transform-origin: top right; }
+.loom-bot-session-menu[data-restored] > div { animation: none; }
+.loom-bot-tools[open]:not([data-restored]) > .loom-bot-tool-list { animation: lm-enter var(--dur-base) var(--ease-out); }
+.loom-bot-loading .lm-skeleton { margin-block-start: 8px; width: min(160px, 60%); }

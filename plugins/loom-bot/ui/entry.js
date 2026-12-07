@@ -243,7 +243,7 @@ export function mount(container, sdk) {
             '<a href="/runs/' + encodeURIComponent(tool.runId) + '">' + h("openRun") + '</a>') + '</span></li>';
       }).join("") + '</ul></section>';
   }
-  function renderMessage(record) {
+  function renderMessage(record, enter, openTools) {
     const pending = approvalItems(record);
     const ordinary = (record.tools ?? []).filter(tool => tool.status !== "pending_approval");
     const actionCalls = ordinary.filter(tool => tool.tool === "invoke_action");
@@ -251,8 +251,10 @@ export function mount(container, sdk) {
       const label = escape(tool.action ?? tool.tool);
       return '<div class="lm-row"><span>' + label + '</span><span class="lm-badge">' + escape(tool.status ? t(tool.status) : tool.tool) + '</span></div>';
     });
-    const tools = toolTags.length ? '<details class="loom-bot-tools"><summary>' + h("tool") + ' · ' + toolTags.length + '</summary>' + toolTags.join("") + '</details>' : "";
-    return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") +
+    const tools = toolTags.length ? '<details class="loom-bot-tools" data-message-tools="' + escape(record.seq) + '"' +
+      (openTools.has(String(record.seq)) ? " open data-restored" : "") + '><summary>' + h("tool") + ' · ' + toolTags.length +
+      '</summary><div class="loom-bot-tool-list">' + toolTags.join("") + '</div></details>' : "";
+    return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") + (enter ? " lm-enter" : "") +
       '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
       (record.role === "assistant" && record.engine ? '<span class="lm-badge loom-bot-message-engine">' +
         escape([engineName(record.engine), record.model].filter(Boolean).join(" · ")) + '</span>' : "") + '<div class="lm-prose loom-bot-text">' +
@@ -291,11 +293,12 @@ export function mount(container, sdk) {
       finally { checkingApprovals = false; scheduleApprovalRefresh(); }
     }, 1500);
   }
-  function chat() {
+  function chat(enterMessages, openTools) {
     const selected = thread?.session?.id === active ? thread?.session : undefined;
     const changing = active && configuring.has(active);
     const busy = active && (sending.has(active) || selected && thread.busy || changing);
-    const idle = chatState === "loading" ? '<p class="lm-empty" role="status">' + h("loadingChat") + '</p>' :
+    const idle = chatState === "loading" ? '<p class="lm-empty loom-bot-loading" role="status">' + h("loadingChat") +
+      '<span class="lm-skeleton" aria-hidden="true"></span></p>' :
       chatState === "error" ? '<div class="lm-empty"><p role="alert">' + h("chatLoadFailed") + '</p>' + btn("retry", "data-retry-chat") + '</div>' :
       '<p class="lm-empty">' + h("empty") + '</p>';
     return '<div class="loom-bot-chat"><aside class="lm-card loom-bot-sessions"><div class="lm-card-head">' +
@@ -311,11 +314,12 @@ export function mount(container, sdk) {
         (modelRequests.has(selected.effectiveEngine) ? ' aria-busy="true"' : "") +
         (modelErrors.has(selected.effectiveEngine) ? ' title="' + h("engine_models_unavailable") + '"' : "") + '>' +
         modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select></div>' +
-        '<details class="loom-bot-session-menu"><summary class="lm-btn lm-btn-sm" aria-label="' + h("conversationActions") + '">' + h("more") + '</summary><div>' +
+        '<details class="loom-bot-session-menu"><summary class="lm-btn lm-btn-sm" aria-label="' + h("conversationActions") + '">' + h("more") + '</summary><div class="lm-pop-in">' +
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
         btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm lm-btn-danger") + '</div></details></div></div>' +
         '<div class="loom-bot-messages"><div class="loom-bot-message-stack">' +
-        (thread.nextBefore != null ? btn("olderMessages", "data-older-messages", "lm-btn-sm") : "") + thread.messages.map(renderMessage).join("") +
+        (thread.nextBefore != null ? btn("olderMessages", "data-older-messages", "lm-btn-sm") : "") +
+        thread.messages.map(record => renderMessage(record, enterMessages.has(record), openTools)).join("") +
         (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div></div>' +
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
@@ -409,6 +413,8 @@ export function mount(container, sdk) {
     try {
       const data = await query("sessions?thread=" + encodeURIComponent(selected ?? "latest"));
       if (chatRequest !== request || sdk.signal.aborted) return;
+      const previous = thread, previousSessions = sessions, previousOffset = nextSessionOffset;
+      const previousDefaults = defaults, previousState = chatState;
       sessions = data.sessions;
       nextSessionOffset = data.nextSessionOffset;
       if (data.thread && !sessions.some(row => row.id === data.thread.session.id)) sessions.push(data.thread.session);
@@ -424,7 +430,15 @@ export function mount(container, sdk) {
       defaults = data.defaults ?? defaults;
       chatState = "ready";
       if (view === "chat") {
-        render();
+        const same = thread?.session.id === previous?.session.id;
+        if (previousState === "ready" && same && previousOffset === nextSessionOffset &&
+          JSON.stringify([previousSessions, previous, previousDefaults]) === JSON.stringify([sessions, thread, defaults])) return;
+        const lastSeq = previous?.messages.findLast(message => Number.isSafeInteger(message.seq))?.seq ?? 0;
+        const fresh = same && previous && thread ? thread.messages.filter(message => message.seq > lastSeq) : [];
+        const optimistic = previous?.messages.at(-1);
+        const acknowledged = optimistic?.seq === undefined && optimistic?.role === "user"
+          ? fresh.find(message => message.role === "user" && message.content === optimistic.content) : undefined;
+        render(undefined, fresh.filter(message => message !== acknowledged));
         syncChatModels(thread?.session.effectiveEngine);
       }
     } catch {
@@ -471,15 +485,26 @@ export function mount(container, sdk) {
     sending.add(id);
     drafts.delete(id);
     notice = "";
-    if (thread?.session?.id === id) thread.messages = [...thread.messages, { role: "user", content: text }];
-    render();
+    const message = { role: "user", content: text };
+    if (thread?.session?.id === id) thread.messages = [...thread.messages, message];
+    render(undefined, [message]);
     try { await query(sessionPath(id) + "/messages", "POST", { text }); }
     catch (failure) { drafts.set(id, text); error(failure); }
     finally { sending.delete(id); await loadChat(active).catch(error); }
   }
 
-  function render(distanceFromBottom) {
+  let renderedView, renderedThread;
+  function render(distanceFromBottom, enter = []) {
     if (sdk.signal.aborted) return;
+    const animateView = renderedView !== undefined && renderedView !== view;
+    const threadChanged = renderedThread !== active;
+    const oldMessages = container.querySelector(".loom-bot-messages");
+    const previousScroll = !threadChanged && oldMessages &&
+      oldMessages.scrollHeight - oldMessages.clientHeight - oldMessages.scrollTop > 24 ? oldMessages.scrollTop : null;
+    const openTools = new Set(threadChanged ? [] : [...container.querySelectorAll("[data-message-tools][open]")].map(node => node.dataset.messageTools));
+    const openMenu = !threadChanged && Boolean(container.querySelector(".loom-bot-session-menu[open]"));
+    renderedView = view;
+    renderedThread = active;
     container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
       '<nav class="lm-tabs loom-bot-views" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
         '<button type="button" class="lm-tab" data-view="' + tab + '" aria-pressed="' + String(view === tab) + '">' + h(tab) + '</button>').join("") +
@@ -487,12 +512,13 @@ export function mount(container, sdk) {
       '>' + h(notice) + (notice === "saved" && savedDefaults ? ' · ' + escape(engineName(defaults.engine || null)) +
         ' · ' + escape(inheritedModel(defaults.engine)) + ' · ' + h("updatedSessions") + escape(savedDefaults.updatedSessions) : "") +
       '</div>' + (enginesLoaded && !engines.length ? noEngine() : "") +
-      (view === "chat" ? chat() : '<div class="loom-bot-panel">' + settingsPanel() + '</div>') +
+      (view === "chat" ? chat(new Set(enter), openTools) : '<div class="loom-bot-panel' + (animateView ? ' lm-enter' : '') + '">' + settingsPanel() + '</div>') +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + h("remove") +
       '</h2></div><div class="lm-dialog-body">' + h("confirm") + '</div><div class="lm-dialog-foot">' +
       '<button class="lm-btn" value="cancel">' + h("cancel") + '</button><button class="lm-btn lm-btn-danger" value="confirm">' + h("remove") +
       '</button></div></form></dialog></section>';
     for (const button of container.querySelectorAll("[data-view]")) button.onclick = () => {
+      if (view === button.dataset.view) return;
       view = button.dataset.view; notice = "";
       if (view === "chat") loadChat().catch(error); else loadSettings().catch(error);
       render();
@@ -555,8 +581,15 @@ export function mount(container, sdk) {
     if (model) model.onchange = () => change(engine.value || null, model.value || null);
     bind("[data-refresh-chat]", () => syncChatModels(thread?.session.effectiveEngine, true));
     const messages = container.querySelector(".loom-bot-messages");
-    if (messages) messages.scrollTop = messages.scrollHeight -
-      (typeof distanceFromBottom === "number" ? distanceFromBottom : 0);
+    if (animateView && view === "chat") container.querySelector(".loom-bot-chat")?.classList.add("lm-enter");
+    if (openMenu) {
+      const menu = container.querySelector(".loom-bot-session-menu");
+      if (menu) { menu.open = true; menu.dataset.restored = ""; }
+    }
+    for (const detail of container.querySelectorAll("details[data-restored]"))
+      detail.ontoggle = () => { if (!detail.open) delete detail.dataset.restored; };
+    if (messages) messages.scrollTop = typeof distanceFromBottom === "number"
+      ? messages.scrollHeight - distanceFromBottom : previousScroll ?? messages.scrollHeight;
     const persona = container.querySelector("[data-persona]");
     if (persona) {
       persona.soul.oninput = () => { settingsData.settings.soul = persona.soul.value; };

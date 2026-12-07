@@ -28,8 +28,12 @@ export const tabButton = (label, target) =>
 const section = (label, content, action = "", style = "") =>
   '<section class="lm-card nas-storage-section ' + style + '"><header class="lm-card-head"><h2>' + esc(label) +
   "</h2>" + action + "</header>" + content + "</section>";
-export const progress = (value, color, label) => Number.isFinite(value) ?
-  '<progress class="lm-progress is-' + color + '" value="' + value + '" max="100" aria-label="' + esc(label) + '"></progress>' : "";
+export function progress(value, color, label, extra = "") {
+  if (!Number.isFinite(value)) return "";
+  const percent = Math.max(0, Math.min(100, value));
+  return '<div class="lm-progress ' + extra + '" role="progressbar" aria-valuenow="' + percent + '" aria-label="' + esc(label) +
+    '"><span class="lm-progress-bar is-' + color + '" data-meter-fill="' + percent + '"></span></div>';
+}
 
 export function raidBadge(t, array, compact = false) {
   const level = raidLevel(array);

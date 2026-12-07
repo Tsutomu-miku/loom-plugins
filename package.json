@@ -13,7 +13,8 @@
     "typecheck": "npm run lint",
     "lint": "find plugins deploy test src scripts -type f \\( -name '*.mjs' -o -name '*.js' \\) -exec node --check {} \\;",
     "test": "node --test",
-    "build": "node scripts/build.mjs"
+    "build": "node scripts/build.mjs",
+    "check:styles": "node scripts/check-ui-css.mjs"
   },
   "devDependencies": {
     "cron-parser": "5.10.7",

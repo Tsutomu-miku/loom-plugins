@@ -23,6 +23,7 @@
 .docker-simple .dm-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  box-shadow: var(--shadow-card);
 }
 
 .docker-simple .dm-kpi {
@@ -87,7 +88,10 @@
   grid-template-columns: 20px minmax(0, 1fr) minmax(0, .95fr) minmax(70px, .55fr) minmax(95px, .62fr) 38px minmax(120px, 186px);
 }
 .docker-simple :is(.dm-container-row, .dm-resource-row) + :is(.dm-container-row, .dm-resource-row) { border-top: 1px solid var(--border-subtle); }
-.docker-simple :is(.dm-container-row, .dm-resource-row):hover { background: var(--bg-hover); }
+.docker-simple :is(.dm-container-row, .dm-resource-row) {
+  transition: background-color var(--control-transition), border-color var(--control-transition);
+}
+.docker-simple :is(.dm-container-row, .dm-resource-row):is(:hover, :focus-within) { background: var(--bg-hover); }
 .docker-simple :is(.dm-container-row, .dm-resource-row) > * { min-width: 0; }
 .docker-simple .dm-container-name strong, .docker-simple .dm-resource-row strong { font-size: 13px; overflow-wrap: anywhere; }
 .docker-simple .dm-container-name .dm-line:first-child { flex-wrap: nowrap; }
@@ -130,6 +134,7 @@
   white-space: pre-wrap;
 }
 .docker-simple .dm-log-stream { min-height: 110px; }
+.docker-simple .dm-log-loading .lm-skeleton { width: min(165px, 70%); margin-top: 8px; }
 .docker-simple .dm-copy-field { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .docker-simple .dm-form { display: grid; gap: 10px; }
 .docker-simple .dm-detail-section { padding-block: 8px; border-top: 1px solid var(--border-subtle); }

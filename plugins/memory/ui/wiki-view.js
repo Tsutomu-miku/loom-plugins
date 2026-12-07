@@ -42,6 +42,10 @@ const html = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 const docPath = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const titleText = page => page.title || page.path;
 const link = (path, text) => '<button type="button" class="lm-wiki-link" data-open="' + html(path) + '">' + html(text) + '</button>';
+const diff = value => value.split("\n").map(line => {
+  const tone = line.startsWith("+") ? "add" : line.startsWith("-") ? "remove" : "position";
+  return '<span class="lm-wiki-diff-' + tone + '">' + html(line) + '</span>';
+}).join("\n");
 
 function inline(raw) {
   return html(raw).replace(/\[\[([a-z0-9_-]+\/[a-z0-9_-]+)\]\]/g, (_, path) => link("wiki/" + path + ".md", path))
@@ -103,6 +107,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
     return rows.map(page => `<button type="button" data-open="${html(page.path)}" class="lm-wiki-page"
       aria-current="${selected === page.path && !draft?.creating ? "page" : "false"}">${html(titleText(page))}</button>`).join("");
   }
+  let renderedPage;
   function wiki() {
     const items = pages ?? [];
     const categories = new Map();
@@ -121,7 +126,10 @@ export function createWikiView(sdk, api, rerender, showTab) {
       ${archive.length ? `<details class="lm-wiki-group" ${active?.archived ? "open" : ""}><summary>${html(t("archive"))} · ${archive.length}</summary>${pageButtons(archive)}</details>` : ""}
       </aside>`;
     const detail = draft ? editor() : active && !loading ? preview(active) : `<p class="lm-empty">${html(t(pages && !loading ? "choose" : "loading"))}</p>`;
-    return `<div class="lm-wiki-layout">${directory}<section class="lm-card lm-wiki-detail">${alert(message, failed)}${detail}</section></div>`;
+    const pageKey = draft ? "editor/" + (draft.path ?? "new") : active?.path;
+    const enter = pageKey && renderedPage && renderedPage !== pageKey;
+    renderedPage = pageKey;
+    return `<div class="lm-wiki-layout">${directory}<section class="lm-card lm-wiki-detail${enter ? " lm-enter" : ""}">${alert(message, failed)}${detail}</section></div>`;
   }
   function preview(page) {
     return `<header class="lm-wiki-doc-head"><div><span class="lm-help">${html(page.path)}</span><h2>${html(titleText(page))}</h2></div>
@@ -154,7 +162,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
       ${historyPage?.entries.length ? historyPage.entries.map(row => `<article class="lm-wiki-revision">
         <div class="lm-wiki-doc-head"><div><strong>${html(row.path)}</strong><div class="lm-help">${html(t(row.action))} · ${html(date(row.createdAt))} · ${html(row.actor)}</div></div>
         ${row.restorable ? button("rollback", 'data-rollback="' + row.id + '"', "lm-btn-sm") : ""}</div>
-        ${row.diff ? `<details><summary>${html(t("diff"))}</summary><pre>${html(row.diff)}</pre></details>` : ""}</article>`).join("") :
+        ${row.diff ? `<details><summary>${html(t("diff"))}</summary><pre>${diff(row.diff)}</pre></details>` : ""}</article>`).join("") :
       `<p class="lm-empty">${html(t("noHistory"))}</p>`}
       ${historyPage?.nextBefore ? button("more", "data-more-revisions") : ""}</section>`;
   }

@@ -4,7 +4,7 @@ import { settingsForm, editService } from "./settings.js";
 import { cloudPanel, trafficBanner } from "./cloud.js";
 import { dot, localRoute, overviewCards, safeTone, serviceCards } from "./services.js";
 import { icon, pluginIcon } from "./icons.js";
-import { ioBars, ring, thermalScale } from "./visuals.js";
+import { ioBars, meterElements, moveMeters, ring, thermalScale } from "./visuals.js";
 import { raidBadge, storageOverview, storagePage } from "./storage.js";
 
 const pagePath = "/p/nas-dashboard";
@@ -140,10 +140,15 @@ export function mountPage(container, sdk) {
   let heroRequest = 0, heroUpdatedAt = 0, heroWidth = 0;
   const t = (zh, en) => locale === "en" ? en : zh;
   const tTabs = () => [t("总览", "Overview"), t("存储", "Storage"), t("趋势", "Trends"), t("设置", "Settings")];
+  let renderedTab;
   const render = () => {
     if (sdk.signal.aborted) return;
     if (dialog?.open) return; // Avoid replacing controls while editing a modal.
-    const standby = '<p class="lm-banner">' + t("正在等待主机采样…", "Waiting for host metrics…") + "</p>";
+    const enter = renderedTab !== undefined && renderedTab !== current;
+    const previous = enter ? [] : [...root.querySelectorAll(meterElements)];
+    renderedTab = current;
+    const standby = '<p class="lm-banner nas-standby" role="status">' + t("正在等待主机采样…", "Waiting for host metrics…") +
+      '<span class="lm-skeleton" aria-hidden="true"></span></p>';
     const systemOpen = root.querySelector(".nas-system")?.open;
     const scroll = [...root.querySelectorAll(".nas-table-wrap")].map(table => table.scrollLeft);
     let body, hero;
@@ -180,7 +185,8 @@ export function mountPage(container, sdk) {
       (current === "overview" ? trafficBanner(t, overview?.cloudTraffic) : "") +
       (feedback ? '<p role="status" class="lm-banner is-' + feedback[0] + '">' + esc(t(...feedback.slice(1))) + "</p>" : "") +
       (overview?.historyFault ? '<p class="lm-banner is-warn">' + t("历史记录暂时无法写入。", "Historical samples could not be saved.") + "</p>" : "") +
-      '<div id="nas-panel" role="tabpanel" aria-labelledby="nas-' + current + '">' + body + "</div>";
+      '<div id="nas-panel" role="tabpanel" aria-labelledby="nas-' + current + '"' + (enter ? ' class="lm-enter"' : "") + '>' + body + "</div>";
+    moveMeters(previous, [...root.querySelectorAll(meterElements)], root);
     if (focusedTab) root.querySelector("#nas-" + current)?.focus();
     if (heroControl) root.querySelector('[data-' + heroSelector + '="' + CSS.escape(heroControl.getAttribute("data-" + heroSelector)) + '"]')?.focus({ preventScroll: true });
     if (systemOpen) root.querySelector(".nas-system")?.setAttribute("open", "");

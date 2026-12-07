@@ -11,11 +11,11 @@
 .lm-wiki-directory .lm-card-head { flex-wrap: wrap; }
 .lm-wiki-directory .lm-field { margin-block: 12px; }
 .lm-wiki-group { display: grid; gap: 3px; margin-top: 14px; }
-.lm-wiki-group h3, .lm-wiki-group summary { margin-block: 0 5px; color: var(--lm-muted, var(--muted-foreground)); font-size: .82rem; }
+.lm-wiki-group h3, .lm-wiki-group summary { margin-block: 0 5px; color: var(--text-muted); font-size: .82rem; }
 .lm-wiki-page { background: transparent; color: inherit; font: inherit; text-align: left; width: 100%; padding: 8px 10px; border: 0; border-radius: 6px; overflow-wrap: anywhere; }
-.lm-wiki-page:hover, .lm-wiki-page[aria-current="page"] { background: var(--lm-hover, var(--accent)); }
+.lm-wiki-page:hover, .lm-wiki-page[aria-current="page"] { background: var(--bg-hover); }
 .lm-wiki-page[aria-current="page"] { font-weight: 650; }
-.lm-wiki-link { background: none; border: 0; padding: 0; color: var(--lm-brand, var(--primary)); text-decoration: underline; text-underline-offset: 2px; font: inherit; }
+.lm-wiki-link { background: none; border: 0; padding: 0; color: var(--brand-fg); text-decoration: underline; text-underline-offset: 2px; font: inherit; }
 .lm-wiki-doc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; overflow-wrap: anywhere; }
 .lm-wiki-doc-head h2 { margin-block: 2px 0; font-size: 1.16rem; font-weight: 650; }
 .lm-wiki-tags { margin-top: 8px; flex-wrap: wrap; }
@@ -25,16 +25,44 @@
 .lm-wiki-body h2 { font-size: 1.05rem; }
 .lm-wiki-body :is(p, blockquote) { margin: 0 0 .65rem; }
 .lm-wiki-body ul { list-style: disc; padding-inline-start: 1.5rem; margin: 0 0 .65rem; }
-.lm-wiki-body blockquote { border-inline-start: 2px solid var(--lm-border, var(--border)); padding-inline-start: 10px; }
-.lm-wiki-backlinks { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--lm-border, var(--border)); }
+.lm-wiki-body blockquote { border-inline-start: 2px solid var(--border-subtle); padding-inline-start: 10px; }
+.lm-wiki-backlinks { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
 .lm-wiki-backlinks h3 { margin: 0 0 8px; }
 .lm-wiki-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
 .lm-wiki-source { font-family: var(--font-mono); resize: vertical; }
-.lm-wiki-revision { border-top: 1px solid var(--lm-border, var(--border)); padding-block: 12px; margin-block: 8px; overflow-wrap: anywhere; }
+.lm-wiki-revision { border-top: 1px solid var(--border-subtle); padding-block: 12px; margin-block: 8px; overflow-wrap: anywhere; }
 .lm-wiki-revision details { margin-block: 8px 0; }
-.lm-wiki-revision pre, .lm-wiki-body pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--lm-hover, var(--accent)); border-radius: 6px; }
+.lm-wiki-revision pre, .lm-wiki-body pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; background: var(--bg-hover); border-radius: 6px; }
 .lm-wiki-organize { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-.lm-wiki-organize form { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--lm-border, var(--border)); }
+.lm-wiki-organize form { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
 @container memory (max-width: 690px) {
   .lm-wiki-layout, .lm-wiki-organize, .lm-wiki-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.lm-memory-panel { display: grid; min-width: 0; gap: 12px; }
+.lm-wiki-page {
+  position: relative;
+  transition: background-color var(--control-transition), color var(--control-transition);
+}
+.lm-wiki-page::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-fg);
+  opacity: 0;
+  transform: scaleY(0.55);
+  transition: opacity var(--control-transition), transform var(--control-transition);
+}
+.lm-wiki-page[aria-current="page"] { background: var(--brand-soft); }
+.lm-wiki-page[aria-current="page"]::before { opacity: 1; transform: none; }
+.lm-wiki-revision pre {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  box-shadow: var(--shadow-card);
+}
+.lm-wiki-diff-add { color: var(--status-ok-fg); }
+.lm-wiki-diff-remove { color: var(--status-danger-fg); }
+.lm-wiki-diff-position { color: var(--text-muted); }

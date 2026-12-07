@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: memory
 name: 长期记忆
-version: 0.3.0
+version: 0.3.1
 description: 维护个人 Wiki、跨层检索与回滚记忆变更。
 tags: [ai, memory]
 provides: [memory]
