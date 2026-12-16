@@ -598,3 +598,57 @@ test("the Bot injects a bounded action index on the first turn and after /new", 
   assert.match(prompts[0],/Group several reads in one batch_invoke/);
   assert.doesNotMatch(prompts[0],/before invoking them/);
 });
+
+test("only paired private Weixin can confirm an in-flight shell request, preserving the original thread", async t => {
+  const f = await fixture(t);
+  f.ctx.config = { weixinCodexShell: true, shellContext: "Use SSH host my-store." };
+  const owner = { channelId: "weixin:one", platform: "weixin", senderId: "owner",
+    conversationId: "owner", isDefaultConversation: true };
+  f.services.set("weixin-approvals", { canAuthorize: p => p.isDefaultConversation &&
+    p.conversationId === "owner" && p.senderId === "owner" && p.channelId === "weixin:one" });
+  const requests = [], responses = [], accepted = [];
+  f.ctx.channels.send = async (_, msg) => { responses.push(msg.text); return { ok: true }; };
+  const engine = { id: "codex", pluginId: "ai-engines", status: "ready" };
+  f.ctx.engines = { list: () => [engine], get: id => id === "codex" ? engine : undefined,
+    async run(_, req) {
+      requests.push(req);
+      if (req.onCommandApproval) accepted.push(await req.onCommandApproval(
+        { command: "ssh my-store hostname", cwd: "/work" }, req.signal));
+      return { ok: true, text: "finished", nativeSessionId: "original-thread" };
+    } };
+  installBot(f.ctx);
+  await f.call("PUT/settings", { enabledChannels: [owner.channelId], allowedSenders: ["owner", "other"] });
+  const handler = f.handlers.get("channel.message.received");
+  let number = 0;
+  const post = (text, extras = {}, source = "channels") => handler({ source,
+    payload: { ...owner, messageId: String(++number), text, ...extras } });
+  const waitFor = async check => {
+    for (let i = 0; i < 100 && !check(); i++) await pause(5);
+    assert.ok(check());
+  };
+  post("spoof", {}, "workflows");
+  post("diagnose");
+  await waitFor(() => responses.length === 1);
+  assert.match(responses[0], /ssh my-store hostname/);
+  assert.match(requests[0].prompt, /Use SSH host my-store/);
+  const ok = responses[0].match(/\/ok \w+/)[0];
+  post(ok, { senderId: "other" });
+  post(ok, {}, "workflows");
+  post(ok, { isDefaultConversation: false });
+  await pause(10);
+  assert.deepEqual(accepted, []);
+  post(ok);
+  await waitFor(() => accepted.length && responses.includes("finished"));
+  post("continue");
+  await waitFor(() => responses.length === 3);
+  assert.equal(requests[1].nativeSessionId, "original-thread");
+  post(ok);
+  post(responses[2].match(/\/deny \w+/)[0]);
+  await waitFor(() => accepted.length === 2);
+  assert.deepEqual(accepted, [true, false]);
+  post("other", { senderId: "other", conversationId: "other", isDefaultConversation: false });
+  await waitFor(() => requests.length === 3);
+  await f.action("send_message", { text: "workflow" });
+  assert.equal(requests.length, 4);
+  assert.ok(requests.slice(2).every(x => !x.onCommandApproval && x.sandbox === "read-only"));
+});

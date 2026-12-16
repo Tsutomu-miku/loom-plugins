@@ -1,3 +1,4 @@
+import { interactiveCodex } from "./interactive-codex.mjs";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -22,13 +23,18 @@ export function engineEnvironment(env, directory) {
   };
 }
 
-function codexArgs({ servers, nativeId, model, reasoningEffort, sandbox, attachments }) {
-  const args = ["exec", "--json", "--sandbox", sandbox, "--skip-git-repo-check", "--ignore-user-config",
+function codexArgs({ interactive, servers, nativeId, model, reasoningEffort, sandbox, attachments }) {
+  const args = interactive ? ["app-server", "--listen", "stdio://",
+    "-c", "features.shell_tool=true", "-c", "features.unified_exec=true", "-c", "features.hooks=false",
+    "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
+    "-c", 'shell_environment_policy.inherit="none"',
+    "-c", "shell_environment_policy.set={PATH=" + JSON.stringify(process.env.PATH) + ",HOME=" + JSON.stringify(process.env.HOME) + "}",
+  ] : ["exec", "--json", "--sandbox", sandbox, "--skip-git-repo-check", "--ignore-user-config",
     "-c", 'approval_policy="never"',
     "-c", "features.skill_search=false", "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
     "-c", 'shell_environment_policy.inherit="none"',
   ];
-  if (sandbox === "read-only") args.push("-c", "features.shell_tool=false", "-c", "features.unified_exec=false");
+  if (!interactive && sandbox === "read-only") args.push("-c", "features.shell_tool=false", "-c", "features.unified_exec=false");
   for (const [id, server] of servers) {
     const key = "mcp_servers." + id;
     args.push("-c", key + ".command=" + JSON.stringify(server.command),
@@ -39,6 +45,7 @@ function codexArgs({ servers, nativeId, model, reasoningEffort, sandbox, attachm
       args.push("-c", `${key}.tools.${tool}.approval_mode="approve"`);
     }
   }
+  if (interactive) return args;
   if (nativeId) args.push("resume", "--json");
   for (const file of attachments) if (file.inline) args.push("--image", file.path);
   if (model) args.push("--model", model);
@@ -189,7 +196,8 @@ export async function runEngine({ root, workdir, engine, binary = engine, prompt
   const directory = mkdtempSync(join(root, "engine-"));
   try {
     const env = engineEnvironment(process.env, directory);
-    const options = { servers, nativeId, model, reasoningEffort, disabled, directory, sandbox, attachments };
+    const interactive = engine === "codex" && sandbox === "read-only" && typeof callbacks?.onCommandApproval === "function";
+    const options = { interactive, servers, nativeId, model, reasoningEffort, disabled, directory, sandbox, attachments };
     let args;
     if (engine === "codex") {
       for (const { env: variables } of servers.values()) for (const [key, value] of Object.entries(variables ?? {})) {
@@ -204,7 +212,7 @@ export async function runEngine({ root, workdir, engine, binary = engine, prompt
     const child = launch(binary, args, { cwd: workdir, env, stdio: ["pipe", "pipe", "pipe"], detached: process.platform !== "win32" });
     const { state, read } = createOutputReader(engine, callbacks ?? onProgress, !!nativeId);
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
-    let stderr = "", timer;
+    let stderr = "", timer, grace;
     child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-8192); });
     let diagnostics, bridgeFailed = false;
     if (engine === "dsh" && servers.size) {
@@ -214,7 +222,7 @@ export async function runEngine({ root, workdir, engine, binary = engine, prompt
           dshServerId(id) + " (@deepseek-ai/dsh-mcp-client):"))) bridgeFailed = true;
       });
     }
-    lines.on("line", read);
+    if (!interactive) lines.on("line", read);
     function kill(sig) {
       if (!child.pid) return;
       try {
@@ -239,18 +247,23 @@ export async function runEngine({ root, workdir, engine, binary = engine, prompt
         child.once("close", resolve);
       });
       const files = attachments.map(({ path, name, mime }) => JSON.stringify({ path, name, mime })).join("\n");
-      child.stdin.end(files ? `${prompt}\n\nLocal attachments:\n${files}` : prompt);
+      if (interactive) interactiveCodex({ child, lines, read, signal, prompt, cwd: workdir, nativeId, model,
+        approve: callbacks.onCommandApproval, stop() {
+          grace = setTimeout(cancel, 1500).unref();
+        } });
+      else child.stdin.end(files ? `${prompt}\n\nLocal attachments:\n${files}` : prompt);
       const code = await exit;
       const text = state.text.replace(/\bloom_mcp_[a-f0-9]{64}\b/g, "[REDACTED]").trim().slice(0, 16000);
       if (signal.aborted) return { ...state, text, error: signal.reason?.name === "TimeoutError" ? "engine_timeout" : "stopped" };
       if (bridgeFailed) return { ...state, text: "", error: "dsh_mcp_unavailable" };
-      if (code === 0 && state.complete && text) return { ...state, text, error: undefined };
+      if ((code === 0 || interactive) && state.complete && text) return { ...state, text, error: undefined };
       const error = state.error ?? (engine === "dsh" && /missing_credential|credential|api.?key/i.test(stderr)
         ? "dsh_credential_required" : engine + "_failed");
       return { ...state, text, error };
     } finally {
       signal.removeEventListener("abort", cancel);
       clearTimeout(timer);
+      clearTimeout(grace);
       lines.close();
       diagnostics?.close();
     }
