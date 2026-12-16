@@ -49,11 +49,11 @@ export function openStore(dataDir) {
   const active = query("SELECT * FROM workflow_runs WHERE status IN " + live + " ORDER BY started_at");
   const byWorkflow = query("SELECT * FROM workflow_runs WHERE workflow_id = ? ORDER BY started_at DESC, rowid DESC LIMIT ?");
   const recent = query("SELECT * FROM workflow_runs ORDER BY started_at DESC, rowid DESC LIMIT ?");
-  const last = query("SELECT run_id, status, trigger, started_at, finished_at, dry_run FROM workflow_runs WHERE workflow_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1");
+  const last = query("SELECT * FROM workflow_runs WHERE workflow_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1");
   const trim = query(`DELETE FROM workflow_runs WHERE run_id IN (
     SELECT run_id FROM workflow_runs ORDER BY started_at DESC, rowid DESC LIMIT -1 OFFSET 200
   ) AND status NOT IN ${live}`);
-  const count = query("SELECT COUNT(*) AS n FROM workflow_runs WHERE status IN " + live);
+  const count = query("SELECT COUNT(*) AS n FROM workflow_runs WHERE status = 'running'");
   const hasActive = query("SELECT 1 AS active FROM workflow_runs WHERE workflow_id = ? AND status IN " + live);
   db.exec(`CREATE TABLE IF NOT EXISTS workflow_triggers (
     workflow_id TEXT PRIMARY KEY, rules_json TEXT NOT NULL, started_at INTEGER, skipped_at INTEGER, skip_reason TEXT
@@ -90,11 +90,7 @@ export function openStore(dataDir) {
     active: () => active.all().map(job),
     hasActive: id => Boolean(hasActive.get(id)),
     activeCount: () => count.get().n,
-    last: id => {
-      const row = last.get(id);
-      return row && { id: row.run_id, status: row.status, trigger: row.trigger, startedAt: row.started_at,
-        finishedAt: row.finished_at, dryRun: Boolean(row.dry_run) };
-    },
+    last: id => job(last.get(id)),
     write(run, isNew = false) {
       transaction(() => {
         write.run(run.id, run.workflowId, run.workflowName, run.trigger, run.status, Number(run.dryRun),

@@ -1,5 +1,10 @@
 import { usePluginStyles } from "./generated-styles.js";
 const copy = {
+  resend: ["仅补发失败通知", "Resend failed delivery only"], resent: ["已补发", "Resent"],
+  resend_unavailable: ["未能补发，请检查投递记录和渠道状态。", "Unable to resend. Check delivery records and channels."],
+  launched: ["启动成功", "Launched"], workflow: ["工作流", "Workflow"],
+  notification_failed: ["通知发送失败", "Notification failed"],
+  completed_with_errors: ["部分失败", "Completed with errors"], interrupted: ["已中断", "Interrupted"],
   title: ["定时任务", "Scheduled jobs"], add: ["新建任务", "New job"], edit: ["编辑", "Edit"], remove: ["删除", "Delete"],
   empty: ["暂无定时任务", "No scheduled jobs"], load: ["正在加载…", "Loading…"], reload: ["刷新", "Refresh"],
   name: ["名称", "Name"], target: ["Loom 动作", "Loom action"], select: ["选择动作", "Select an action"],
@@ -54,6 +59,19 @@ export function mount(container, sdk) {
   }).format(value) : "—";
   let jobs, actions, dialog, error = "", pending = false;
 
+  function outcome(attempt) {
+    const run = attempt?.workflow;
+    if (!run) return "";
+    const href = "/p/workflows?workflow=" + encodeURIComponent(run.workflowId) + "&run=" + encodeURIComponent(run.id);
+    return '<div class="lm-actions"><span>' + label("launched") + ' · ' + label("workflow") + ' ' +
+      label(run.status) + '</span>' + (run.id ? '<a class="lm-btn lm-btn-sm" href="' + escape(href) + '">' +
+        label("details") + '</a>' : "") + (run.failures ?? []).map(step =>
+        '<span>' + escape(step.label || step.id) + ' · ' + label(step.error || "failed") + '</span>' +
+        (step.resentAt ? label("resent") : step.retryable ?
+          '<button class="lm-btn lm-btn-sm" data-command="resend" data-attempt="' + escape(attempt.id) +
+          '" data-run="' + escape(run.id) + '" data-step="' + escape(step.id) + '">' + label("resend") + '</button>' : "")
+      ).join("") + '</div>';
+  }
   function jobRow(job) {
     const locked = busy.has(job.attempts[0]?.status);
     return `<section class="lm-card scheduler-job" data-job="${job.id}">
@@ -70,11 +88,12 @@ export function mount(container, sdk) {
         ${job.attempts[0]?.status === "pending_approval" ?
           `<a class="lm-btn" href="/approvals">${label("approvalQueue")}</a><button class="lm-btn" data-command="cancelApproval">${label("cancelApproval")}</button>` : ""}
       </div>
-      <details><summary>${label("history")}${job.attempts.length ? " · " + label(job.attempts[0].status) : ""}</summary>
+      ${outcome(job.attempts[0])}
+      <details><summary>${label("history")}${job.attempts.length ? " · " + label(job.attempts[0].workflow?.status ?? job.attempts[0].status) : ""}</summary>
         ${job.attempts.map(attempt => `<div class="lm-row">
-          <div class="lm-row-main"><time>${escape(format(attempt.scheduledAt ?? attempt.startedAt, job.timezone))}</time> · ${label(attempt.source)}
+          <div class="lm-row-main"><time>${escape(format(attempt.scheduledAt ?? attempt.startedAt, job.timezone))}</time> · ${label(attempt.source)}${attempt === job.attempts[0] ? "" : outcome(attempt)}
            ${attempt.error ? `<p class="lm-help">${label(attempt.error)}</p>` : ""}</div>
-          <span class="lm-badge">${label(attempt.status)}</span>
+          <span class="lm-badge">${label(attempt.workflow ? "launched" : attempt.status)}</span>
           ${attempt.runId ? `<a class="lm-btn lm-btn-sm" href="/runs/${attempt.runId}">${label("details")}</a>` : ""}
         </div>`).join("") || `<p class="lm-empty">${label("noRuns")}</p>`}
       </details></section>`;
@@ -213,6 +232,8 @@ export function mount(container, sdk) {
     try {
       if (action === "add" || action === "edit") await edit(job);
       else {
+        if (action === "resend") await api("jobs/" + job.id + "/attempts/" + encodeURIComponent(button.dataset.attempt) +
+          "/resend", "POST", { runId: button.dataset.run, stepId: button.dataset.step });
         if (action === "run") await api("jobs/" + job.id + "/run", "POST");
         if (action === "toggle") await api("jobs/" + job.id, "PATCH", { enabled: !job.enabled });
         if (action === "remove") await api("jobs/" + job.id, "DELETE");

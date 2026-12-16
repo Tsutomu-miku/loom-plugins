@@ -49,7 +49,7 @@ async function fixture(t) {
     getService: () => ({ send: async payload => { notices.push(payload); return { ok: true }; } }),
     registerAction: action => actionMap.set(action.id, action),
     registerRoute: route => routes.set(route.method + " " + route.path, route),
-    registerSummary: () => {}, onActivate: fn => { lifecycle.start = fn; }, onDispose: fn => { lifecycle.stop = fn; },
+    provideService: () => {}, registerSummary: () => {}, onActivate: fn => { lifecycle.start = fn; }, onDispose: fn => { lifecycle.stop = fn; },
   };
   let runner;
   t.after(async () => {
@@ -320,4 +320,54 @@ test("registers the MCP contract and launches scheduled runs from it", async t =
   await delay(25);
   assert.equal(calls[0].trigger, "schedule");
   assert.equal(fromTemplate("docker-weekly", "en").enabled, false);
+});
+
+test("approval waits release slots, keep per-flow exclusion and reacquire slots before advancing", async t => {
+  const { open, runs, calls, ctx } = await fixture(t);
+  const engine = open(), waits = [];
+  for (let i = 0; i < 8; i++) {
+    const flow = engine.save(workflow([action("hold", "sample.confirm"), action("next", "sample.read")]));
+    const run = engine.start(flow.id, {}, { trigger: "schedule" });
+    waits.push(await waitFor(engine, run.id, "pending_approval"));
+    assert.throws(() => engine.start(flow.id, {}, { trigger: "schedule" }), /workflow_busy/);
+  }
+  const release = Promise.withResolvers();
+  ctx.getService = () => ({ send: () => release.promise });
+  const busy = Array.from({ length: 8 }, () => {
+    const flow = engine.save(workflow([{ ...notify, body: "busy" }]));
+    return engine.start(flow.id, {}, { trigger: "schedule" });
+  });
+  const child = runs.get(waits[0].steps[0].childRunId);
+  Object.assign(child, { status: "succeeded", result: { ok: true } });
+  try {
+    await delay(35);
+    assert.equal(calls.length, 8);
+  } finally { release.resolve({ ok: true }); }
+  await waitFor(engine, busy[7].id, "succeeded");
+  await waitFor(engine, waits[0].id, "succeeded");
+  assert.equal(calls.length, 9);
+  runs.get(waits[1].steps[0].childRunId).status = "rejected";
+  await waitFor(engine, waits[1].id, "rejected");
+  assert.equal(calls.length, 9);
+});
+
+test("resending a failed notification never executes an earlier or later action", async t => {
+  const { ctx, open, calls } = await fixture(t);
+  const retries = [];
+  ctx.getService = () => ({ send: async () => ({ ok: false }), retryFailed: async (...args) => { retries.push(args); return true; } });
+  const engine = open();
+  const flow = engine.save(workflow([action("first", "sample.read"), { ...notify, body: "Done" }, action("next", "sample.write")]));
+  const run = engine.start(flow.id, {}, { trigger: "schedule" });
+  await waitFor(engine, run.id, "failed");
+  const [step] = engine.list()[0].lastRun.failures;
+  assert.equal(step.id, "notice");
+  assert.equal(step.retryable, true);
+  await assert.rejects(engine.resend(run.id, "first"), /resend_unavailable/);
+  const results = await Promise.allSettled([engine.resend(run.id, "notice"), engine.resend(run.id, "notice")]);
+  assert.deepEqual(results.map(row => row.status), ["fulfilled", "rejected"]);
+  assert.equal(engine.summary(run.id).status, "failed");
+  assert.ok(engine.summary(run.id).failures[0].resentAt);
+  await assert.rejects(engine.resend(run.id, "notice"), /resend_unavailable/);
+  assert.deepEqual(retries, [[run.id + ":notice", "workflows:" + flow.id]]);
+  assert.deepEqual(calls.map(row => row.fqn), ["sample.read"]);
 });

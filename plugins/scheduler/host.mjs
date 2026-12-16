@@ -9468,6 +9468,20 @@ function createScheduler(ctx, { now = Date.now } = {}) {
   function last(job) {
     return job.attempts[0];
   }
+  function workflowResult(attempt) {
+    if (attempt.status !== "succeeded" || !validRun(attempt.runId)) return;
+    try {
+      const run = ctx.runs.get(attempt.runId);
+      if (run.action !== "workflows.run") return;
+      if (!run.node_id || run.node_id === "local") {
+        const id = run.result?.data?.id;
+        const summary = id && ctx.getService("workflow-runs")?.summary?.(id);
+        if (summary?.id === id && summary.workflowId === run.result.data.workflowId) return summary;
+      }
+    } catch {
+    }
+    return { status: "unconfirmed" };
+  }
   function locked(job) {
     return inFlight.has(job.id) || running.has(last(job)?.status);
   }
@@ -9629,7 +9643,19 @@ function createScheduler(ctx, { now = Date.now } = {}) {
       for (const job of jobs.values())
         if (last(job)?.runId === runId) reconcile(job);
     },
-    list: () => [...jobs.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    list: ({ results = false } = {}) => [...jobs.values()].sort((a, b) => a.name.localeCompare(b.name)).map((job) => !results || job.action !== "workflows.run" ? job : { ...job, attempts: job.attempts.map((attempt) => ({ ...attempt, workflow: workflowResult(attempt) })) }),
+    async resend(jobId, attemptId, body) {
+      const job = get(jobId);
+      const attempt = job.attempts.find((row) => row.id === attemptId);
+      const result = attempt && workflowResult(attempt);
+      if (!result?.id || result.id !== body?.runId || !result.failures.some((step) => step.retryable && step.id === body.stepId))
+        throw new ScheduleError("resend_unavailable", 409);
+      try {
+        return await ctx.getService("workflow-runs").resend(result.id, body.stepId);
+      } catch {
+        throw new ScheduleError("resend_unavailable", 409);
+      }
+    },
     preview(body) {
       return { next: occurrences(body?.cron, body?.timezone, now(), 3) };
     },
@@ -9713,7 +9739,8 @@ function apply(ctx) {
       }
     }
   });
-  route("GET", "/jobs", () => ({ jobs: scheduler.list() }));
+  route("GET", "/jobs", () => ({ jobs: scheduler.list({ results: true }) }));
+  route("POST", "/jobs/:id/attempts/:attempt/resend", ({ params, body }) => scheduler.resend(params.id, params.attempt, body));
   route("GET", "/actions", async () => ({ actions: await scheduler.actions() }));
   route("GET", "/action", ({ query }) => scheduler.contract(query));
   route("POST", "/preview", ({ body }) => scheduler.preview(body));

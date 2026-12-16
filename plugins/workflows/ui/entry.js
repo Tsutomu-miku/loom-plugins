@@ -24,9 +24,15 @@ export function mount(container, sdk) {
   let error = "", listLoading = false, navigation = 0, disposed = false, lastVariableField;
   const contracts = new Map();
 
+  function failures(run) {
+    return (run.failures ?? []).map(step => '<div class="lm-actions"><span>' +
+      escape(step.label || step.id) + ' · ' + escape(ui.t(step.error || "failed")) + '</span>' +
+      (step.resentAt ? ui.t("resent") : step.retryable ? ui.button("resend", attributes("resend") +
+        ' data-run="' + escape(run.id) + '" data-step="' + escape(step.id) + '"', "lm-btn-sm") : "") + '</div>').join("");
+  }
   function lastRun(run) {
     return run ? ui.badge(run.status) + '<time>' + escape(ui.stamp(run.startedAt)) + "</time><small>" +
-      elapsed(run) + "</small>" : '<small>' + ui.t("noRuns") + "</small>";
+      elapsed(run) + "</small>" + failures(run) : '<small>' + ui.t("noRuns") + "</small>";
   }
   function listMarkup() {
     const header = '<header class="lm-page-head wf-list-head"><h1 class="lm-title">' + ui.t("title") +
@@ -75,7 +81,7 @@ export function mount(container, sdk) {
       item.dryRun ? ui.t("trial") : "", ui.t(item.status), elapsed(item)].filter(Boolean).join(" · ")]);
     return '<div class="wf-history">' + ui.select("chooseRun", "run", options, workspace.runId, "data-run-choice") +
       (run ? '<div class="wf-history-meta">' + ui.badge(run.status) + (run.dryRun ? ui.badge("trial") : "") +
-        '<span>' + escape(ui.triggerName(run)) + ' · ' + elapsed(run) + "</span></div>" : "") + "</div>";
+        '<span>' + escape(ui.triggerName(run)) + ' · ' + elapsed(run) + "</span>" + failures(run) + "</div>" : "") + "</div>";
   }
   function drawCanvas() {
     const panel = root.querySelector("[data-canvas]");
@@ -539,6 +545,12 @@ export function mount(container, sdk) {
       }
     }
     void handle(async () => {
+      if (command === "resend") {
+        error = "";
+        await api("/runs/" + encodeURIComponent(button.dataset.run) + "/resend", "POST", { stepId: button.dataset.step });
+        if (workspace) await readRuns(workspace);
+        await refresh();
+      }
       if (command === "reload") { error = ""; await refresh(); }
       if (command === "templates") await showTemplates();
       if (command === "add") stage();
