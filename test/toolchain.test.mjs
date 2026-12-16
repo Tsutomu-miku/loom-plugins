@@ -1,129 +1,166 @@
 import assert from "node:assert/strict";
-import test from "node:test";
-import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import test from "node:test";
 import { createToolchain, metadata, newer } from "../plugins/ai-engines/toolchain.mjs";
 
 const integrity = "sha512-" + Buffer.alloc(64, 7).toString("base64");
-const codex = { name: "@openai/codex", version: "2.0.0",
-  dist: { tarball: "https://registry.npmjs.org/@openai/codex/-/codex-2.0.0.tgz", integrity } };
-const dsh = { name: "@deepseek-ai/dsh", version: "1.0.0",
-  dist: { tarball: "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-1.0.0.tgz", integrity } };
-const agy = { version: "2.0.0", url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/2.0.0-fixture/main.tar.gz",
-  sha512: "a".repeat(128) };
+const registry = "https://registry.npmjs.org";
+const proxy = "http://fixture-proxy:7890/";
+const names = { codex: "@openai/codex", dsh: "@deepseek-ai/dsh" };
+const npmRelease = (id, version) => ({
+  name: names[id], version, dist: { tarball: registry + "/" + names[id] + "/download.tgz", integrity },
+});
+const agy = {
+  version: "2.0.0", url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/2.0.0-fixture/agy",
+};
+const launcher = version => "#!/bin/sh\nprintf '%s\\n' '" + version + "'\n";
+const output = stdout => ({ stdout, stderr: "" });
 
-test("versions compare semver and only accept official release authorities and strong checksums", () => {
+test("versions compare semver and accept only official release authorities with strong checksums", () => {
   assert.ok(newer("0.174.0", "0.173.4"));
   assert.ok(newer("0.2.2-rc.10", "0.2.2-rc.5"));
   assert.ok(newer("0.2.2", "0.2.2-rc.5"));
   assert.ok(!newer("0.2.2-alpha.9", "0.2.2"));
-  assert.deepEqual(metadata("codex", codex), { version: "2.0.0", integrity });
-  assert.throws(() => metadata("codex", { ...codex, name: "different-package" }), /invalid_release_metadata/);
-  assert.throws(() => metadata("agy", { ...agy, url: "https://wrong.invalid/signed.tar.gz" }), /invalid_release_metadata/);
+  const release = npmRelease("codex", "2.0.0");
+  assert.deepEqual(metadata("codex", release), { version: "2.0.0", integrity });
+  assert.throws(() => metadata("codex", { ...release, name: "different-package" }), /invalid_release_metadata/);
+  assert.throws(() => metadata("agy", { ...agy, url: "https://wrong.invalid/agy" }), /invalid_release_metadata/);
 });
 
-async function fixture(t, proxy = true) {
-  const folder = await mkdtemp(join(tmpdir(), "loom-toolchain-"));
+async function fixture(t, { useProxy = true, badChecksum = false, wrongVersion = false } = {}) {
+  const folder = await mkdtemp(join(tmpdir(), "loom-default-toolchain-"));
   t.after(() => rm(folder, { recursive: true, force: true }));
-  const cache = new Map(), notices = [], subprocesses = [];
-  const ctx = { dataDir: folder, kv: { get: key => cache.get(key), set: (key, v) => cache.set(key, v) },
+  const home = join(folder, "home");
+  const dataDir = join(folder, "plugin");
+  const prefix = join(home, ".local");
+  const bin = join(prefix, "bin");
+  const agyTarget = join(home, "vendor", "agy");
+  await Promise.all([mkdir(dataDir), mkdir(bin, { recursive: true }), mkdir(dirname(agyTarget), { recursive: true })]);
+  await writeFile(join(home, ".npmrc"), "prefix=" + prefix + "\n");
+  async function setVersion(id, version) {
+    const program = id === "agy" ? agyTarget : join(bin, id);
+    await writeFile(program, launcher(version), { mode: 0o700 });
+  }
+  await Promise.all(["codex", "dsh", "agy"].map(id => setVersion(id, "1.0.0")));
+  await symlink(agyTarget, join(bin, "agy"));
+  const cache = new Map(), notices = [], calls = [];
+  const ctx = { dataDir, kv: { get: key => cache.get(key), set: (key, value) => cache.set(key, value) },
     getService: () => ({ send: async item => notices.push(item) }) };
-  const run = async (binary, args, opts) => {
-    subprocesses.push({ binary, args, opts });
-    if (args[0] === "--version") {
-      if (binary.startsWith(folder)) return { stdout: await readFile(binary, "utf8"), stderr: "" };
-      return { stdout: binary === "dsh" ? "1.0.0" : "1.0.0", stderr: "" };
-    }
+  const released = launcher("2.0.0");
+  const sha512 = badChecksum ? "a".repeat(128) : createHash("sha512").update(released).digest("hex");
+  const env = { HOME: home, PATH: bin + ":/usr/bin:/bin", OPENAI_API_KEY: "never-pass-to-subprocess",
+    ...(useProxy && { HTTPS_PROXY: proxy }) };
+  const service = createToolchain(ctx, { env, platform: "linux", arch: "x64", async run(binary, args, opts) {
+    calls.push({ binary, args, opts });
+    assert.equal(opts.env.HOME, home);
+    assert.ok(!Object.hasOwn(opts.env, "OPENAI_API_KEY"));
+    if (args[0] === "--version") return output(execFileSync(binary, args, { encoding: "utf8" }));
     if (binary === "curl") {
-      assert.equal(opts.env.HTTPS_PROXY, "http://fixture-proxy:7890/");
+      assert.equal(opts.env.HTTPS_PROXY, proxy);
       assert.equal(opts.env.NO_PROXY, "");
-      const url = args.at(-1);
+      const url = new URL(args.at(-1));
       if (args.includes("--output")) {
-        await writeFile(args[args.indexOf("--output") + 1], "wrong archive");
-        return { stdout: "" };
+        await writeFile(args[args.indexOf("--output") + 1], released);
+        return output("");
       }
-      return { stdout: JSON.stringify(url.includes("%40openai") ? codex : url.includes("%40deepseek") ? dsh : agy) };
+      if (url.origin === registry) {
+        const id = url.pathname.includes("%40openai") ? "codex" : "dsh";
+        const suffix = url.pathname.split("/").at(-1);
+        return output(JSON.stringify(npmRelease(id, suffix === "latest" ? "2.0.0" : suffix)));
+      }
+      return output(JSON.stringify({ ...agy, sha512 }));
     }
-    if (binary === "npm") {
-      assert.ok(args.includes("--ignore-scripts") && args.includes("--strict-ssl"));
-      assert.notEqual(opts.env.NPM_CONFIG_USERCONFIG, opts.env.NPM_CONFIG_GLOBALCONFIG);
-      assert.equal(await readFile(opts.env.NPM_CONFIG_USERCONFIG, "utf8"), "");
-      assert.equal(await readFile(opts.env.NPM_CONFIG_GLOBALCONFIG, "utf8"), "");
-      assert.equal(args.at(-1), "@openai/codex@2.0.0");
-      const output = join(opts.cwd, "node_modules/.bin/codex");
-      await mkdir(dirname(output), { recursive: true });
-      await writeFile(output, "codex-cli 2.0.0");
-      await writeFile(join(opts.cwd, "package-lock.json"), JSON.stringify({ packages: {
-        "node_modules/@openai/codex": { version: "2.0.0", integrity },
-      } }));
-      return { stdout: "" };
+    assert.equal(binary, "npm");
+    if (args[0] === "config") {
+      assert.deepEqual(args, ["config", "get", "prefix"]);
+      const npmrc = await readFile(join(opts.env.HOME, ".npmrc"), "utf8");
+      return output(npmrc.trim().slice("prefix=".length) + "\n");
     }
-    throw Error("unexpected subprocess");
-  };
-  const service = createToolchain(ctx, { run, platform: "linux", arch: "x64", env: { PATH: "/bin", ...(proxy &&
-    { HTTPS_PROXY: "http://fixture-proxy:7890", OPENAI_API_KEY: "never-pass-to-version-check" }) } });
+    assert.deepEqual(args.slice(0, 6), ["install", "-g", "--prefix", prefix, "--registry", registry]);
+    assert.ok(args.includes("--ignore-scripts") && args.includes("--strict-ssl"));
+    assert.equal(opts.env.HTTPS_PROXY, proxy);
+    const [id] = Object.entries(names).find(([, name]) => args.at(-1).startsWith(name + "@"));
+    const version = args.at(-1).split("@").at(-1);
+    await setVersion(id, wrongVersion && version === "2.0.0" ? "9.0.0" : version);
+    return output("");
+  } });
   await service.initialize();
   t.after(service.close);
-  return { service, subprocesses, notices };
+  return { service, prefix, bin, dataDir, home, agyTarget, setVersion, calls, notices };
 }
 
-test("upgrade verifies a version through the proxy, switches only the managed tool, and rolls back", async t => {
-  const { service, notices, subprocesses } = await fixture(t);
-  assert.equal(service.resolve("codex"), "codex");
-  const checked = await service.check({ notify: true });
-  assert.equal(checked.find(row => row.id === "codex").latest, "2.0.0");
-  assert.equal(checked.find(row => row.id === "dsh").updateAvailable, false);
+const readTool = async (service, id) => (await service.rows()).find(row => row.id === id);
+const absent = path => assert.rejects(lstat(path), { code: "ENOENT" });
+
+test("global npm upgrade and rollback use the active prefix and a live PATH version", async t => {
+  const { service, bin, dataDir, setVersion, notices, calls } = await fixture(t);
+  assert.equal(service.resolve("codex"), join(bin, "codex"));
+  assert.equal((await readTool(service, "codex")).installed, "1.0.0");
+  await setVersion("codex", "1.4.0");
+  assert.equal((await readTool(service, "codex")).installed, "1.4.0");
+  assert.equal((await service.check({ notify: true }))[0].installed, "1.4.0");
   await service.check({ notify: true });
-  assert.equal(notices.length, 2);
+  assert.equal(notices.length, 3);
   await assert.rejects(service.upgrade("codex", "1.9.0"), /release_version_changed/);
   const upgraded = await service.upgrade("codex", "2.0.0");
-  assert.equal(upgraded.previous, "1.0.0");
-  assert.match(service.resolve("codex"), /2\.0\.0\/node_modules\/\.bin\/codex$/);
-  assert.ok(subprocesses.every(call => !Object.hasOwn(call.opts.env, "OPENAI_API_KEY")));
-  assert.equal((await service.rollback("codex", "1.0.0")).installed, "1.0.0");
-  assert.equal(service.resolve("codex"), "codex");
-  assert.equal((await service.rollback("codex", "2.0.0")).installed, "2.0.0");
+  assert.equal(upgraded.previous, "1.4.0");
+  assert.equal(upgraded.command, join(bin, "codex"));
+  assert.equal(upgraded.installed, "2.0.0");
+  assert.equal((await service.rollback("codex", "1.4.0")).installed, "1.4.0");
+  assert.equal((await service.upgrade("dsh", "2.0.0")).installed, "2.0.0");
+  assert.equal((await service.rollback("dsh", "1.0.0")).installed, "1.0.0");
+  await setVersion("codex", "1.6.0");
+  assert.equal((await readTool(service, "codex")).canRollback, false);
+  assert.ok(calls.some(({ args }) => args.at(-1).endsWith("/1.4.0")));
+  await absent(join(dataDir, "toolchain", "releases"));
+  await absent(join(dataDir, "toolchain", "selections.json"));
+  await absent(join(dataDir, "toolchain", "change.lock"));
 });
 
-test("failed integrity or unavailable proxy cannot switch the active executable", async t => {
-  const { service } = await fixture(t);
+test("a global install with a failed version check restores the previous default CLI", async t => {
+  const { service, calls, prefix, home } = await fixture(t, { wrongVersion: true });
+  await assert.rejects(service.upgrade("codex", "2.0.0"), /release_smoke_test_failed/);
+  assert.equal((await readTool(service, "codex")).installed, "1.0.0");
+  assert.deepEqual(calls.filter(call => call.args[0] === "install").map(call => call.args.at(-1)),
+    ["@openai/codex@2.0.0", "@openai/codex@1.0.0"]);
+  const other = join(home, "other");
+  await mkdir(join(other, "bin"), { recursive: true });
+  await writeFile(join(home, ".npmrc"), "prefix=" + other + "\n");
+  await assert.rejects(service.upgrade("codex", "2.0.0"), /npm_prefix_not_active/);
+  assert.equal((await readTool(service, "codex")).command, join(prefix, "bin", "codex"));
+});
+
+test("Antigravity atomically replaces its real target and leaves its PATH symlink intact", async t => {
+  const { service, bin, agyTarget, dataDir } = await fixture(t);
+  const entry = join(bin, "agy");
+  const original = await lstat(agyTarget);
+  let result = await service.upgrade("agy", "2.0.0");
+  assert.equal(result.previous, "1.0.0");
+  assert.equal(result.resolvedPath, agyTarget);
+  assert.equal(await readlink(entry), agyTarget);
+  assert.equal((await lstat(agyTarget + ".prev")).ino, original.ino);
+  assert.notEqual((await lstat(agyTarget)).ino, original.ino);
+  result = await service.rollback("agy", "1.0.0");
+  assert.equal(result.installed, "1.0.0");
+  assert.equal(result.previous, "2.0.0");
+  assert.equal(await readlink(entry), agyTarget);
+  assert.equal((await lstat(agyTarget)).ino, original.ino);
+  await absent(join(dataDir, "toolchain", "agy-entry"));
+  await chmod(agyTarget + ".prev", 0o600);
+  assert.equal((await readTool(service, "agy")).canRollback, false);
+});
+
+test("failed integrity or an unavailable proxy leaves the default executable in place", async t => {
+  const { service, agyTarget } = await fixture(t, { badChecksum: true });
   await assert.rejects(service.upgrade("agy", "2.0.0"), /release_integrity_mismatch/);
-  assert.equal(service.resolve("agy"), "agy");
-  const offline = await fixture(t, false);
+  assert.equal((await readTool(service, "agy")).installed, "1.0.0");
+  await absent(agyTarget + ".prev");
+  const offline = await fixture(t, { useProxy: false });
   assert.ok((await offline.service.check()).every(row => row.error === "update_proxy_required"));
   await assert.rejects(offline.service.upgrade("codex", "2.0.0"), /update_proxy_required/);
-  assert.equal(offline.service.resolve("codex"), "codex");
-});
-
-test("verified Antigravity upgrades preserve the user's existing launcher and roll it back", async t => {
-  const { execFileSync } = await import("node:child_process");
-  const { createHash } = await import("node:crypto");
-  const { symlink } = await import("node:fs/promises");
-  const home = await mkdtemp(join(tmpdir(), "loom-toolchain-agy-"));
-  t.after(() => rm(home, { recursive: true, force: true }));
-  const from = join(home, "workspaces/tools/agy/bin/agy");
-  const entry = join(home, ".local/bin/agy");
-  await mkdir(dirname(from), { recursive: true });
-  await mkdir(dirname(entry), { recursive: true });
-  await writeFile(from, "#!/bin/sh\nprintf '1.0.0\\n'\n", { mode: 0o700 });
-  await symlink(from, entry);
-  const released = "#!/bin/sh\nprintf '2.0.0\\n'\n";
-  const signed = { ...agy, url: agy.url.replace(/\.tar\.gz$/, ""), sha512: createHash("sha512").update(released).digest("hex") };
-  const service = createToolchain({ dataDir: home }, { platform: "linux", arch: "x64",
-    env: { PATH: process.env.PATH, HOME: home, HTTPS_PROXY: "http://fixture-proxy:7890" },
-    async run(binary, args) {
-      if (binary === "curl") {
-        if (args.includes("--output")) await writeFile(args[args.indexOf("--output") + 1], released);
-        return { stdout: JSON.stringify(signed), stderr: "" };
-      }
-      return { stdout: binary.endsWith("/agy") ? execFileSync(binary, args, { encoding: "utf8" }) : "1.0.0", stderr: "" };
-    },
-  });
-  await service.initialize();
-  t.after(service.close);
-  await service.upgrade("agy", "2.0.0");
-  assert.equal(execFileSync(entry, ["--version"], { encoding: "utf8" }).trim(), "2.0.0");
-  await service.rollback("agy", "1.0.0");
-  assert.equal(execFileSync(entry, ["--version"], { encoding: "utf8" }).trim(), "1.0.0");
+  assert.equal((await readTool(offline.service, "codex")).installed, "1.0.0");
 });

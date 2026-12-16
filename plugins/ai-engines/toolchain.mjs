@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, existsSync, readFileSync } from "node:fs";
-import { chmod, lstat, mkdir, mkdtemp, open, readlink, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve as absolute } from "node:path";
+import { accessSync, constants, createReadStream, realpathSync, statSync } from "node:fs";
+import { access, chmod, link, lstat, mkdir, mkdtemp, open, rename, rm } from "node:fs/promises";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -45,7 +45,7 @@ export function metadata(id, body) {
   if (!supported(id) || !validVersion(version)) throw safeFailure("invalid_release_metadata");
   if (tools[id].package) {
     const artifact = new URL(body.dist?.tarball ?? "", npmRegistry);
-    if (body.name !== tools[id].package || artifact.origin !== npmRegistry ||
+    if (body.name !== tools[id].package || artifact.origin !== npmRegistry || artifact.username || artifact.password ||
       !/^sha512-[a-zA-Z0-9+/]{86}==$/.test(body.dist?.integrity ?? ""))
       throw safeFailure("invalid_release_metadata");
     return { version, integrity: body.dist.integrity };
@@ -66,70 +66,83 @@ function proxyFrom(env) {
   return url.href;
 }
 
-const homedir = (root, home) => home ?? root;
-const baselineBinary = (id, home) => id === "agy" && home && existsSync(join(home, "workspaces/tools/agy/bin/agy"))
-  ? join(home, "workspaces/tools/agy/bin/agy") : id;
-const executable = (directory, id) => id === "agy" ? join(directory, "agy") : join(directory, "node_modules", ".bin", id);
-const quote = path => "'" + path.replaceAll("'", "'\"'\"'") + "'";
-const stateRecord = row => (row?.active === null || validVersion(row?.active)) &&
-  (row.previous === null || validVersion(row.previous)) && typeof row.canRollback === "boolean";
-
 export function createToolchain(ctx, { env = process.env, run = exec, now = Date.now,
   platform = process.platform, arch = process.arch } = {}) {
   const root = join(ctx.dataDir, "toolchain");
-  const stateFile = join(root, "selections.json");
-  const downloaded = join(root, "releases");
-  const release = (id, version) => join(downloaded, id, version);
-  const baseline = new Map();
+  const installed = new Map();
   const catalog = new Map();
   const abort = new AbortController();
   let checking, timer, writing;
-  const toolEnv = (home, proxy) => ({
-    PATH: env.PATH, HOME: homedir(root, home), LANG: "C.UTF-8", NO_COLOR: "1",
+  const pathEntries = (env.PATH ?? "/usr/bin:/bin").split(delimiter).filter(isAbsolute);
+  function locate(id) {
+    for (const folder of pathEntries) {
+      const command = join(folder, id);
+      try {
+        accessSync(command, constants.X_OK);
+        const info = statSync(command);
+        if (info.isFile()) return {
+          command, target: realpathSync(command),
+          fingerprint: [info.dev, info.ino, info.size, info.mtimeMs, info.ctimeMs].join(":"),
+        };
+      } catch { /* Continue searching PATH. */ }
+    }
+    return {};
+  }
+  const toolEnv = proxy => ({
+    PATH: env.PATH, HOME: env.HOME ?? root, LANG: "C.UTF-8", NO_COLOR: "1",
     ...(env.SSL_CERT_FILE && { SSL_CERT_FILE: env.SSL_CERT_FILE }),
     ...(env.NODE_EXTRA_CA_CERTS && { NODE_EXTRA_CA_CERTS: env.NODE_EXTRA_CA_CERTS }),
+    ...(env.NPM_CONFIG_PREFIX && { NPM_CONFIG_PREFIX: env.NPM_CONFIG_PREFIX }),
+    ...(env.npm_config_prefix && { npm_config_prefix: env.npm_config_prefix }),
     ...(proxy && {
       HTTPS_PROXY: proxy, HTTP_PROXY: proxy, https_proxy: proxy, http_proxy: proxy,
       NO_PROXY: "", no_proxy: "",
     }),
   });
-  const selections = () => {
-    try { return JSON.parse(readFileSync(stateFile, "utf8")); }
-    catch (error) { if (error.code !== "ENOENT") throw safeFailure("invalid_toolchain_state", 503); }
-    return {};
-  };
-  const activeRow = id => {
-    const row = selections()[id];
-    if (row && !stateRecord(row)) throw safeFailure("invalid_toolchain_state", 503);
-    return row;
-  };
-  const resolve = id => {
-    const version = supported(id) ? activeRow(id)?.active : null;
-    return version ? executable(release(id, version), id) : baselineBinary(id, env.HOME);
-  };
-  const localVersion = async (binary, home) => {
+  async function localVersion(binary, signal = abort.signal) {
+    if (!binary) return;
     try {
-      const { stdout, stderr } = await run(binary, ["--version"], { env: toolEnv(home ?? env.HOME),
-        cwd: ctx.dataDir, signal: abort.signal, timeout: 6000, maxBuffer: 8192 });
+      const { stdout, stderr } = await run(binary, ["--version"], {
+        env: toolEnv(), cwd: ctx.dataDir, signal, timeout: 6000, maxBuffer: 8192,
+      });
       return (stdout + "\n" + stderr).match(/\b\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?\b/)?.[0];
     } catch { return undefined; }
-  };
-  function rows() {
-    return names.map(id => {
-      const row = activeRow(id), checked = catalog.get(id);
-      const active = row?.active ?? baseline.get(id);
-      return { id, name: tools[id].name, installed: active, managed: Boolean(row?.active),
-        ...(id === "agy" && row?.active && { command: resolve(id) }),
-        previous: row?.canRollback ? row.previous ?? baseline.get(id) : undefined,
-        canRollback: Boolean(row?.canRollback), latest: checked?.release?.version,
-        updateAvailable: active ? newer(checked?.release?.version, active) : Boolean(checked?.release),
-        checkedAt: checked?.at, error: checked?.error };
-    });
   }
+  async function probe(id, signal) {
+    const current = locate(id);
+    const version = await localVersion(current.command, signal);
+    const state = { ...current, version };
+    installed.set(id, state);
+    return state;
+  }
+  const key = id => "toolchain-rollback:" + id;
+  function rollbackVersion(id, current) {
+    const row = ctx.kv?.get(key(id));
+    if (!current.version || row?.current !== current.version ||
+        row?.command !== current.command || row?.target !== current.target ||
+        !validVersion(row.previous)) return;
+    if (id === "agy") {
+      try { accessSync(current.target + ".prev", constants.X_OK); }
+      catch { return; }
+    }
+    return row.previous;
+  }
+  function row(id, current) {
+    const checked = catalog.get(id);
+    const previous = rollbackVersion(id, current);
+    return {
+      id, name: tools[id].name, installed: current.version,
+      command: current.command, resolvedPath: current.target,
+      previous, canRollback: !!previous, latest: checked?.release?.version,
+      updateAvailable: current.version ? newer(checked?.release?.version, current.version) : Boolean(checked?.release),
+      checkedAt: checked?.at, error: checked?.error,
+    };
+  }
+  const rows = () => Promise.all(names.map(async id => row(id, await probe(id))));
   async function curl(url, proxy, args = [], signal = abort.signal) {
     return run("curl", ["--disable", "--fail", "--silent", "--show-error", "--location", "--max-redirs", "4",
       "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "8", "--max-time", "150",
-      "--noproxy", "", ...args, url], { env: toolEnv(env.HOME, proxy), signal, timeout: 155000, maxBuffer: ioLimit });
+      "--noproxy", "", ...args, url], { env: toolEnv(proxy), signal, timeout: 155000, maxBuffer: ioLimit });
   }
   function releaseEndpoint(id) {
     if (tools[id].package) return npmRegistry + "/" + encodeURIComponent(tools[id].package) + "/latest";
@@ -138,15 +151,17 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     const libc = platform === "linux" && !process.report?.getReport()?.header?.glibcVersionRuntime ? "_musl" : "";
     return googleManifest + "/manifests/" + platform + "_" + (arch === "x64" ? "amd64" : "arm64") + libc + ".json";
   }
-  async function latest(id) {
+  async function latest(id, version) {
     const proxy = proxyFrom(env);
     let data;
-    try { data = JSON.parse((await curl(releaseEndpoint(id), proxy, ["--max-filesize", String(ioLimit)])).stdout); }
+    try { data = JSON.parse((await curl(version ? npmRegistry + "/" + encodeURIComponent(tools[id].package) + "/" + version : releaseEndpoint(id), proxy, ["--max-filesize", String(ioLimit)])).stdout); }
     catch (error) {
       if (error.statusCode) throw error;
       throw safeFailure("release_lookup_failed", 503);
     }
-    return metadata(id, data);
+    const candidate = metadata(id, data);
+    if (version && candidate.version !== version) throw safeFailure("release_version_changed", 409);
+    return candidate;
   }
   async function check({ notify = false } = {}) {
     if (checking) return checking;
@@ -155,9 +170,10 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
         try { catalog.set(id, { release: await latest(id), at: now() }); }
         catch (error) { catalog.set(id, { error: error.statusCode ? error.message : "release_lookup_failed", at: now() }); }
       }));
+      const current = await rows();
       if (notify && typeof ctx.kv?.get === "function") {
         const provider = ctx.getService("notify");
-        for (const row of rows().filter(row => row.installed && row.updateAvailable)) {
+        for (const row of current.filter(row => row.installed && row.updateAvailable)) {
           const key = "toolchain-notified:" + row.id;
           if (ctx.kv.get(key) === row.latest || !provider) continue;
           try {
@@ -168,7 +184,7 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
           } catch { /* A failed dispatch can be retried on the next check. */ }
         }
       }
-      return rows();
+      return current;
     })().finally(() => { checking = undefined; });
     return checking;
   }
@@ -197,108 +213,132 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     try { return await writing; }
     finally { writing = undefined; }
   }
-  async function publish(id, row) {
-    const replacement = stateFile + "." + randomUUID();
-    await writeFile(replacement, JSON.stringify({ ...selections(), [id]: row }) + "\n", { mode: 0o600, flag: "wx" });
-    await rename(replacement, stateFile);
+  async function npmPrefix(current) {
+    const { stdout } = await run("npm", ["config", "get", "prefix"], {
+      env: toolEnv(), cwd: ctx.dataDir, signal: abort.signal, timeout: 8000, maxBuffer: 8192,
+    });
+    const reported = stdout.trim();
+    if (!isAbsolute(reported) || /[\r\n\0]/.test(reported)) throw safeFailure("invalid_npm_prefix");
+    const prefix = realpathSync(reported);
+    const bin = realpathSync(join(prefix, "bin"));
+    await Promise.all([prefix, bin].map(path => access(path, constants.W_OK)));
+    if (!pathEntries.some(path => {
+      try { return realpathSync(path) === bin; } catch { return false; }
+    }) || current.command && realpathSync(dirname(current.command)) !== bin) {
+      throw safeFailure("npm_prefix_not_active", 409);
+    }
+    return prefix;
   }
-  async function stageNpm(id, candidate, dir, home, proxy) {
-    // npm refuses to use the same file for both configuration layers.
-    const userConfig = join(home, "isolated-user.npmrc");
-    const globalConfig = join(home, "isolated-global.npmrc");
-    await Promise.all([userConfig, globalConfig].map(path => writeFile(path, "", { mode: 0o600, flag: "wx" })));
-    const npm = { ...toolEnv(home, proxy), NPM_CONFIG_USERCONFIG: userConfig, NPM_CONFIG_GLOBALCONFIG: globalConfig };
-    const promise = run("npm", ["install", "--prefix", dir, "--registry", npmRegistry, "--ignore-scripts",
-      "--no-audit", "--no-fund", "--strict-ssl", "--save-exact", tools[id].package + "@" + candidate.version],
-    { env: npm, cwd: dir, signal: abort.signal, timeout: 150000, maxBuffer: ioLimit });
-    await promise;
-    const lock = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8"));
-    const installed = lock.packages?.["node_modules/" + tools[id].package];
-    if (installed?.version !== candidate.version || installed?.integrity !== candidate.integrity)
-      throw safeFailure("release_integrity_mismatch");
+  async function installNpm(id, version, prefix, signal) {
+    // npm verifies the registry's package integrity while installing the exact version.
+    const scope = tools[id].package.split("/")[0];
+    await run("npm", ["install", "-g", "--prefix", prefix, "--registry", npmRegistry,
+      "--" + scope + ":registry=" + npmRegistry,
+      "--ignore-scripts", "--no-audit", "--no-fund", "--strict-ssl", tools[id].package + "@" + version],
+    { env: toolEnv(proxyFrom(env)), cwd: ctx.dataDir, signal, timeout: 145000, maxBuffer: ioLimit });
   }
-  async function stageAgy(candidate, dir, proxy) {
-    const archive = join(dir, "agy-release");
-    await curl(candidate.url, proxy, ["--max-filesize", "314572800", "--output", archive]);
+  function remember(id, current, previous) {
+    ctx.kv?.set(key(id), previous ? {
+      command: current.command, target: current.target, current: current.version, previous,
+    } : null);
+  }
+  async function changeNpm(id, version, current) {
+    const prefix = await npmPrefix(current);
+    if (current.version) await latest(id, current.version);
+    const before = locate(id);
+    if (before.command !== current.command || before.fingerprint !== current.fingerprint)
+      throw safeFailure("installation_changed", 409);
+    const prior = ctx.kv?.get(key(id));
+    if (current.version) remember(id, { ...current, version }, current.version);
+    try {
+      await installNpm(id, version, prefix, abort.signal);
+      const next = await probe(id);
+      if (!next.command || realpathSync(dirname(next.command)) !== realpathSync(join(prefix, "bin")) ||
+          next.version !== version) throw safeFailure("release_smoke_test_failed");
+      return next;
+    } catch (error) {
+      if (current.version) {
+        // Recovery still runs if the plugin is disposed during the install.
+        const recovery = AbortSignal.timeout(153000);
+        try {
+          const observed = await probe(id, recovery);
+          if (observed.version !== current.version || observed.target !== current.target) {
+            await installNpm(id, current.version, prefix, recovery);
+            if ((await probe(id, recovery)).version !== current.version) throw Error("restore failed");
+          }
+          ctx.kv?.set(key(id), prior ?? null);
+        } catch { throw safeFailure("automatic_rollback_failed", 502); }
+      }
+      throw error.statusCode ? error : safeFailure("install_failed", 502);
+    }
+  }
+  async function stageAgy(candidate, dir) {
+    const archive = join(dir, "download");
+    await curl(candidate.url, proxyFrom(env), ["--max-filesize", "314572800", "--output", archive]);
     const digest = createHash("sha512");
     for await (const chunk of createReadStream(archive)) digest.update(chunk);
     if (digest.digest("hex") !== candidate.digest) throw safeFailure("release_integrity_mismatch");
-    const path = executable(dir, "agy");
-    if (new URL(candidate.url).pathname.endsWith(".tar.gz"))
-      await run("tar", ["-xzf", archive, "-C", dir, "--no-same-owner", "--no-same-permissions", "--", "antigravity"],
-        { cwd: dir, signal: abort.signal, timeout: 40000, maxBuffer: ioLimit });
-    await rename(new URL(candidate.url).pathname.endsWith(".tar.gz") ? join(dir, "antigravity") : archive, path);
-    if (!(await lstat(path)).isFile()) throw safeFailure("release_integrity_mismatch");
-    await chmod(path, 0o700);
-    if (existsSync(archive)) await rm(archive);
+    if (!new URL(candidate.url).pathname.endsWith(".tar.gz")) return archive;
+    await run("tar", ["-xzf", archive, "-C", dir, "--no-same-owner", "--no-same-permissions", "--", "antigravity"],
+      { cwd: dir, env: toolEnv(), signal: abort.signal, timeout: 40000, maxBuffer: ioLimit });
+    return join(dir, "antigravity");
   }
-  async function bindAgy() {
-    const base = baselineBinary("agy", env.HOME);
-    if (base === "agy") return;
-    const link = join(env.HOME, ".local/bin/agy");
-    const wrapper = join(root, "agy-entry");
-    let current;
-    try { current = absolute(dirname(link), await readlink(link)); }
-    catch (error) { if (error.code !== "ENOENT") throw safeFailure("agy_entry_not_managed", 409); }
-    if (current === wrapper) return;
-    if (current && current !== base) throw safeFailure("agy_entry_not_managed", 409);
-    const select = "const fs=require('node:fs'), p=require('node:path'); const [state,releases,baseline]=process.argv.slice(1);" +
-      "try{const v=JSON.parse(fs.readFileSync(state,'utf8')).agy?.active; if(typeof v==='string'&&/^\\d+\\.\\d+\\.\\d+(?:-[a-zA-Z0-9.-]+)?$/.test(v))" +
-      "{process.stdout.write(p.join(releases,'agy',v,'agy'));process.exit(0)}}catch{} process.stdout.write(baseline)";
-    const content = "#!/bin/sh\nset -eu\nbinary=$(" + [process.execPath, "-e", select, stateFile, downloaded, base]
-      .map(quote).join(" ") + ")\nexec \"$binary\" \"$@\"\n";
-    await writeFile(wrapper, content, { mode: 0o700, flag: "w" });
-    await mkdir(dirname(link), { recursive: true, mode: 0o700 });
-    const next = link + "." + randomUUID();
-    await symlink(wrapper, next);
-    try { await rename(next, link); }
-    finally { await rm(next, { force: true }); }
+  async function changeAgy(current, version, candidate) {
+    if (!current.target || !current.version) throw safeFailure("agy_installation_required", 409);
+    const target = current.target;
+    const previous = target + ".prev";
+    const staging = await mkdtemp(join(dirname(target), ".agy-update-"));
+    const old = join(staging, "previous");
+    const next = join(staging, "next");
+    try {
+      if (candidate) {
+        const staged = await stageAgy(candidate, staging);
+        if (!(await lstat(staged)).isFile()) throw safeFailure("invalid_release_binary");
+        await chmod(staged, 0o700);
+        await rename(staged, next);
+      } else {
+        if (!(await lstat(previous)).isFile()) throw safeFailure("rollback_smoke_test_failed");
+        await link(previous, next);
+      }
+      if (await localVersion(next) !== version) throw safeFailure("release_smoke_test_failed");
+      const before = locate("agy");
+      if (before.target !== target || before.fingerprint !== current.fingerprint)
+        throw safeFailure("installation_changed", 409);
+      await link(target, old);
+      await rename(next, target);
+      try {
+        const observed = await probe("agy");
+        if (observed.target !== target || observed.version !== version)
+          throw safeFailure("release_smoke_test_failed");
+        await rename(old, previous);
+        return observed;
+      } catch (error) {
+        await rename(old, target);
+        await probe("agy", AbortSignal.timeout(8000));
+        throw error;
+      }
+    } finally { await rm(staging, { recursive: true, force: true }); }
   }
   async function upgrade(id, version) {
     return change(id, version, async () => {
+      const current = await probe(id);
       const candidate = await latest(id);
-      const old = activeRow(id)?.active ?? null;
-      const current = old ?? baseline.get(id);
-      if (candidate.version !== version || current && !newer(version, current))
+      if (candidate.version !== version || current.version && !newer(version, current.version))
         throw safeFailure("release_version_changed", 409);
-      const folder = dirname(release(id, version));
-      await mkdir(folder, { recursive: true, mode: 0o700 });
-      const staging = await mkdtemp(join(folder, ".stage-"));
-      try {
-        const home = join(staging, "verify-home");
-        await mkdir(home, { mode: 0o700 });
-        const proxy = proxyFrom(env);
-        if (tools[id].package) await stageNpm(id, candidate, staging, home, proxy);
-        else await stageAgy(candidate, staging, proxy);
-        const actual = await localVersion(executable(staging, id), home);
-        if (actual !== version) throw safeFailure("release_smoke_test_failed");
-        const final = release(id, version);
-        if (existsSync(final)) {
-          // A previous installation may already have verified this version.
-          if (await localVersion(executable(final, id), home) !== version)
-            throw safeFailure("existing_release_invalid");
-        } else await rename(staging, final);
-        if (id === "agy") await bindAgy();
-        await publish(id, { active: version, previous: old, canRollback: Boolean(current) });
-        return rows().find(row => row.id === id);
-      } catch (error) {
-        throw error.statusCode ? error : safeFailure("upgrade_failed", 502);
-      } finally { await rm(staging, { recursive: true, force: true }); }
+      const next = tools[id].package ? await changeNpm(id, version, current) : await changeAgy(current, version, candidate);
+      remember(id, next, current.version);
+      return row(id, next);
     });
   }
   async function rollback(id, version) {
     return change(id, version, async () => {
-      const row = activeRow(id);
-      if (!row?.canRollback || version !== (row.previous ?? baseline.get(id)))
-        throw safeFailure("rollback_version_changed", 409);
-      const binary = row.previous ? executable(release(id, row.previous), id) : baselineBinary(id, env.HOME);
-      if (await localVersion(binary) !== version) throw safeFailure("rollback_smoke_test_failed");
-      await publish(id, { active: row.previous, previous: row.active, canRollback: Boolean(row.active) });
-      return rows().find(item => item.id === id);
+      const current = await probe(id);
+      if (rollbackVersion(id, current) !== version) throw safeFailure("rollback_version_changed", 409);
+      if (tools[id].package) await latest(id, version);
+      const next = tools[id].package ? await changeNpm(id, version, current) : await changeAgy(current, version);
+      remember(id, next, current.version);
+      return row(id, next);
     });
-  }
-  async function initialize() {
-    await Promise.all(names.map(async id => baseline.set(id, await localVersion(baselineBinary(id, env.HOME)))));
   }
   function activate() {
     void check({ notify: true }).catch(() => {});
@@ -310,5 +350,6 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     abort.abort();
     await Promise.allSettled([checking, writing]);
   }
-  return { rows, check, resolve, upgrade, rollback, initialize, activate, close };
+  return { rows, check, locate, resolve: id => locate(id).command ?? id, version: id => installed.get(id)?.version,
+    upgrade, rollback, initialize: rows, activate, close };
 }
