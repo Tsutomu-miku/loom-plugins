@@ -102,7 +102,13 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       context_token: context,
       item_list: [item],
     } }, options);
-    if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
+    if (value?.ret || value?.errcode) {
+      // Preserve only signed integer codes. Upstream text may contain account data.
+      const codes = ["ret", "errcode"].filter(key => /^-?\d{1,10}$/.test(String(value[key])) &&
+        ["number", "string"].includes(typeof value[key]) && Number(value[key]) !== 0)
+        .map(key => "_" + key + "_" + Number(value[key])).join("");
+      throw new DeliveryError("weixin_rejected" + codes);
+    }
     if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
     return String(value.message_id);
   }

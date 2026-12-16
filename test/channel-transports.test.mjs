@@ -113,3 +113,11 @@ test("HTTP adapters recognize provider results and redact upstream failures", as
   await assert.rejects(transport.deliver({ type: "generic-webhook", config: { url: "https://example.test/error" } }, message),
     error => error.message === "HTTP 403");
 });
+
+test("Weixin rejects include bounded numeric diagnostics only", async () => {
+  const account = { type: "weixin-ilink", config: { token: "fixture", userId: "fixture", context: "fixture", baseUrl: ilinkBase } };
+  for (const [errcode, expected] of [[-14, "weixin_rejected_ret_1_errcode_-14"], ["private", "weixin_rejected_ret_1"]]) {
+    const transport = createTransport({ fetcher: async () => Response.json({ ret: 1, errcode, errmsg: "private" }) });
+    await assert.rejects(transport.deliver(account, { text: "fixture" }), { message: expected });
+  }
+});

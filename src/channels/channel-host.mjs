@@ -24,7 +24,7 @@ const sensitive = new Set(["appSecret", "token", "signingSecret", "context", "ur
 const typingTicketTtl = 60 * 60 * 1000;
 const dataKey = id => "channel:" + id;
 const object = input => input && typeof input === "object" && !Array.isArray(input);
-const sanitizeError = error => error instanceof DeliveryError && /^(?:[a-z0-9_]+|HTTP \d{3})$/.test(error.message)
+const sanitizeError = error => error instanceof DeliveryError && /^(?:[a-z0-9_]+|weixin_rejected(?:_(?:ret|errcode)_-?\d{1,10}){1,2}|HTTP \d{3})$/.test(error.message)
   ? error.message : "channel_operation_failed";
 function timestamp(value) {
   const date = new Date(value ?? Date.now());

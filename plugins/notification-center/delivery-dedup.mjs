@@ -24,7 +24,7 @@ export function deliveryDedup(kv, now) {
         if (!delivery.ok && !delivery.pending) continue;
         const key = keyFor(notice.dedupKey, delivery.channelId);
         if (!active.has(key) && active.size < limit) {
-          const record = { until, id: notice.id };
+          const record = { until, id: notice.id, sent: delivery.ok === true };
           kv.set(key, record);
           active.set(key, record);
         }
@@ -32,11 +32,15 @@ export function deliveryDedup(kv, now) {
     }
   }
   function claim(notice, channels, cooldown, lease = Math.max(sendingLease, cooldown * 1000)) {
-    if (!notice.dedupKey || !cooldown || !channels.length) return { channels, skipped: [] };
+    const suppressed = [];
+    if (!notice.dedupKey || !cooldown || !channels.length) return { channels, skipped: [], suppressed };
     const at = now(), active = reservations(at), claimed = [], skipped = [];
     for (const channel of channels) {
       const key = keyFor(notice.dedupKey, channel.id);
-      if (active.has(key)) continue;
+      if (active.has(key)) {
+        suppressed.push({ channelId: channel.id, reason: active.get(key).sent ? "delivered" : "unconfirmed" });
+        continue;
+      }
       if (active.size >= limit) {
         skipped.push(channel);
         continue;
@@ -46,14 +50,14 @@ export function deliveryDedup(kv, now) {
       active.set(key, record);
       claimed.push(channel);
     }
-    return { channels: claimed, skipped };
+    return { channels: claimed, skipped, suppressed };
   }
   function delivered(notice, channel, cooldown, entries, settled = notice) {
     if (!notice.dedupKey || !cooldown) return;
     const key = keyFor(notice.dedupKey, channel);
     if (kv.get(key)?.id !== notice.id) return;
     const target = keyFor(settled.dedupKey, channel);
-    kv.set(target, { id: settled.id, until: now() + cooldown * 1000, ...(entries && { channel, entries }) });
+    kv.set(target, { id: settled.id, sent: true, until: now() + cooldown * 1000, ...(entries && { channel, entries }) });
     if (target !== key) kv.delete(key);
   }
   function release(notice, channel) {
