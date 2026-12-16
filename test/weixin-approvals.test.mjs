@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { weixinShell } from "../plugins/loom-bot/weixin-shell.mjs";
 import { installWeixinApprovals } from "../plugins/notification-center/weixin-approvals.mjs";
 
 const memory = () => {
@@ -58,7 +59,7 @@ const codeIn = text => text.match(/\/approve (\d{4})/)?.[1];
 
 test("explicit slash commands list existing and expired approvals, select items, and leave ordinary messages alone", async t => {
   const f = fixture(t);
-  assert.deepEqual(Object.keys(f.service), ["canAuthorize"]);
+  assert.deepEqual(Object.keys(f.service), ["canAuthorize", "authorizeTurn"]);
   const old = f.add("human", { emit: false });
   assert.equal(f.mode.auth, "admin");
   await f.send("/approvals");
@@ -133,4 +134,38 @@ test("legacy bindings preserve the pinned user, sources share one short batch, a
   assert.equal(f.kv.list("weixin-approval:batch:").length, 0);
   await f.send("/approvals");
   assert.match(f.sent.at(-1).text, /未在此私聊启用/);
+});
+
+test("an authorized turn can request a new command after ten minutes but cannot survive re-pairing", async t => {
+  const f = fixture(t);
+  f.switchOn(true);
+  const original = f.event("inspect");
+  let code;
+  const shell = weixinShell({
+    config: { weixinCodexShell: true }, getService: () => f.service,
+    channels: { send: async (_, message) => {
+      code = message.text.match(/\/ok [a-f0-9]{8}/)?.[0];
+      return { ok: true };
+    } },
+  });
+  const valid = shell.authorize(original);
+  await f.advance(600_001);
+  assert.equal(f.service.canAuthorize(original), false);
+  assert.equal(f.service.authorizeTurn(original), undefined);
+  assert.equal(valid(), true);
+  const ask = () => shell.ask(original, { command: "hostname", cwd: "/work" },
+    new AbortController().signal, () => {}, valid);
+  const accepted = ask();
+  await Promise.resolve();
+  assert.ok(code);
+  shell.answer(f.event(code));
+  assert.equal(await accepted, true);
+  const revoked = ask();
+  await Promise.resolve();
+  f.switchOn(false);
+  f.switchOn(true);
+  assert.equal(valid(), false);
+  shell.answer(f.event(code));
+  assert.equal(await revoked, false);
+  assert.equal(f.service.canAuthorize(f.event("/ok 01234567")), true);
 });

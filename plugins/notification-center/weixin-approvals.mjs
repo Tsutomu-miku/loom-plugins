@@ -114,6 +114,11 @@ export function installWeixinApprovals(ctx, now = Date.now) {
     const binding = bindingFor(p);
     return Boolean(binding && privateMessage(p) && Date.parse(p.timestamp) + 1000 >= binding.createdAt);
   }
+  function authorizeTurn(p) {
+    if (!canAuthorize(p)) return;
+    const generation = bindingFor(p)?.generation;
+    return () => !disposed && Boolean(generation) && bindingFor(p)?.generation === generation;
+  }
   function activeBatches(binding) {
     return list(batches).map(row => row.value).filter(batch =>
       batch.generation === binding.generation && batch.expires > now() && batch.items.some(item => !item.closed));
@@ -340,5 +345,5 @@ export function installWeixinApprovals(ctx, now = Date.now) {
         body: { error: /^approval_/.test(error.message) ? error.message : "approval_unavailable" } };
     }
   } });
-  return { prepare, service: { canAuthorize } };
+  return { prepare, service: { canAuthorize, authorizeTurn } };
 }

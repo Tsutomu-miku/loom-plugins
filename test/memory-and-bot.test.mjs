@@ -33,7 +33,7 @@ async function fixture(t) {
   };
   const call = (path, body, params = {}, query = {}) => routes.get(path)({ params, body, query });
   const action = (id, input, actor = "human:admin") => actions.get(id).handler({ input, actor });
-  return { ctx, services, actions, handlers, call, action, kv };
+  return { ctx, services, actions, handlers, routes, call, action, kv };
 }
 
 test("older conversations remain addressable and earlier messages have a cursor", async t => {
@@ -651,4 +651,71 @@ test("only paired private Weixin can confirm an in-flight shell request, preserv
   await f.action("send_message", { text: "workflow" });
   assert.equal(requests.length, 4);
   assert.ok(requests.slice(2).every(x => !x.onCommandApproval && x.sandbox === "read-only"));
+});
+
+test("model discovery timeouts preserve the selected model and native thread", async t => {
+  const f = await fixture(t), requests = [];
+  const engine = { id: "codex", pluginId: "ai-engines", status: "ready", defaultModel: "default" };
+  let offline = false;
+  f.ctx.engines = { list: () => [engine], get: () => engine,
+    listModels: async () => { if (offline) throw Error("timeout"); return [{ id: "chosen" }, { id: "other" }]; },
+    async run(_, request) {
+      requests.push(request);
+      return { ok: true, text: "ok", nativeSessionId: "original-thread" };
+    } };
+  f.kv.set("settings", { engine: "codex", model: "chosen" });
+  installBot(f.ctx);
+  const { data: { sessionId } } = await f.action("send_message", { text: "start" });
+  for (const unavailable of [true, false]) {
+    offline = unavailable;
+    await f.action("send_message", { sessionId, text: "again" });
+    assert.equal(requests.at(-1).model, "chosen");
+    assert.equal(requests.at(-1).nativeSessionId, "original-thread");
+  }
+  f.kv.set("settings", { engine: "codex", model: "other" });
+  await f.action("send_message", { sessionId, text: "switch" });
+  assert.equal(requests.at(-1).model, "other");
+  assert.ok(!requests.at(-1).nativeSessionId);
+});
+
+test("web shell requires the initiating admin, session and exact one-time preview; stop cancels", async t => {
+  const f = await fixture(t), decisions = [];
+  const engine = { id: "codex", pluginId: "ai-engines", status: "ready" };
+  f.ctx.engines = { list: () => [engine], get: () => engine,
+    async run(_, request) {
+      decisions.push(request.onCommandApproval ? await request.onCommandApproval({
+        command: "hostname", cwd: "/work",
+      }, request.signal) : "ordinary");
+      return { ok: true, text: "ok", nativeSessionId: "original-thread" };
+    } };
+  installBot(f.ctx);
+  const { id } = (await f.call("POST/sessions", {})).body;
+  const admin = { role: "human_admin", actor: "human:owner" };
+  const agent = { role: "agent", actor: admin.actor };
+  const post = (actor = admin) => f.routes.get("POST/sessions/:id/messages")({
+    actor, params: { id }, body: { text: "inspect", shell: true },
+  });
+  const read = async (actor = admin) => (await f.routes.get("GET/sessions/:id/command-approval")({ actor, params: { id } })).body.request;
+  assert.equal((await post(agent)).status, 403);
+  await f.action("send_message", { sessionId: id, text: "ordinary" });
+  for (const decision of ["allow", "deny", "stop"]) {
+    const turn = post();
+    let item;
+    for (let n = 0; n < 50 && !item; n++) { await pause(5); item = await read(); }
+    assert.equal(item?.command, "hostname");
+    assert.equal(await read({ ...admin, actor: "human:else" }), null);
+    const answer = (actor = admin, session = id, command = item.command) =>
+      f.routes.get("POST/sessions/:id/command-approval/:requestId")({
+        params: { id: session, requestId: item.id }, actor, body: { decision, cwd: item.cwd, command },
+      });
+    assert.equal((await answer(agent)).status, 403);
+    assert.equal((await answer(admin, "another-session")).status, 409);
+    if (decision === "allow") assert.equal((await answer(admin, id, "[redacted]")).status, 409);
+    if (decision === "stop") await f.call("POST/sessions/:id/stop", {}, { id });
+    else assert.ok((await answer()).body.decided);
+    await turn;
+    assert.equal((await answer()).status, 409);
+    assert.equal(await read(), null);
+  }
+  assert.deepEqual(decisions, ["ordinary", true, false, false]);
 });
