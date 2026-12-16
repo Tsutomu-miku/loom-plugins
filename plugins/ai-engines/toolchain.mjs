@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, createReadStream, realpathSync, statSync } from "node:fs";
+import { accessSync, constants, createReadStream, readFileSync, realpathSync, statSync } from "node:fs";
 import { access, chmod, link, lstat, mkdir, mkdtemp, open, rename, rm } from "node:fs/promises";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+const installTimeout = 300_000;
 const npmRegistry = "https://registry.npmjs.org";
 const googleManifest = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app";
 export const tools = {
@@ -199,7 +200,7 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
       catch (error) {
         if (error.code === "EEXIST") {
           const prior = Number(readFileSync(path, "utf8"));
-          if (!Number.isSafeInteger(prior) || prior <= 1) throw safeFailure("toolchain_busy", 409);
+          if (!Number.isSafeInteger(prior) || prior < 1 || prior > 2147483647) throw safeFailure("toolchain_lock_invalid", 409);
           try { process.kill(prior, 0); throw safeFailure("toolchain_busy", 409); }
           catch (signalError) { if (signalError.code !== "ESRCH") throw signalError; }
           // The owner is gone, and publication of the version pointer was atomic.
@@ -235,7 +236,7 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     await run("npm", ["install", "-g", "--prefix", prefix, "--registry", npmRegistry,
       "--" + scope + ":registry=" + npmRegistry,
       "--ignore-scripts", "--no-audit", "--no-fund", "--strict-ssl", tools[id].package + "@" + version],
-    { env: toolEnv(proxyFrom(env)), cwd: ctx.dataDir, signal, timeout: 145000, maxBuffer: ioLimit });
+    { env: toolEnv(proxyFrom(env)), cwd: ctx.dataDir, signal, timeout: installTimeout, maxBuffer: ioLimit });
   }
   function remember(id, current, previous) {
     ctx.kv?.set(key(id), previous ? {
@@ -259,7 +260,7 @@ export function createToolchain(ctx, { env = process.env, run = exec, now = Date
     } catch (error) {
       if (current.version) {
         // Recovery still runs if the plugin is disposed during the install.
-        const recovery = AbortSignal.timeout(153000);
+        const recovery = AbortSignal.timeout(installTimeout + 16_000);
         try {
           const observed = await probe(id, recovery);
           if (observed.version !== current.version || observed.target !== current.target) {
