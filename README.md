@@ -64,6 +64,8 @@ flowchart LR
   - 参考协议：[微信 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md) · [QQ 通道](https://github.com/openclaw/openclaw/blob/main/docs/channels/qqbot.md) · [OneBot 签名规范](https://github.com/botuniverse/onebot-11/blob/master/communication/http-post.md)
 - **AI 引擎与 Bot（`ai-engines` / `loom-bot`）**：
   - 默认检测宿主运行环境中的 `codex` / `dsh` 等 CLI；DSH 从控制面环境读取 `DEEPSEEK_API_KEY`，会话保存在插件独立数据目录，MCP 按次通过运行期桥接挂载。
+  - 管理员可在 `loom-bot` 插件配置中启用 `weixinCodexShell: true`（默认关闭）。可选的 `shellContext` 用于说明本机环境和 SSH 别名，请勿填入凭据。仅已在通知中心绑定审批的微信本人私聊可用，需选择本机 Codex。网页、工作流、其他发件人和 DSH 沿用原有权限。
+  - 本人对话沿用原生线程。只读 Shell 能读取运行账号有权访问的本地文件，请只对可信个人账号开启。SSH、联网和写入等需要离开只读沙箱的操作会在微信展示工作目录和命令。回复 `/ok 确认码` 仅允许该次执行，回复 `/deny 确认码` 拒绝，10 分钟后失效。插件动作继续走原有审批。通过 Codex CLI 0.178.0 的 stdio App Server 验证，无需开放端口。
 - **历史数据迁移脚本**：
   - `scripts/migrate-notifier.mjs` 与 `scripts/migrate-channels.mjs` 可在停服备份 SQLite 后，将早期独立通知/渠道插件的加密 KV 数据无损迁移至新版 `notification-center` 与 `channels`。
 

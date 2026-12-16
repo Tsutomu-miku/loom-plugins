@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: loom-bot
 name: Loom Bot
-version: 0.2.6
+version: 0.2.7
 description: 使用 Codex 或 DSH 延续对话并调用 Loom 插件。
 tags: [ai, collaboration]
 provides: [bot-history]
@@ -10,6 +10,8 @@ config_schema:
   type: object
   additionalProperties: false
   properties:
+    weixinCodexShell: { type: boolean, default: false }
+    shellContext: { type: string, maxLength: 1200 }
     mcpAllowWrite: { type: boolean, default: true }
 ui:
   mode: module
