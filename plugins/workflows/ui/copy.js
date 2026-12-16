@@ -1,4 +1,6 @@
 export const words = {
+  resend: ["仅补发失败通知", "Resend failed delivery only"], resent: ["已补发", "Resent"],
+  resend_unavailable: ["未能补发，请检查投递记录和渠道状态。", "Unable to resend. Check delivery records and channels."],
   triggerSources: ["自动触发源", "Automatic triggers"], addTrigger: ["添加触发源", "Add trigger"],
   event: ["事件触发", "Event trigger"], webhook: ["Webhook", "Webhook"], eventName: ["事件", "Event"],
   hookId: ["Webhook ID", "Webhook ID"], cooldown: ["冷却时间（秒）", "Cooldown (seconds)"],
@@ -96,7 +98,6 @@ export const words = {
   truthy: ["为真", "is truthy"], falsy: ["为假", "is falsy"],
   dry_run: ["只读试跑跳过写入或通知", "Read-only trial skipped a write or notification"],
   stop_ok: ["条件未命中，流程已正常结束", "An unmatched condition ended the workflow"],
-  condition: ["条件", "Condition"],
   conditionSkipped: ["前一步条件未命中", "The previous condition skipped this step"],
   notify_unavailable: ["通知服务不可用", "Notification service unavailable"],
   action_failed: ["Loom 动作执行失败", "Loom action failed"],

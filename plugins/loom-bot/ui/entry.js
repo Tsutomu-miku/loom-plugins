@@ -3,6 +3,12 @@ import { markdown } from "./markdown.js";
 import { approvalText } from "./approval-text.js";
 
 const words = {
+  shell: ["此对话启用本机 Codex Shell", "Enable local Codex shell for this chat"],
+  outside: ["Codex 请求在本机只读沙箱外执行", "Codex requests execution outside the local read-only sandbox"],
+  cwd: ["工作目录", "Working directory"], expires: ["失效时间", "Expires"],
+  allowOnce: ["仅允许这一次", "Allow once"], deny: ["拒绝", "Deny"],
+  command_expired: ["这条请求已失效或内容已变化，未批准。", "Request expired or changed. No approval was sent."],
+  command_unavailable: ["无法读取命令确认，正在重试。", "Unable to load command requests. Retrying."],
   chat: ["对话", "Chat"], persona: ["人设与指令", "Persona and commands"], security: ["渠道与安全", "Channels and safety"],
   title: ["Loom Bot", "Loom Bot"],
   conversationActions: ["会话操作", "Conversation actions"],
@@ -49,7 +55,7 @@ const words = {
   remember: ["允许 Wiki 整理读取近期聊天", "Share recent chats with Wiki organization"], installed: ["可用", "Available"],
   unavailable: ["未启用", "Unavailable"], dependencies: ["协作插件", "Companion plugins"],
   succeeded: ["成功", "Succeeded"], failed: ["失败", "Failed"], running: ["运行中", "Running"],
-  queued: ["已排队", "Queued"], timed_out: ["超时", "Timed out"], rejected: ["已拒绝", "Rejected"],
+  timed_out: ["超时", "Timed out"], rejected: ["已拒绝", "Rejected"],
   stopped: ["回复已停止。", "Reply stopped."], engine_timeout: ["基座响应超时。", "The engine timed out."],
   engine_idle_timeout: ["连续 3 分钟没有工具或模型进展，本轮已停止。", "This reply stopped after 3 minutes without tool or model activity."],
   engine_authentication_required: ["引擎需要登录或有效凭据。", "The engine needs authentication or valid credentials."],
@@ -111,6 +117,8 @@ export function mount(container, sdk) {
   let chatState = "loading", chatRequest, enginesLoaded = false, nextSessionOffset = null;
   let defaults = {}, applyToChannels = true, savedDefaults;
   let approvalTimer, checkingApprovals = false;
+  const shellSessions = new Set();
+  let checkingCommand = false, deciding = false;
   const sending = new Set(), configuring = new Set();
   const drafts = new Map(), models = new Map();
   const modelRequests = new Map(), modelErrors = new Set();
@@ -291,8 +299,43 @@ export function mount(container, sdk) {
       finally { checkingApprovals = false; scheduleApprovalRefresh(); }
     }, 1500);
   }
+  async function checkCommand() {
+    const slot = container.querySelector("[data-command-slot]");
+    const id = active;
+    if (sdk.signal.aborted || checkingCommand || deciding || !slot || !id || document.hidden) return;
+    checkingCommand = true;
+    try {
+      const { request } = await query(sessionPath(id) + "/command-approval");
+      if (sdk.signal.aborted || !container.contains(slot) || active !== id || deciding) return;
+      if (!request) { slot.replaceChildren(); delete slot.dataset.request; return; }
+      if (slot.dataset.request === request.id) return;
+      slot.dataset.request = request.id;
+      slot.innerHTML = '<section class="loom-bot-approval" role="region" aria-label="' + h("outside") + '">' +
+        '<strong>' + h("outside") + '</strong><p>' + h("cwd") + ' · <code>' + escape(request.cwd) +
+        '</code></p><pre dir="ltr">' + escape(request.command) + '</pre><p>' + h("expires") + ' · ' +
+        escape(new Date(request.expires).toLocaleTimeString()) + '</p><div class="lm-actions">' +
+        btn("deny", "data-answer=deny") + btn("allowOnce", "data-answer=allow", "lm-btn-primary") + '</div></section>';
+      slot.scrollIntoView({ block: "nearest" });
+      for (const button of slot.querySelectorAll("[data-answer]")) button.onclick = async () => {
+        if (deciding || active !== id || slot.dataset.request !== request.id || !container.contains(button)) return;
+        deciding = true;
+        for (const control of slot.querySelectorAll("button")) control.disabled = true;
+        try {
+          await query(sessionPath(id) + "/command-approval/" + encodeURIComponent(request.id), "POST", {
+            decision: button.dataset.answer, command: request.command, cwd: request.cwd,
+          });
+        } catch (failure) { if (active === id) error(failure); }
+        finally { slot.replaceChildren(); delete slot.dataset.request; deciding = false; }
+      };
+    } catch {
+      delete slot.dataset.request;
+      slot.textContent = t("command_unavailable");
+    } finally { checkingCommand = false; }
+  }
   function chat(enterMessages, openTools) {
     const selected = thread?.session?.id === active ? thread?.session : undefined;
+    const localCodex = selected?.source === "web" && selected.effectiveEngine === "codex" &&
+      engines.some(engine => engine.id === "codex" && engine.pluginId === "ai-engines");
     const changing = active && configuring.has(active);
     const busy = active && (sending.has(active) || selected && thread.busy || changing);
     const idle = chatState === "loading" ? '<p class="lm-empty loom-bot-loading" role="status">' + h("loadingChat") +
@@ -318,10 +361,13 @@ export function mount(container, sdk) {
         '<div class="loom-bot-messages"><div class="loom-bot-message-stack">' +
         (thread.nextBefore != null ? btn("olderMessages", "data-older-messages", "lm-btn-sm") : "") +
         thread.messages.map(record => renderMessage(record, enterMessages.has(record), openTools)).join("") +
+        (busy && localCodex ? '<div data-command-slot aria-live="polite"></div>' : "") +
         (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div></div>' +
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
         '</textarea><div class="loom-bot-composer-foot"><small class="lm-help">' + h("composerKeys") + '</small>' +
+        (localCodex ? '<label><input type="checkbox" data-shell' + checked(shellSessions.has(active)) +
+          (busy ? ' disabled' : '') + '> ' + h("shell") + '</label>' : "") +
         (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
         '</div></form>' : idle) + '</section></div>';
   }
@@ -480,13 +526,14 @@ export function mount(container, sdk) {
   async function send(text) {
     const id = active;
     if (!id || configuring.has(id) || sending.has(id) || !text.trim()) return;
+    const shell = container.querySelector("[data-shell]")?.checked === true;
     sending.add(id);
     drafts.delete(id);
     notice = "";
     const message = { role: "user", content: text };
     if (thread?.session?.id === id) thread.messages = [...thread.messages, message];
     render(undefined, [message]);
-    try { await query(sessionPath(id) + "/messages", "POST", { text }); }
+    try { await query(sessionPath(id) + "/messages", "POST", { text, ...(shell && { shell }) }); }
     catch (failure) { drafts.set(id, text); error(failure); }
     finally { sending.delete(id); await loadChat(active).catch(error); }
   }
@@ -539,6 +586,8 @@ export function mount(container, sdk) {
       nextSessionOffset = page.nextSessionOffset;
       render();
     });
+    const shell = container.querySelector("[data-shell]");
+    if (shell) shell.onchange = () => shell.checked ? shellSessions.add(active) : shellSessions.delete(active);
     bindCopyButtons();
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await loadChat(session.id); });
     bind("[data-retry-chat]", () => loadChat());
@@ -630,6 +679,7 @@ export function mount(container, sdk) {
   }
 
   const off = sdk.onLocaleChange(render);
+  const commandPoll = setInterval(checkCommand, 1000);
   const poll = setInterval(() => {
     if (view === "chat" && chatState === "ready" && !chatRequest && !document.hidden &&
       (thread?.busy && !sending.has(active) || !container.contains(document.activeElement) && !sending.size))
@@ -651,5 +701,5 @@ export function mount(container, sdk) {
       syncChatModels(thread?.session.effectiveEngine);
     }
   }).catch(error);
-  return () => { off(); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
+  return () => { off(); clearInterval(commandPoll); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
 }

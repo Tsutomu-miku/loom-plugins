@@ -91,7 +91,7 @@ export async function apply(ctx) {
         input: { tool: params.id, version: body.version }, allowWrite: true });
     });
     ctx.registerAction({ id: "toolchain_" + operation, name, description: "Change the default CLI installation and verify its active version.",
-      risk: "confirm", confirm_always: true, timeout_seconds: 360, input_schema: inputSchema, async handler({ input }) {
+      risk: "confirm", confirm_always: true, concurrency_key: "ai-engines:toolchain", timeout_seconds: 1020, input_schema: inputSchema, async handler({ input }) {
         try { return { ok: true, summary: "toolchain_" + operation, data: await toolchain[operation](input.tool, input.version) }; }
         catch (error) { return { ok: false, summary: error.statusCode ? error.message : "toolchain_unavailable" }; }
       } });

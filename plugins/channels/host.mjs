@@ -109,7 +109,10 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       context_token: context,
       item_list: [item]
     } }, options);
-    if (value?.ret || value?.errcode) throw new DeliveryError("weixin_rejected");
+    if (value?.ret || value?.errcode) {
+      const codes = ["ret", "errcode"].filter((key) => /^-?\d{1,10}$/.test(String(value[key])) && ["number", "string"].includes(typeof value[key]) && Number(value[key]) !== 0).map((key) => "_" + key + "_" + Number(value[key])).join("");
+      throw new DeliveryError("weixin_rejected" + codes);
+    }
     if (!value?.message_id) throw new DeliveryError("weixin_delivery_unconfirmed");
     return String(value.message_id);
   }
@@ -475,7 +478,7 @@ var sensitive = /* @__PURE__ */ new Set(["appSecret", "token", "signingSecret", 
 var typingTicketTtl = 60 * 60 * 1e3;
 var dataKey = (id) => "channel:" + id;
 var object = (input) => input && typeof input === "object" && !Array.isArray(input);
-var sanitizeError = (error) => error instanceof DeliveryError && /^(?:[a-z0-9_]+|HTTP \d{3})$/.test(error.message) ? error.message : "channel_operation_failed";
+var sanitizeError = (error) => error instanceof DeliveryError && /^(?:[a-z0-9_]+|weixin_rejected(?:_(?:ret|errcode)_-?\d{1,10}){1,2}|HTTP \d{3})$/.test(error.message) ? error.message : "channel_operation_failed";
 function timestamp(value) {
   const date = new Date(value ?? Date.now());
   return (Number.isFinite(date.getTime()) ? date : /* @__PURE__ */ new Date()).toISOString();

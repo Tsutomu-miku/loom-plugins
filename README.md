@@ -64,8 +64,12 @@ flowchart LR
   - 参考协议：[微信 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md) · [QQ 通道](https://github.com/openclaw/openclaw/blob/main/docs/channels/qqbot.md) · [OneBot 签名规范](https://github.com/botuniverse/onebot-11/blob/master/communication/http-post.md)
 - **AI 引擎与 Bot（`ai-engines` / `loom-bot`）**：
   - 默认检测宿主运行环境中的 `codex` / `dsh` 等 CLI；DSH 从控制面环境读取 `DEEPSEEK_API_KEY`，会话保存在插件独立数据目录，MCP 按次通过运行期桥接挂载。
-  - 管理员可在 `loom-bot` 插件配置中启用 `weixinCodexShell: true`（默认关闭）。可选的 `shellContext` 用于说明本机环境和 SSH 别名，请勿填入凭据。仅已在通知中心绑定审批的微信本人私聊可用，需选择本机 Codex。网页、工作流、其他发件人和 DSH 沿用原有权限。
+  - 管理员可在 `loom-bot` 插件配置中启用 `weixinCodexShell: true`（默认关闭）。可选的 `shellContext` 用于说明本机环境和 SSH 别名，请勿填入凭据。仅已在通知中心绑定审批的微信本人私聊可用，需选择本机 Codex。工作流、其他发件人和 DSH 沿用原有权限。
+  - 网页管理员可在本机 Codex 的网页对话输入框旁勾选“此对话启用本机 Codex Shell”。选择仅在当前页面的该对话内生效。沙箱外的命令会显示工作目录、完整命令和到期时间，点“仅允许这一次”或“拒绝”。每次确认独立计时 10 分钟，停止对话、引擎退出或重启都会使未决请求失效。网页不能代批微信命令。
   - 本人对话沿用原生线程。只读 Shell 能读取运行账号有权访问的本地文件，请只对可信个人账号开启。SSH、联网和写入等需要离开只读沙箱的操作会在微信展示工作目录和命令。回复 `/ok 确认码` 仅允许该次执行，回复 `/deny 确认码` 拒绝，10 分钟后失效。插件动作继续走原有审批。通过 Codex CLI 0.178.0 的 stdio App Server 验证，无需开放端口。
+- **工作流与定时任务**：
+  - 等待审批的工作流保留同一流程的互斥，其他流程可以使用空出的执行名额。审批完成后重新排队，执行超时从离开待审批状态开始计算。
+  - 定时任务分别显示启动动作与本机工作流的最终结果。历史已清理或无法关联时显示结果未确认。失败的通知步骤可在定时任务、工作流列表或运行记录中单独补发。补发使用收件箱保留的内容，只发给原先失败且仍匹配规则的渠道。原始运行状态保留，不会继续执行后续动作。超时或回执不明时请先核实投递，避免重复。
 - **历史数据迁移脚本**：
   - `scripts/migrate-notifier.mjs` 与 `scripts/migrate-channels.mjs` 可在停服备份 SQLite 后，将早期独立通知/渠道插件的加密 KV 数据无损迁移至新版 `notification-center` 与 `channels`。
 
@@ -80,6 +84,12 @@ npm ci
 npm run build
 npm run lint
 npm test
+```
+
+使用已构建的 Loom 和 Playwright Chromium 运行跨仓库浏览器回归测试。脚本在临时目录加载插件副本，使用模拟 Codex 和本地 Webhook 验证网页命令确认、工作流失败展示和单独补发。
+
+```bash
+node scripts/check-workbench.mjs ../loom
 ```
 
 > 仓库目录说明：`src/` 存放需打包的插件源码（如 `src/channels/`），`scripts/build.mjs` 将产物同步至 `plugins/<id>/` 以便 Loom 直接通过 GitHub 链接零构建热装。

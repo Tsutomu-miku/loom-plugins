@@ -18,9 +18,33 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
 
   const get = id => store.get(id) ?? fail("workflow_not_found", 404);
   const getRun = id => store.run(id) ?? fail("run_not_found", 404);
+  function summary(run) {
+    if (!run) return;
+    const { id, workflowId, status, trigger, startedAt, finishedAt, dryRun } = run;
+    const failures = run.steps.filter(step => ["failed", "timed_out", "rejected", "interrupted"].includes(step.status))
+      .map(({ id, label, error, type, resentAt }) => ({ id, label, error, resentAt,
+        retryable: Boolean(finishedAt != null && !dryRun && type === "notify" && error === "notification_failed" && !resentAt) }));
+    return { id, workflowId, status, trigger, startedAt, finishedAt, dryRun, failures };
+  }
+  const resending = new Set();
+  async function resend(id, stepId) {
+    const run = getRun(id);
+    if (resending.has(id) || !summary(run).failures.some(step => step.id === stepId && step.retryable))
+      fail("resend_unavailable", 409);
+    resending.add(id);
+    try {
+      const ok = await ctx.getService("notify")?.retryFailed?.(id + ":" + stepId, "workflows:" + run.workflowId);
+      if (!ok) fail("resend_unavailable", 409);
+      // Preserve the original outcome and never resume skipped downstream writes.
+      const current = getRun(id);
+      current.steps.find(step => step.id === stepId).resentAt = now();
+      store.write(current);
+      return summary(current);
+    } finally { resending.delete(id); }
+  }
   const list = () => store.list().map(({ steps, inputsSchema, ...workflow }) => ({
     ...workflow, stepCount: steps.length, stepPreviews: steps.map(stepPreview), hasInputs: Object.keys(inputsSchema.properties ?? {}).length > 0,
-    lastRun: store.last(workflow.id),
+    lastRun: summary(store.last(workflow.id)),
   }));
   const safeGet = id => redact(editable(get(id)));
   function editable(workflow) {
@@ -153,6 +177,9 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
       }
       return false;
     }
+    // Waiting still holds the per-workflow lock. Reacquire capacity before
+    // advancing into the next step, even if the child already completed.
+    if (run.status === "pending_approval" && store.activeCount() >= maxActive) return false;
     if (terminal.has(child.status)) {
       if (child.status === "succeeded" && child.result?.ok === true) {
         const original = child.result.data ?? {};
@@ -295,6 +322,6 @@ export function createWorkflows(ctx, { now = Date.now, pollMs = 500 } = {}) {
     return { schema: redact(target.input_schema), examples: redact(target.examples ?? []),
       description: redact(target.description), risk: target.risk };
   }
-  return { get: id => editable(get(id)), getRun, list, safeGet, save, remove, start, preview, activate, close, handleEvent,
+  return { get: id => editable(get(id)), getRun, summary: id => summary(getRun(id)), resend, list, safeGet, save, remove, start, preview, activate, close, handleEvent,
     recent: (id, limit) => store.recent(id, limit), catalog, describe };
 }

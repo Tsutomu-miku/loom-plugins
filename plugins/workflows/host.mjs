@@ -21,6 +21,7 @@ const recentLimit = input => Number.isInteger(Number(input)) && Number(input) >=
 export function apply(ctx) {
   const workflows = createWorkflows(ctx);
   const schedules = workflowSchedules(ctx);
+  ctx.provideService("workflow-runs", { summary: workflows.summary, resend: workflows.resend });
   const route = (method, path, handle, status = 200) => ctx.registerRoute({
     method, path, auth: "admin",
     async handler(request) {
@@ -51,7 +52,8 @@ export function apply(ctx) {
     return workflows.start(params.id, body.inputs ?? {}, { dryRun: body.dryRun === true, confirmation: body.confirmation });
   }, 202);
   route("GET", "/runs", ({ query }) => ({ runs: workflows.recent(query?.workflowId, recentLimit(query?.limit)).map(briefRun) }));
-  route("GET", "/runs/:id", ({ params }) => workflows.getRun(params.id));
+  route("GET", "/runs/:id", ({ params }) => ({ ...workflows.getRun(params.id), failures: workflows.summary(params.id).failures }));
+  route("POST", "/runs/:id/resend", ({ params, body }) => workflows.resend(params.id, body?.stepId));
   route("GET", "/actions", () => ({ actions: workflows.catalog() }));
   route("GET", "/trigger-sources", () => ({
     hooks: ctx.getService("webhook-directory")?.list?.() ?? [], matchFields,

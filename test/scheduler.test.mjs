@@ -136,7 +136,8 @@ test("mutating and listing routes require a Loom administrator", () => {
   const routes = [], actions = [];
   apply({ registerRoute: route => routes.push(route), registerAction: action => actions.push(action),
     onActivate() {}, onDispose() {}, events: { on() {} }, provideService() {} });
-  assert.equal(routes.length, 10);
+  assert.equal(routes.length, 11);
+  assert.ok(routes.some(route => route.path === "/jobs/:id/attempts/:attempt/resend" && route.method === "POST"));
   assert.ok(routes.every(route => route.auth === "admin"));
   assert.ok(actions.filter(action => action.id !== "list").every(action => action.risk === "confirm"));
 });
@@ -168,4 +169,26 @@ test("the redacted scheduler list can drive an update without overwriting action
   assert.deepEqual(entries.get("job:" + id).input, { folder: "private" });
   assert.equal((await call("update", { ...update, input: { folder: "different" } })).ok, true);
   assert.deepEqual(entries.get("job:" + id).input, { folder: "different" });
+});
+
+test("workflow launch and eventual outcome remain distinct and retries bind to the exact attempt", async t => {
+  const f = setup(t, { status: "succeeded", risk: "write" });
+  const job = await f.scheduler.create({ ...input, action: "workflows.run", allowWrite: true, input: { workflowId: "demo" } });
+  const launched = { id: "workflow-run", workflowId: "demo" };
+  const workflow = { ...launched, status: "running", failures: [] };
+  f.ctx.runs.get = () => ({ action: job.action, status: "succeeded", result: { data: launched } });
+  f.ctx.getService = () => ({ summary: id => id === launched.id && workflow, resend: (...args) => args });
+  f.scheduler.run(job.id);
+  await wait();
+  const read = () => f.scheduler.list({ results: true })[0].attempts[0];
+  assert.equal(read().workflow.status, "running");
+  workflow.status = "failed";
+  workflow.failures.push({ id: "notice", retryable: true });
+  assert.equal(read().status, "succeeded");
+  assert.equal(read().workflow.status, "failed");
+  const retry = runId => f.scheduler.resend(job.id, read().id, { runId, stepId: "notice" });
+  await assert.rejects(retry("wrong"), /resend_unavailable/);
+  assert.deepEqual(await retry(launched.id), [launched.id, "notice"]);
+  f.ctx.getService = () => undefined;
+  assert.equal(read().workflow.status, "unconfirmed");
 });

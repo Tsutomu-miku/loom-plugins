@@ -324,3 +324,37 @@ test("custom notification categories route using the configured local time zone"
     assert.ok((await center.call("GET/preferences")).body.categories.includes("calendar"));
   } finally { center.close(); }
 });
+
+test("approval and failure are distinct; only definitively failed destinations retry immediately", async t => {
+  const world = fixture(), center = world.plugin("notification-center"), sent = [];
+  t.after(center.close);
+  const channels = ["wx:1", "mail:1"];
+  center.ctx.channels.list = () => channels.map(id => ({ id, platform: "webhook", capabilities: { send: true } }));
+  let failure;
+  center.ctx.channels.send = async (id, msg) => {
+    sent.push([id, msg.title]);
+    return failure && id === channels[0] ? { ok: false, error: failure } : { ok: true };
+  };
+  center.ctx.kv.set("settings", { rules: [{ category: "*", minimum: "info", channels }] });
+  installNotificationCenter(center.ctx);
+  center.start();
+  const payload = { run_id: "run_01234567-0123-0123-0123-0123456789ab", action: "demo.run" };
+  for (const event of ["core.approval.requested", "core.run.failed", "core.run.failed"])
+    await world.listeners.get(event)({ source: "core", payload });
+  assert.deepEqual(sent.map(([, title]) => title), ["Loom 有待审批运行", "Loom 有待审批运行", "Loom 运行失败", "Loom 运行失败"]);
+  const notify = world.services.get("notify");
+  const message = { source: "Workflows", title: "Report", body: "scanned", dedupKey: "flow:step", groupKey: "workflows:1" };
+  failure = "weixin_rejected_errcode_-14";
+  assert.equal((await notify.send(message)).ok, false);
+  failure = null;
+  assert.equal(await notify.retryFailed(message.dedupKey, message.groupKey), true);
+  assert.equal(await notify.retryFailed(message.dedupKey, message.groupKey), false);
+  assert.deepEqual(sent.slice(4).map(([id]) => id), [...channels, channels[0]]);
+  failure = "timeout";
+  message.dedupKey = "flow:next";
+  assert.equal((await notify.send(message)).ok, false);
+  const uncertain = await notify.send(message);
+  assert.equal(uncertain.ok, false);
+  assert.deepEqual(uncertain.delivered, []);
+  assert.deepEqual(uncertain.suppressed.map(item => item.reason), ["unconfirmed", "delivered"]);
+});

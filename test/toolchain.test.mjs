@@ -164,3 +164,17 @@ test("failed integrity or an unavailable proxy leaves the default executable in 
   await assert.rejects(offline.service.upgrade("codex", "2.0.0"), /update_proxy_required/);
   assert.equal((await readTool(offline.service, "codex")).installed, "1.0.0");
 });
+
+test("toolchain rejects live and corrupt locks, recovers a dead owner and allows slow npm installs", async t => {
+  const { service, dataDir, calls } = await fixture(t);
+  const root = join(dataDir, "toolchain"), lock = join(root, "change.lock");
+  await mkdir(root, { recursive: true });
+  await writeFile(lock, String(process.pid));
+  await assert.rejects(service.upgrade("dsh", "2.0.0"), /toolchain_busy/);
+  await writeFile(lock, "damaged");
+  await assert.rejects(service.upgrade("dsh", "2.0.0"), /toolchain_lock_invalid/);
+  await writeFile(lock, "2147483647");
+  await service.upgrade("dsh", "2.0.0");
+  assert.equal(calls.find(row => row.args[0] === "install").opts.timeout, 300_000);
+  await absent(lock);
+});

@@ -133,7 +133,7 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
     };
   }
 
-  async function notify(input, { skipWeixin = false } = {}) {
+  async function notify(input, { skipWeixin = false, retry = false } = {}) {
     if (closed) return { ok: false, delivered: [] };
     if (!isObject(input) || typeof input.title !== "string" || !input.title.trim() || input.title.length > 120 ||
         typeof input.body !== "string" || input.body.length > 4000 ||
@@ -161,12 +161,13 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
         if (!channel.capabilities.send || (skipWeixin && channel.platform === "weixin")) continue;
         const matched = rules.filter(rule => rule.channels.includes(channel.id));
         if (requested ? !requested.has(channel.id) : !matched.length) continue;
+        if (retry && !matched.length) continue;
         if (!requested && row.level !== "error" && matched.every(rule => rule.mode === "digest")) deferred.push(channel);
         else if (!silence) instant.push(channel);
       }
     }
 
-    const { channels: outgoing, skipped } = dedup.claim(row, instant, policy.cooldown);
+    const { channels: outgoing, skipped, suppressed } = dedup.claim(row, instant, policy.cooldown);
     const receiptFor = channel => ({ channelId: channel.id, type: channel.platform, name: channel.name });
     const queued = digest.enqueue(row, deferred);
     const capacity = [
@@ -186,6 +187,9 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
       const receipt = { ...receiptFor(channel), ...result };
       if (!closed) {
         if (result.ok) dedup.delivered(row, channel.id, policy.cooldown);
+        else if (/^(timeout|network_error|channel_send_failed|channel_operation_failed|response_too_large|weixin_delivery_unconfirmed|HTTP 5\d\d)$/.test(result.error)) {
+          receipt.unconfirmed = true;
+        } else dedup.release(row, channel.id);
         const current = ctx.kv.get(keyOf(row));
         if (current) {
           current.deliveries = current.deliveries.map(item => item.channelId === channel.id ? receipt : item);
@@ -194,7 +198,8 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
       }
       return receipt;
     }));
-    return { ok: !capacity.length && delivered.every(item => item.ok), delivered: [...delivered, ...capacity], id,
+    return { ok: !capacity.length && !suppressed.some(item => item.reason === "unconfirmed") && delivered.every(item => item.ok),
+      ...(suppressed.length && { suppressed }), delivered: [...delivered, ...capacity], id,
       ...(queued && deferred.length && { deferred: deferred.map(channel => channel.id) }) };
   }
 
@@ -226,12 +231,31 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
     for (const { key, value } of rows()) {
       if (!value.deliveries.some(delivery => delivery.pending)) continue;
       value.deliveries = value.deliveries.map(item => item.pending ? {
-        ...item, pending: false, ok: false, error: "delivery_interrupted", latencyMs: 0,
+        ...item, pending: false, ok: false, unconfirmed: true, error: "delivery_interrupted", latencyMs: 0,
       } : item);
       ctx.kv.set(key,value);
     }
   });
-  ctx.provideService("notify", { send: notify });
+  // Use the stored, already redacted message. Successful destinations stay
+  // excluded even after the normal cooldown expires or the process restarts.
+  const retrying = new Set();
+  async function retryFailed(dedupKey, groupKey) {
+    if (!dedupKey || !groupKey || retrying.has(dedupKey)) return false;
+    const history = info().filter(row => row.dedupKey === dedupKey && row.groupKey === groupKey &&
+      row.source === "Workflows");
+    const receipts = history.flatMap(row => row.deliveries);
+    const sent = new Set(receipts.filter(item => item.ok).map(item => item.channelId));
+    const failed = new Set(receipts.filter(item => item.ok === false && !sent.has(item.channelId)).map(item => item.channelId));
+    if (!failed.size || receipts.some(item => item.pending && failed.has(item.channelId))) return false;
+    retrying.add(dedupKey);
+    try {
+      const { title, body, level, category, url, source } = history[0];
+      const result = await notify({ title, body, level, category, url, source, groupKey, dedupKey,
+        channels: [...failed] }, { retry: true });
+      return result.ok && result.delivered.length === failed.size;
+    } finally { retrying.delete(dedupKey); }
+  }
+  ctx.provideService("notify", { send: notify, retryFailed });
   ctx.provideService("weixin-approvals", weixinApprovals.service);
   for (const [event, flag, title, category, level, url] of [
     ["core.run.failed", "runFailed", "Loom 运行失败", "ops", "error", "/runs"],
@@ -247,7 +271,7 @@ export function installNotificationCenter(ctx, now = Date.now, digestOptions) {
       const context = approval ? undefined : { runId: payload.run_id, action: payload.action,
         summary: payload.summary ?? payload.status, error: payload.error ?? null };
       return notify({ title, body: String(payload.action ?? "").slice(0, 100), category, level, topic: event,
-        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: payload.run_id, source: "Loom", url: href, context },
+        groupKey: String(payload.action ?? "").slice(0, 100), dedupKey: event + ":" + payload.run_id, source: "Loom", url: href, context },
       { skipWeixin: reserved });
     });
   }

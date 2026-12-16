@@ -11,7 +11,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "npm run lint",
-    "lint": "find plugins deploy test src scripts -type f \\( -name '*.mjs' -o -name '*.js' \\) -exec node --check {} \\;",
+    "lint": "eslint plugins deploy test src scripts",
     "test": "node --test",
     "build": "node scripts/build.mjs",
     "check:styles": "node scripts/check-ui-css.mjs"
@@ -19,6 +19,8 @@
   "devDependencies": {
     "cron-parser": "5.10.7",
     "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
     "qrcode": "1.5.4",
     "yaml": "2.8.3"
   }

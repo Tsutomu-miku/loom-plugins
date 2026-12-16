@@ -18,6 +18,7 @@ const copy = {
   previousPage:["上一页","Previous page"], nextPage:["下一页","Next page"],
   ops:["运维","Operations"], ai:["AI 协作","AI collaboration"], billing:["账单订阅","Billing"],
   approval:["审批","Approvals"], system:["系统","System"], info:["信息","Info"], warn:["警告","Warning"], error:["错误","Error"],
+  unconfirmed:["送达未确认","Delivery unconfirmed"],
   delivery:["投递回执","Delivery receipts"], sent:["已送达","Delivered"], failed:["失败","Failed"], pending:["投递中","Pending"],
   webSettings:["网页提醒与系统事件","Web notifications and system events"],
   desktop:["浏览器桌面通知","Desktop notifications"], permission:["申请浏览器权限","Request browser permission"],
@@ -205,8 +206,9 @@ export function mountPage(container,sdk) {
     const canInvestigate = (item.context || item.level === "warn" || item.level === "error") &&
       document.querySelector('.nav-row[href="/p/loom-bot"]');
     const receipts=item.deliveries.length?`<div class="lm-actions" aria-label="${escape(t("delivery"))}">${item.deliveries.map(delivery=>{
-      const status=delivery.pending?"pending":delivery.ok?"sent":"failed";
-      return badge(`${delivery.name||delivery.type} · ${t(status)}${typeof delivery.latencyMs==="number"?" · "+delivery.latencyMs+" ms":""}`,
+      const status=delivery.pending?"pending":delivery.ok?"sent":delivery.unconfirmed?"unconfirmed":"failed";
+      const code=/^weixin_rejected(?:_(?:ret|errcode)_-?\d{1,10}){0,2}$/.test(delivery.error)?" · "+delivery.error:"";
+      return badge(`${delivery.name||delivery.type} · ${t(status)}${code}${typeof delivery.latencyMs==="number"?" · "+delivery.latencyMs+" ms":""}`,
         delivery.pending?"is-info":delivery.ok?"is-ok":"is-danger");
     }).join("")}</div>`:"";
     return `<article class="lm-row nc-item" data-notice="${escape(item.id)}">
