@@ -1,3 +1,4 @@
+import { isolatedFactory } from "./isolated.mjs";
 import { openMemory } from "./store.mjs";
 import { createOrganizer } from "./organize.mjs";
 
@@ -21,7 +22,9 @@ export function apply(ctx) {
   let store;
   const memory = () => store ??= openMemory(ctx.dataDir);
   const organizer = createOrganizer(ctx, memory);
+  const isolated = isolatedFactory(ctx.dataDir);
   const service = {
+    openIsolated: isolated.openIsolated,
     readCore: () => memory().readCore(),
     getIndex: () => memory().getIndex(),
     listPages: options => memory().listPages(options),
@@ -34,7 +37,7 @@ export function apply(ctx) {
     purgeSource: source => memory().purgeSource(source),
   };
   ctx.provideService("memory", service);
-  ctx.onDispose(() => store?.close());
+  ctx.onDispose(() => { isolated.close(); store?.close(); });
 
   const actions = [
     ["read_core", "读取核心记忆", "read", { maxChars: number(150000) }, [], async ({ maxChars }) => {
