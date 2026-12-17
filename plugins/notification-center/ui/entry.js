@@ -208,7 +208,8 @@ export function mountPage(container,sdk) {
     const receipts=item.deliveries.length?`<div class="lm-actions" aria-label="${escape(t("delivery"))}">${item.deliveries.map(delivery=>{
       const status=delivery.pending?"pending":delivery.ok?"sent":delivery.unconfirmed?"unconfirmed":"failed";
       const code=/^weixin_rejected(?:_(?:ret|errcode)_-?\d{1,10}){0,2}$/.test(delivery.error)?" · "+delivery.error:"";
-      return badge(`${delivery.name||delivery.type} · ${t(status)}${code}${typeof delivery.latencyMs==="number"?" · "+delivery.latencyMs+" ms":""}`,
+      const ref=!delivery.ok && /^[a-f0-9]{8}-/.test(delivery.deliveryId)?" · #"+delivery.deliveryId.slice(0,8):"";
+      return badge(`${delivery.name||delivery.type} · ${t(status)}${code}${typeof delivery.latencyMs==="number"?" · "+delivery.latencyMs+" ms":""}${ref}`,
         delivery.pending?"is-info":delivery.ok?"is-ok":"is-danger");
     }).join("")}</div>`:"";
     return `<article class="lm-row nc-item" data-notice="${escape(item.id)}">

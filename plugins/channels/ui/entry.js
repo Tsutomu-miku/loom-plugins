@@ -2146,6 +2146,12 @@ var copy = {
   lastPoll: ["\u6700\u8FD1\u8F6E\u8BE2\u6210\u529F", "Last successful poll"],
   pollFailures: ["\u8FDE\u7EED\u5931\u8D25", "Consecutive failures"],
   outbound: ["\u6700\u8FD1\u53D1\u9001", "Last sent"],
+  history: ["\u6700\u8FD1\u6295\u9012", "Recent deliveries"],
+  reply: ["\u56DE\u590D", "Reply"],
+  targeted: ["\u6307\u5B9A\u4F1A\u8BDD", "Targeted"],
+  default: ["\u9ED8\u8BA4\u63A5\u6536\u4EBA", "Default recipient"],
+  age: ["\u51ED\u636E\u5DF2\u4F7F\u7528", "Context age"],
+  unknownAge: ["\u51ED\u636E\u65F6\u95F4\u672A\u77E5", "Context age unknown"],
   typingTicket: ["\u8F93\u5165\u6001\u51ED\u8BC1", "Typing ticket"],
   typingStart: ["\u5F00\u59CB\u8F93\u5165\u6001", "Typing started"],
   typingStop: ["\u505C\u6B62\u8F93\u5165\u6001", "Typing stopped"],
@@ -2249,6 +2255,24 @@ function mountProvider(container, sdk, platform) {
   };
   const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
   const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
+  function history(item) {
+    if (!item.recentOutbound?.length) return "";
+    return `<details class="lm-help"><summary>${escape(t("history"))} (${item.recentOutbound.length})</summary>
+      ${item.recentOutbound.map((row) => {
+      const age = row.contextAgeSeconds;
+      const context = item.type !== "weixin-ilink" ? "" : Number.isSafeInteger(age) ? t("age") + " " + Math.floor(age / 3600) + "h " + Math.floor(age % 3600 / 60) + "m" : t("unknownAge");
+      const fields2 = [
+        new Date(row.at).toLocaleString(sdk.locale),
+        t(row.kind),
+        t(row.ok ? "accepted" : "failed"),
+        row.error,
+        row.latencyMs + " ms",
+        context,
+        "#" + row.deliveryId.slice(0, 8)
+      ];
+      return `<p>${escape(fields2.filter(Boolean).join(" \xB7 "))}</p>`;
+    }).join("")}</details>`;
+  }
   function refresh() {
     return call("settings").then((result) => {
       data = result;
@@ -2505,6 +2529,7 @@ function mountProvider(container, sdk, platform) {
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin + item.endpoint)}</code>` : ""}
           ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} \xB7 ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} \xB7 ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}
+          ${history(item)}
           ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
       const info = item.lastTyping?.[phase];
       return info?.at ? `<p class="lm-help">${escape(t(caption))} \xB7 ${escape(new Date(info.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
@@ -2559,7 +2584,7 @@ function mountProvider(container, sdk, platform) {
   }
   const stop = sdk.onLocaleChange(render);
   const timer = setInterval(() => {
-    if (!document.hidden && !container.contains(document.activeElement)) void refresh().catch(report);
+    if (!document.hidden && !container.contains(document.activeElement) && !container.querySelector("details[open]")) void refresh().catch(report);
   }, 1e4);
   render();
   void refresh().catch(report);
