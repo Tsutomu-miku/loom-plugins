@@ -595,9 +595,14 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     typingTickets.set(key, entry);
     return { entry, source: "request" };
   }
-  function diagnostic(accountId, key, next) {
-    const current = read2(accountId);
-    if (current && !global.signal.aborted) persist({ ...current, [key]: next });
+  function recordDelivery(account, next) {
+    try {
+      const current = read2(account.id);
+      if (!current || global.signal.aborted || current.config.token !== account.config.token) return;
+      persist({ ...current, lastOutbound: next, recentOutbound: [next, ...current.recentOutbound ?? []].slice(0, 20) });
+    } catch {
+      console.warn('{"event":"channel.history_write_failed"}');
+    }
   }
   function synchronize(account) {
     registrations.get(account.id)?.();
@@ -632,8 +637,18 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       async send(message) {
         const current = get(account.id);
         const options = { ...message };
-        if (current.type === "weixin-ilink" && !options.contextToken && options.conversationId) {
-          options.contextToken = current.contexts?.find((item) => item.id === options.conversationId)?.token;
+        const started = performance.now();
+        const deliveryId = randomUUID2();
+        const metadata = { deliveryId };
+        if (current.type === "weixin-ilink") {
+          const target = options.conversationId || current.config.userId;
+          const stored = current.contexts?.find((item) => item.id === target);
+          if (!options.contextToken && options.conversationId) options.contextToken = stored?.token;
+          const token = options.contextToken || (target === current.config.userId ? current.config.context : void 0);
+          if (token && token === stored?.token && Number.isSafeInteger(stored.receivedAt) && stored.receivedAt > 0) {
+            const age = Date.now() - stored.receivedAt;
+            if (age >= 0) metadata.contextAgeSeconds = Math.floor(age / 1e3);
+          }
         }
         let result;
         try {
@@ -642,8 +657,10 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
         } catch (error) {
           result = { ok: false, error: sanitizeError(error) };
         }
-        diagnostic(current.id, "lastOutbound", { at: timestamp(), ok: result.ok, error: result.error });
-        return { ...result, latencyMs: 0 };
+        const latencyMs = Math.round(performance.now() - started);
+        const kind = message.replyTo || message.contextToken ? "reply" : message.conversationId ? "targeted" : "default";
+        recordDelivery(current, { ...metadata, at: timestamp(), kind, latencyMs, ok: result.ok, error: result.error });
+        return { ...result, ...metadata, latencyMs };
       }
     }));
   }
@@ -683,9 +700,11 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       const config = { ...current.config };
       const updated = { ...current, config };
       if (contextToken) {
+        const previous = current.contexts?.find((value) => value.id === conversationId);
+        const receivedAt = previous?.token === contextToken ? previous.receivedAt : Date.now();
         updated.contexts = [
           ...(current.contexts ?? []).filter((value) => value.id !== conversationId),
-          { id: conversationId, token: contextToken }
+          { id: conversationId, token: contextToken, receivedAt }
         ].slice(-100);
         if (conversationId === config.userId) config.context = contextToken;
       }
@@ -893,11 +912,20 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
         if (value.status === "confirmed") {
           if (!value.bot_token || !value.ilink_user_id) throw new DeliveryError("weixin_binding_incomplete");
           const current = get(target.id, "weixin-ilink");
-          write({ ...current, receive: true, contexts: [], seen: [], config: {
-            token: value.bot_token,
-            userId: value.ilink_user_id,
-            baseUrl: trustedIlink(value.baseurl || flow.baseUrl)
-          } });
+          write({
+            ...current,
+            receive: true,
+            contexts: [],
+            seen: [],
+            lastInbound: void 0,
+            lastOutbound: void 0,
+            recentOutbound: [],
+            config: {
+              token: value.bot_token,
+              userId: value.ilink_user_id,
+              baseUrl: trustedIlink(value.baseurl || flow.baseUrl)
+            }
+          });
           qr.delete(target.id);
         }
         if (value.status === "expired") qr.delete(target.id);
@@ -928,7 +956,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       const target = get(params.id, "weixin-ilink");
       qr.delete(target.id);
       clearTyping(target.id);
-      return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: void 0, lastOutbound: void 0 });
+      return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: void 0, lastOutbound: void 0, recentOutbound: [] });
     });
   }
   if (platform === "qq") {

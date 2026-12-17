@@ -20,6 +20,9 @@ const copy = {
   inbound: ["最近接收", "Last received"],
   lastPoll: ["最近轮询成功", "Last successful poll"], pollFailures: ["连续失败", "Consecutive failures"],
   outbound: ["最近发送", "Last sent"],
+  history: ["最近投递", "Recent deliveries"],
+  reply: ["回复", "Reply"], targeted: ["指定会话", "Targeted"], default: ["默认接收人", "Default recipient"],
+  age: ["凭据已使用", "Context age"], unknownAge: ["凭据时间未知", "Context age unknown"],
   typingTicket: ["输入态凭证", "Typing ticket"],
   typingStart: ["开始输入态", "Typing started"],
   typingStop: ["停止输入态", "Typing stopped"],
@@ -93,6 +96,18 @@ function mountProvider(container, sdk, platform) {
   const notice = (key, error = false) => { message = key; messageError = error; };
   const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
   const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
+  function history(item) {
+    if (!item.recentOutbound?.length) return "";
+    return `<details class="lm-help"><summary>${escape(t("history"))} (${item.recentOutbound.length})</summary>
+      ${item.recentOutbound.map(row => {
+        const age = row.contextAgeSeconds;
+        const context = item.type !== "weixin-ilink" ? "" : Number.isSafeInteger(age)
+          ? t("age") + " " + Math.floor(age / 3600) + "h " + Math.floor(age % 3600 / 60) + "m" : t("unknownAge");
+        const fields = [new Date(row.at).toLocaleString(sdk.locale), t(row.kind), t(row.ok ? "accepted" : "failed"),
+          row.error, row.latencyMs + " ms", context, "#" + row.deliveryId.slice(0, 8)];
+        return `<p>${escape(fields.filter(Boolean).join(" · "))}</p>`;
+      }).join("")}</details>`;
+  }
   function refresh() {
     return call("settings").then(result => { data = result; render(); });
   }
@@ -316,6 +331,7 @@ function mountProvider(container, sdk, platform) {
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin+item.endpoint)}</code>` : ""}
           ${item.lastInbound?.at ? `<p class="lm-help">${escape(t("inbound"))} · ${escape(new Date(item.lastInbound.at).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.lastOutbound?.at ? `<p class="lm-help">${escape(t("outbound"))} · ${escape(new Date(item.lastOutbound.at).toLocaleString(sdk.locale))} · ${escape(t(item.lastOutbound.ok ? "accepted" : item.lastOutbound.error || "failed"))}</p>` : ""}
+          ${history(item)}
           ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
             const info = item.lastTyping?.[phase];
             return info?.at ? `<p class="lm-help">${escape(t(caption))} · ${escape(new Date(info.at).toLocaleString(sdk.locale))} · ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
@@ -364,7 +380,7 @@ function mountProvider(container, sdk, platform) {
   }
   const stop = sdk.onLocaleChange(render);
   const timer = setInterval(() => {
-    if (!document.hidden && !container.contains(document.activeElement)) void refresh().catch(report);
+    if (!document.hidden && !container.contains(document.activeElement) && !container.querySelector("details[open]")) void refresh().catch(report);
   }, 10000);
   render();
   void refresh().catch(report);

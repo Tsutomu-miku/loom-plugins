@@ -165,6 +165,7 @@ test("iLink stores reply context, QQ Gateway emits inbound, and OneBot has a per
   assert.ok(world.events.some(item=>item.channelId===onebot.channelId && item.conversationId==="user:123"));
   await weixin.ctx.channels.send("weixin:"+wechatId,{text:"Reply",conversationId:"owner"});
   assert.equal(delivered.message.contextToken,"wx-context");
+  assert.ok(Number.isSafeInteger(persistence.at(-1).lastOutbound.contextAgeSeconds));
   assert.doesNotMatch(JSON.stringify((await weixin.call("GET/settings")).body),/wx-context|fixture-private/);
 });
 
@@ -357,4 +358,44 @@ test("approval and failure are distinct; only definitively failed destinations r
   assert.equal(uncertain.ok, false);
   assert.deepEqual(uncertain.delivered, []);
   assert.deepEqual(uncertain.suppressed.map(item => item.reason), ["unconfirmed", "delivered"]);
+});
+
+test("channel history isolates replies, preserves rejects, ages the selected token and omits private data", async t => {
+  const provider = fixture().plugin("channel-weixin");
+  t.after(provider.close);
+  const kv = provider.ctx.kv;
+  kv.set("channel:fixture", { id: "fixture", name: "WX", type: "weixin-ilink", enabled: true, receive: false,
+    config: { token: "private-key", userId: "private-recipient", context: "private-context", baseUrl: "https://ilinkai.weixin.qq.com" },
+    contexts: [{ id: "private-recipient", token: "private-context", receivedAt: Date.now() - 90_000_000 }]
+  });
+  let reject = true;
+  installChannelProvider(provider.ctx, "weixin", createTransport({
+    fetcher: async () => Response.json(reject ? { ret: -2, errcode: 103, errmsg: "private-text" } : { message_id: "private-id" })
+  }));
+  const send = (extra = {}) => provider.ctx.channels.send("weixin:fixture", { text: "private-body", ...extra });
+  const history = async () => (await provider.call("GET/settings")).body.channels[0].recentOutbound;
+  const first = await send();
+  assert.equal(first.error, "weixin_rejected_ret_-2_errcode_103");
+  assert.ok(first.contextAgeSeconds >= 90000);
+  assert.match(first.deliveryId, /^[a-f0-9-]{36}$/);
+  reject = false;
+  const reply = await send({ replyTo: "private-id", contextToken: "private-different" });
+  assert.equal(reply.contextAgeSeconds, undefined);
+  const rows = await history();
+  assert.deepEqual(rows.map(x => [x.kind, x.ok]), [["reply", true], ["default", false]]);
+  assert.equal(rows[1].deliveryId, first.deliveryId);
+  assert.equal(rows[1].error, first.error);
+  assert.doesNotMatch(JSON.stringify(rows), /private/);
+  await Promise.all(Array.from({length: 22}, () => send()));
+  assert.equal((await history()).length, 20);
+  assert.equal(new Set((await history()).map(row => row.deliveryId)).size, 20);
+  assert.ok(!(await history()).some(row => row.deliveryId === first.deliveryId));
+  const set = kv.set;
+  kv.set = () => { throw new Error("private-store-error"); };
+  t.mock.method(console, "warn", () => {});
+  assert.equal((await send()).ok, true);
+  assert.doesNotMatch(JSON.stringify(console.warn.mock.calls[0].arguments), /private/);
+  kv.set = set;
+  await provider.call("POST/weixin/:id/unbind", {}, {id: "fixture"});
+  assert.deepEqual(await history(), []);
 });

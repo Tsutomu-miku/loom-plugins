@@ -142,9 +142,16 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
     typingTickets.set(key, entry);
     return { entry, source: "request" };
   }
-  function diagnostic(accountId, key, next) {
-    const current = read(accountId);
-    if (current && !global.signal.aborted) persist({ ...current, [key]: next });
+  function recordDelivery(account, next) {
+    try {
+      const current = read(account.id);
+      if (!current || global.signal.aborted || current.config.token !== account.config.token) return;
+      // Re-read after network I/O so concurrent deliveries and fresh inbound tokens survive.
+      persist({ ...current, lastOutbound: next, recentOutbound: [next, ...(current.recentOutbound ?? [])].slice(0, 20) });
+    } catch {
+      // A failed diagnostic write must never turn a successful send into a retry.
+      console.warn('{"event":"channel.history_write_failed"}');
+    }
   }
 
   function synchronize(account) {
@@ -176,8 +183,18 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       async send(message) {
         const current = get(account.id);
         const options = { ...message };
-        if (current.type === "weixin-ilink" && !options.contextToken && options.conversationId) {
-          options.contextToken = current.contexts?.find(item => item.id === options.conversationId)?.token;
+        const started = performance.now();
+        const deliveryId = randomUUID();
+        const metadata = { deliveryId };
+        if (current.type === "weixin-ilink") {
+          const target = options.conversationId || current.config.userId;
+          const stored = current.contexts?.find(item => item.id === target);
+          if (!options.contextToken && options.conversationId) options.contextToken = stored?.token;
+          const token = options.contextToken || (target === current.config.userId ? current.config.context : undefined);
+          if (token && token === stored?.token && Number.isSafeInteger(stored.receivedAt) && stored.receivedAt > 0) {
+            const age = Date.now() - stored.receivedAt;
+            if (age >= 0) metadata.contextAgeSeconds = Math.floor(age / 1000);
+          }
         }
         let result;
         try {
@@ -186,8 +203,10 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         } catch (error) {
           result = { ok: false, error: sanitizeError(error) };
         }
-        diagnostic(current.id, "lastOutbound", { at: timestamp(), ok: result.ok, error: result.error });
-        return { ...result, latencyMs: 0 };
+        const latencyMs = Math.round(performance.now() - started);
+        const kind = message.replyTo || message.contextToken ? "reply" : message.conversationId ? "targeted" : "default";
+        recordDelivery(current, { ...metadata, at: timestamp(), kind, latencyMs, ok: result.ok, error: result.error });
+        return { ...result, ...metadata, latencyMs };
       },
     }));
   }
@@ -232,8 +251,10 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       const config = { ...current.config };
       const updated = { ...current, config };
       if (contextToken) {
+        const previous = current.contexts?.find(value => value.id === conversationId);
+        const receivedAt = previous?.token === contextToken ? previous.receivedAt : Date.now();
         updated.contexts = [...(current.contexts ?? []).filter(value => value.id !== conversationId),
-          { id: conversationId, token: contextToken }].slice(-100);
+          { id: conversationId, token: contextToken, receivedAt }].slice(-100);
         if (conversationId === config.userId) config.context = contextToken;
       }
       const text = weixinInboundText(message.item_list);
@@ -425,7 +446,8 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
         if (value.status === "confirmed") {
           if (!value.bot_token || !value.ilink_user_id) throw new DeliveryError("weixin_binding_incomplete");
           const current = get(target.id, "weixin-ilink");
-          write({ ...current, receive: true, contexts: [], seen: [], config: { token: value.bot_token, userId: value.ilink_user_id,
+          write({ ...current, receive: true, contexts: [], seen: [], lastInbound: undefined, lastOutbound: undefined, recentOutbound: [],
+            config: { token: value.bot_token, userId: value.ilink_user_id,
             baseUrl: trustedIlink(value.baseurl || flow.baseUrl) } });
           qr.delete(target.id);
         }
@@ -454,7 +476,7 @@ export function installChannelProvider(ctx, platform, transport = createTranspor
       const target = get(params.id, "weixin-ilink");
       qr.delete(target.id);
       clearTyping(target.id);
-      return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: undefined, lastOutbound: undefined });
+      return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: undefined, lastOutbound: undefined, recentOutbound: [] });
     });
   }
 
