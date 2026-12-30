@@ -31,7 +31,7 @@ export function scheduleForm(workflow, job, ui) {
       presets.some(([, value]) => value === cron) ? cron : "") +
     input("cron", "cron", cron, "required maxlength=120") +
     input("timezone", "timezone", job?.timezone ?? timezone, "required maxlength=80") +
-    '<label class="lm-check"><input type="checkbox" name="enabled"' + (job?.enabled !== false ? " checked" : "") + '>' + t("enabled") + '</label>' +
+    '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"' + (job?.enabled !== false ? " checked" : "") + '>' + t("enabled") + '</label>' +
     '<details class="wf-advanced"><summary>' + t("advanced") + '</summary><div>' +
     area(job ? "replaceScheduleInputs" : "scheduleInputs", "scheduleInputs", "", 4) + '</div></details>';
 }

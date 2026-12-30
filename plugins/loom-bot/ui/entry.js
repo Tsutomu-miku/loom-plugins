@@ -1,4 +1,4 @@
-import {setupMenu} from "./generated-styles.js";
+import {popoverMenu, promptDialog, toggleSwitch,emptyState} from "./generated-styles.js";
 import { readEvents,encodeFile } from "./live.js";
 import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { markdown } from "./markdown.js";
@@ -123,7 +123,7 @@ export function mount(container, sdk) {
   let chatState = "loading", chatRequest, enginesLoaded = false, nextSessionOffset = null;
   let defaults = {}, applyToChannels = true, savedDefaults;
   let approvalTimer, checkingApprovals = false;
-  let detail=false;
+  let detail=false,closeMenu;
   const files=new Map(),streams=new Map();
   const shellKey="loom:shell:"+globalThis.location?.pathname;
   let shellSessions;
@@ -355,7 +355,7 @@ export function mount(container, sdk) {
     const idle = chatState === "loading" ? '<p class="lm-empty loom-bot-loading" role="status">' + h("loadingChat") +
       '<span class="lm-skeleton" aria-hidden="true"></span></p>' :
       chatState === "error" ? '<div class="lm-empty"><p role="alert">' + h("chatLoadFailed") + '</p>' + btn("retry", "data-retry-chat") + '</div>' :
-      '<p class="lm-empty">' + h("empty") + '</p>';
+      emptyState({title:t("empty"),action:btn("add","data-start","lm-btn-primary")});
     return '<div class="loom-bot-chat' + (detail ? " is-detail" : "") + '"><aside class="lm-card loom-bot-sessions"><div class="lm-card-head">' +
       btn("add", "data-create", "lm-btn-primary") + '</div><input type="search" class="lm-input" data-history placeholder="' + h("search") + '" aria-label="' + h("search") + '"><div data-results hidden></div><div class="lm-list">' +
       sessions.map(session => '<button class="loom-bot-session" data-session="' + escape(session.id) + '" aria-pressed="' +
@@ -380,7 +380,7 @@ export function mount(container, sdk) {
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
         '</textarea><div data-files></div><div class="loom-bot-composer-foot"><input hidden data-file type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf,text/plain,text/markdown,text/csv">' + (busy?"":btn("addFile","data-attach","lm-btn-sm")) + '<small class="lm-help">' + h("composerKeys") + '</small>' +
-        (localCodex ? '<label><input type="checkbox" class="lm-toggle" role="switch" data-shell' + checked(shellSessions.has(active)) +
+        (localCodex ? '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" data-shell' + checked(shellSessions.has(active)) +
           (busy ? ' disabled' : '') + '> ' + h(defaults.codexFullAccess ? "shellFull" : "shell") + '</label>' : "") +
         (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
         '</div></form>' : idle) + '</section></div>';
@@ -426,7 +426,7 @@ export function mount(container, sdk) {
       '</button>' + btn("reset", "data-reset") + '</div></form><section class="lm-card"><div class="lm-card-head"><h2>' + h("commands") +
       '</h2></div><div class="lm-actions">' + ["/save", "/remember", "/memory", "/new", "/engine <id|default>", "/model <id|default>", "/tools", "/help"]
         .map(command => '<code class="lm-badge">' + escape(command) + '</code>').join("") + '</div></section>';
-    const toggle = (name, label, state) => '<label class="lm-check"><input class="lm-toggle" role="switch" type="checkbox" name="' + name + '"' + checked(state) + '> ' + h(label) + '</label>';
+    const toggle=(name,label,checked)=>toggleSwitch({name,label:t(label),checked});
     const channelPath = channel => /^[-a-z0-9]+$/.test(channel.pluginId) ? "/p/" + channel.pluginId : "/p/channels";
     const channelInfo = channel => {
       const details = channel.diagnostics ?? {};
@@ -441,7 +441,7 @@ export function mount(container, sdk) {
       '</h2></header>' + (settingsData.channels.length ? settingsData.channels.map(channel =>
         '<div class="lm-row"><div class="lm-row-main"><label class="lm-check"><input type="checkbox" name="channel" value="' + escape(channel.id) + '"' +
         checked(data.enabledChannels.includes(channel.id)) + '> ' + escape(channel.name) + '</label> <span class="lm-badge">' + escape(channel.status) +
-        '</span>' + channelInfo(channel) + '</div><label class="lm-check"><input type="checkbox" name="defaultContact" value="' + escape(channel.id) + '"' +
+        '</span>' + channelInfo(channel) + '</div><label class="lm-switch"><input class="lm-toggle" role="switch" type="checkbox" name="defaultContact" value="' + escape(channel.id) + '"' +
         checked(data.allowDefault.includes(channel.id)) + '> ' + h("defaultContact") + '</label></div>').join("") :
         '<p class="lm-empty">' + h("none") + '</p>') + '<label class="lm-field"><span class="lm-label">' + h("allow") +
       '</span><textarea name="allow" rows="3" class="lm-textarea">' + escape(data.allowedSenders.join("\n")) + '</textarea></label></section>' +
@@ -590,7 +590,7 @@ export function mount(container, sdk) {
     const openTools = new Set(threadChanged ? [] : [...container.querySelectorAll("[data-message-tools][open]")].map(node => node.dataset.messageTools));
     renderedView = view;
     renderedThread = active;
-    container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
+    container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="lm-page-head loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
       '<nav class="lm-tabs loom-bot-views" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
         '<button type="button" class="lm-tab" data-view="' + tab + '" aria-pressed="' + String(view === tab) + '">' + h(tab) + '</button>').join("") +
       '</nav></header><div class="lm-banner ' + (notice === "saved" ? "is-ok" : "is-warn") + '" role="status"' + (notice ? "" : " hidden") +
@@ -620,10 +620,10 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => showDetail(button.dataset.session).catch(error);
-    setupMenu(container.querySelector(".loom-bot-session-menu"));
+    closeMenu?.();closeMenu=popoverMenu(container.querySelector(".loom-bot-session-menu"));
     bind("[data-back]",()=>{detail=false;container.querySelector(".loom-bot-chat").classList.remove("is-detail");container.querySelector("[data-history]")?.focus();});
     bind("[data-rename]",async()=>{
-      const id=active,title=globalThis.prompt(t("rename"),thread.session.title)?.trim();
+      const id=active,title=await promptDialog({root:container,title:t("rename"),label:lang("会话标题","Conversation title"),value:thread.session.title,confirmLabel:t("rename"),cancel:t("cancel"),signal:sdk.signal});
       if(title){await query(sessionPath(id)+"/title","PATCH",{title});await loadChat();}
     });
     const search=container.querySelector("[data-history]");
@@ -663,6 +663,7 @@ export function mount(container, sdk) {
     const shell = container.querySelector("[data-shell]");
     if(shell)shell.onchange=()=>{if(shell.checked)shellSessions.add(active);else shellSessions.delete(active);rememberShell();};
     bindCopyButtons();
+    bind("[data-start]",()=>container.querySelector("[data-create]")?.click());
     bind("[data-create]", async () => { const session = await query("sessions", "POST", { locale: sdk.locale }); await showDetail(session.id); });
     bind("[data-retry-chat]", () => loadChat());
     bind("[data-archive]", () => send("/new"));
@@ -771,7 +772,7 @@ export function mount(container, sdk) {
   const off = sdk.onLocaleChange(render);
   const commandPoll = setInterval(checkCommand, 1000);
   const poll = setInterval(() => {
-    if (view === "chat" && !container.querySelector("dialog[open]") && chatState === "ready" && !chatRequest && !document.hidden &&
+    if (view === "chat" && !document.querySelector("dialog[open]") && !container.querySelector("details[open]") && chatState === "ready" && !chatRequest && !document.hidden &&
       (thread?.busy && !sending.has(active) || !container.contains(document.activeElement) && !sending.size))
       loadChat().catch(error);
   }, 3500);
@@ -803,5 +804,5 @@ export function mount(container, sdk) {
       syncChatModels(thread?.session.effectiveEngine);
     }
   }).catch(error);
-  return () => { off(); clearInterval(commandPoll); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
+  return () => { closeMenu?.();off(); clearInterval(commandPoll); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
 }

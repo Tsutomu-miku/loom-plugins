@@ -593,7 +593,7 @@ export function mountPage(root, ctx) {
       const grid = node("div", undefined, "dm-form");
       const field = (label, input) => {
         const checkbox = input.type === "checkbox";
-        const row = node("label", undefined, checkbox ? "lm-check" : "lm-field");
+        const row = node("label", undefined, checkbox ? "lm-switch" : "lm-field");
         if (checkbox) row.append(input, t(label));
         else {
           input.classList.add("lm-input");
@@ -602,7 +602,7 @@ export function mountPage(root, ctx) {
         grid.append(row);
       };
       const useProxy = node("input");
-      useProxy.type = "checkbox";
+      useProxy.type = "checkbox";useProxy.className="lm-toggle";useProxy.setAttribute("role","switch");
       useProxy.checked = draft.useProxy;
       useProxy.onchange = () => {
         draft.useProxy = useProxy.checked;
@@ -719,7 +719,7 @@ export function mountPage(root, ctx) {
     tr.dataset.target = row.targetKey;
     const pick = node("div", undefined, "dm-pick");
     const box = node("input");
-    box.type = "checkbox";
+    box.type = "checkbox"; box.className="lm-check-input";
     box.setAttribute("aria-label", t("select") + " " + row.containerName);
     box.checked = chosen.has(row.targetKey);
     box.disabled = !actionable(row) || Boolean(busy);
@@ -867,13 +867,13 @@ export function mountPage(root, ctx) {
     const cursor = activeSearch ? document.activeElement.selectionStart : null;
     const head = node("header", undefined, "lm-page-head");
     const toolbar = node("div", undefined, "dm-nav-row");
-    const navigation = node("div", undefined, "lm-segmented dm-tabs");
+    const navigation = node("div", undefined, "lm-tabs dm-tabs");
     navigation.setAttribute("role", "tablist");
     navigation.setAttribute("aria-label", t("title"));
     const keys = Object.keys(tabs);
     for (const [key, glyph] of Object.entries(tabs)) {
       const option = button(key, () => switchTab(key, true), { glyph });
-      option.id = "dm-tab-" + key;
+      option.className="lm-tab";option.id = "dm-tab-" + key;
       option.tabIndex = key === tab ? 0 : -1;
       option.setAttribute("role", "tab");
       option.setAttribute("aria-selected", String(key === tab));
@@ -971,8 +971,10 @@ export function mountPage(root, ctx) {
           (a.stack ?? "\uffff").localeCompare(b.stack ?? "\uffff") ||
           a.containerName.localeCompare(b.containerName),
       );
-    if (loaded && !loadError && !visible.length)
-      panel.append(node("p", t("empty"), "lm-empty"));
+    if (loaded && !loadError && !visible.length) {
+      const empty=node("div",undefined,"lm-empty lm-empty-state");
+      empty.append(icon("refresh"),node("p",t("empty")),button("reload",()=>void refresh()));
+      panel.append(empty); }
     const groups = new Map();
     for (const row of visible) {
       const group = row.sourceType === "compose" ? row.stack : null;
@@ -980,7 +982,7 @@ export function mountPage(root, ctx) {
       groups.get(group).push(row);
     }
     for (const [group, members] of groups) {
-      const section = node("section", undefined, "dm-group");
+      const section = node("section", undefined, "lm-card dm-group");
       const groupHead = node("header", undefined, "dm-group-head");
       const heading = node("h2");
       const all = group ? rows.filter(row => row.stack === group) : rows.filter(row => row.sourceType === "standalone");

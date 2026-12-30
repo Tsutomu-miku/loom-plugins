@@ -26,7 +26,7 @@ export function metrics({ t, node, rows, images, prefs, actionable, protectedTar
     ["layers", "localImages", images?.length ?? "—", images ? mb(bytes) + " · " + t("dangling") + " " + images.filter(image => image.dangling).length : t("loadingShort"), ""],
     ["shield", "maintenance", open + " / " + rows.filter(protectedTarget).length, t(proxy), proxy === "proxy_unreachable" ? "warn" : ""],
   ];
-  const strip = node("section", undefined, "dm-kpis");
+  const strip = node("section", undefined, "lm-card dm-kpis");
   strip.setAttribute("aria-label", t("overview"));
   for (const [symbol, label, value, caption, tone] of data) {
     const card = node("article", undefined, "dm-kpi");
@@ -44,15 +44,15 @@ export function metrics({ t, node, rows, images, prefs, actionable, protectedTar
   return strip;
 }
 
-export function resourcePanel(tab, values, error, { t, node, button, badge, confirm, reload, busy, management }) {
-  const root = node("section", undefined, "dm-resource");
+export function resourcePanel(tab, values, error, { t, node, button, badge, confirm: ask, reload, busy, management }) {
+  const root = node("section", undefined, "lm-card dm-resource");
   const head = node("header", undefined, "dm-group-head");
   const title = node("h2");
   title.append(icon(tab === "images" ? "layers" : tab === "volumes" ? "disk" : "network"), node("span", t(tab)));
   head.append(title, button("reload", reload));
   if (tab === "images") {
     const dangling = values?.filter(row => row.dangling && !row.inUse && !row.isPrevTag).length ?? 0;
-    head.append(button("prune", () => confirm("prune_dangling_images", {}, t("prune"), t("pruneNote")),
+    head.append(button("prune", () => ask("prune_dangling_images", {}, t("prune"), t("pruneNote")),
       { disabled: busy || !dangling }));
   }
   root.append(head);
@@ -75,14 +75,14 @@ export function resourcePanel(tab, values, error, { t, node, button, badge, conf
       metadata.append(badge(item.inUse ? "inUse" : item.dangling ? "dangling" : "unused"));
       if (item.isPrevTag) metadata.append(badge("previous"));
       if (!item.inUse && !item.isPrevTag) actions.append(button("delete", () =>
-        confirm("remove_image", { id: item.id }, title, t("removeImageNote")), { disabled: busy }));
+        ask("remove_image", { id: item.id }, title, t("removeImageNote")), { disabled: busy }));
     } else if (tab === "volumes") {
       title = item.name;
       detail = [item.driver, item.mountpoint].filter(Boolean).join(" · ");
       metadata.append(badge(item.inUse ? "inUse" : "unused"));
       for (const name of item.usedBy) links.append(node("span", name, "dm-tag"));
       if (!item.inUse) actions.append(button("delete", () =>
-        confirm("remove_volume", { name: title }, title, t("removeVolumeNote")), { disabled: busy }));
+        ask("remove_volume", { name: title }, title, t("removeVolumeNote")), { disabled: busy }));
     } else {
       title = item.name;
       detail = [item.driver, item.scope].filter(Boolean).join(" · ");

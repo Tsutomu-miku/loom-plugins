@@ -135,9 +135,9 @@ export function diagnostics({ ctx, t, node, button, show, open, dialog, formatEr
       if (watching) timer = setTimeout(fetchLogs, 2000);
     }
     const checkbox = (label, initial, change) => {
-      const control = node("label", undefined, "lm-check dm-log-option");
+      const control = node("label", undefined, "lm-switch dm-log-option");
       const input = node("input");
-      input.type = "checkbox";
+      input.type = "checkbox"; input.className="lm-toggle"; input.setAttribute("role","switch");
       input.checked = initial;
       input.onchange = () => change(input.checked);
       control.append(input, node("span", t(label)));

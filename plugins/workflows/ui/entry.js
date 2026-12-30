@@ -1,4 +1,4 @@
-import { emptyState } from "./generated-styles.js";
+import { emptyState,confirmDialog } from "./generated-styles.js";
 import { usePluginStyles } from "./generated-styles.js";
 import { canvas, miniFlow, replaySteps } from "./canvas.js";
 import { editInspector, parseOperand, runInspector } from "./inspector.js";
@@ -41,7 +41,7 @@ export function mount(container, sdk) {
       ui.button("templates", attributes("templates")) + ui.button("add", attributes("add"), "lm-btn-primary") + "</div></header>";
     const list = workflows?.map(workflow => {
       const title = escape(workflow.name);
-      return '<article class="wf-card" data-workflow="' + escape(workflow.id) + '"><button type="button" class="wf-card-body" ' +
+      return '<article class="lm-card wf-card" data-workflow="' + escape(workflow.id) + '"><button type="button" class="wf-card-body" ' +
         attributes("open") + '><span class="wf-card-title"><strong>' + title + '</strong><span class="wf-tags">' +
         ui.badge(workflow.enabled ? "enabled" : "disabled") + '<span class="lm-tag">' + workflow.stepCount + " " + ui.t("steps") +
         "</span></span></span>" + (workflow.description ? '<span class="wf-card-description">' + escape(workflow.description) + "</span>" : "") +
@@ -63,7 +63,7 @@ export function mount(container, sdk) {
     return '<div class="wf-toolbar-top">' + ui.button("back", attributes("back"), "lm-btn-ghost wf-back") +
       '<div class="wf-studio-title"><h1 class="lm-title">' + escape(workspace.draft.name || ui.t("untitled")) + '</h1>' +
       (changed ? ui.badge("unsaved") : "") +
-      '<label class="lm-check"><input type="checkbox" role="switch" class="lm-toggle" data-enabled' + (workspace.draft.enabled ? " checked" : "") + disabled(!editing) +
+      '<label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" data-enabled' + (workspace.draft.enabled ? " checked" : "") + disabled(!editing) +
       "><span>" + ui.t("enabled") + "</span></label></div></div>" +
       '<div class="wf-toolbar-bottom"><div class="lm-segmented" role="group" aria-label="' + ui.t("title") + '">' +
       ui.button("canvas", attributes("edit") + ' aria-pressed="' + editing + '"') +
@@ -568,7 +568,7 @@ export function mount(container, sdk) {
         const definition = await api("/workflows/" + id);
         if (!disposed && token === navigation) stage(definition, command === "history" ? "replay" : "edit");
       }
-      if (command === "back" && (!dirty() || confirm(ui.t("discard")))) {
+      if (command === "back" && (!dirty() || await confirmDialog({root,title:ui.t("discard"),target:workspace.draft.name||ui.t("title"),destructive:true,confirmLabel:sdk.locale==="en"?"Discard":"放弃更改",cancel:sdk.locale==="en"?"Cancel":"取消",signal:sdk.signal}))) {
         navigation++;
         workspace = undefined;
         error = "";
@@ -588,7 +588,7 @@ export function mount(container, sdk) {
   const ticker = setInterval(() => {
     if (document.hidden || modal) return;
     if (workspace?.mode === "replay" && !workspace.loading && workspace.runs?.some(run => active.has(run.status))) void readRuns(workspace);
-    if (!workspace && workflows?.some(workflow => active.has(workflow.lastRun?.status))) void refresh().catch(() => {});
+    if (!workspace && !root.contains(document.activeElement) && !root.querySelector("details[open]") && workflows?.some(workflow => active.has(workflow.lastRun?.status))) void refresh().catch(() => {});
   }, 1500);
   draw();
   const params = new URLSearchParams(globalThis.location?.search), deepLink = params.get("workflow");

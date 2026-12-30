@@ -1,3 +1,4 @@
+import {emptyState} from "./generated-styles.js";
 import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { mountWebhooks } from "./webhooks.js";
 import { openInvestigation, snapshotMarkup } from "./snapshot.js";
@@ -200,7 +201,7 @@ export function mountPage(container,sdk) {
   const options=(values,value,empty="")=>values.map(key=>`<option value="${escape(key)}" ${key===value?"selected":""}>${escape(t(key==="*"?"all":key||empty))}</option>`).join("");
   const select=(key,name,values,value,empty)=>`<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>
     <select class="lm-select" name="${name}" aria-label="${escape(t(key))}">${options(values,value,empty)}</select></label>`;
-  const check=(key,value,attrs="")=>`<label class="lm-check"><input type="checkbox" ${attrs} ${value?"checked":""}>${escape(t(key))}</label>`;
+  const check=(key,value,attrs="")=>`<label class="${attrs.includes("data-channel")?"lm-check":"lm-switch"}"><input type="checkbox" ${attrs.includes("data-channel")?"":'role="switch" class="lm-toggle"'} ${attrs} ${value?"checked":""}>${escape(t(key))}</label>`;
 
   function itemRow(item) {
     const canInvestigate = (item.context || item.level === "warn" || item.level === "error") &&
@@ -238,7 +239,7 @@ export function mountPage(container,sdk) {
       ${select("level","level",["",...levels],level,"all")}
       </div>
       ${inbox?.groups.length?["action","fyi","noise"].map(triageMarkup).join(""):
-        `<p class="lm-empty">${escape(t(loading?"load":"empty"))}</p>`}
+        emptyState({title:t(loading?"load":"empty"),action:button(t("all"),'data-state="all"',"lm-btn-sm")})}
       <div class="lm-actions">
       ${offsets.length>1?button(t("previousPage"),"data-page-back","lm-btn-sm"):""}
       ${inbox?.nextOffset!=null?button(t("nextPage"),"data-page-next","lm-btn-sm"):""}
@@ -359,6 +360,7 @@ export function mountPage(container,sdk) {
       if(view==="inbox") {
         const result=await request(sdk,"inbox?"+new URLSearchParams({status:state,category,level,offset:offsets.at(-1)}));
         if(current!==requestVersion||sdk.signal.aborted)return;
+        if(!force&&!error&&JSON.stringify(result)===JSON.stringify(inbox))return;
         inbox=result;
       } else {
         const [next,approval,schedule]=await Promise.all([
@@ -380,7 +382,7 @@ export function mountPage(container,sdk) {
         if(unchanged&&!force&&!error)return;
       }
       error="";
-      if(force || !root.contains(document.activeElement))render();
+      if(force || (!root.contains(document.activeElement)&&!root.querySelector("details[open]")))render();
     } catch {if(current===requestVersion&&!sdk.signal.aborted){ error="failure";render(); }}
     finally {if(current===requestVersion)loading=false;}
   }
