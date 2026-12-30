@@ -15,7 +15,7 @@ const icons = {
 const svg = name => '<svg class="rp-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (icons[name] ?? "") + '</svg>';
 const btn = (label, action, value = "", opts = "") => '<button type="button" class="lm-btn lm-btn-sm" data-action="' +
   action + '" value="' + esc(value) + '" ' + opts + '>' + label + '</button>';
-const checkbox = (label, name, value) => '<label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="' +
+const checkbox = (label, name, value) => '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="' +
   name + '"' + (value ? ' checked' : '') + '><span>' + label + '</span></label>';
 const field = (label, name, value, attrs = "") => '<label class="lm-field">' + label + '<input class="lm-input" name="' +
   name + '" value="' + esc(value) + '" ' + attrs + '></label>';

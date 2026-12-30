@@ -13,11 +13,8 @@ for(const root of roots){
     if(errors.length)findings[id+"/"+path]=errors;
   }
 }
-const baseline=JSON.parse(readFileSync("scripts/hig-baseline.json","utf8"));
 for(const [name,issues] of Object.entries(findings)){
   for(const issue of issues){
-    const known=baseline[name]?.indexOf(issue)??-1;
-    if(known>=0){baseline[name].splice(known,1);continue;}
     console.error(name,issue);process.exitCode=1;
   }
 }

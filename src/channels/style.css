@@ -17,12 +17,12 @@
   height: auto;
   padding: 12px;
   border-radius: var(--radius-lg);
-  background: var(--qr-paper, white);
+  background: var(--qr-paper);
   image-rendering: pixelated;
 }
 .ntf-pair-code {
   padding-block: 10px;
   text-align: center;
-  font: 600 18px/1.5 var(--font-mono);
+  font: 600 var(--text-section-title)/1.5 var(--font-mono);
 }
 }

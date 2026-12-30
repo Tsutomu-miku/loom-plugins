@@ -1,7 +1,9 @@
+import {usePluginStyles, pageHead, confirmDialog, emptyState} from "./generated-styles.js";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 }[char]));
 export function mount(container, sdk) {
+  usePluginStyles(container, sdk, "ai-engines", import.meta.url);
   const words = (zh, en) => sdk.locale === "en" ? en : zh;
   let engines = [], catalog = new Map(), failure = new Set(), loading = true;
   let tools = [], toolBusy = false, toolMessage, toolError = false, pendingApproval = false, readingTools = false;
@@ -14,7 +16,10 @@ export function mount(container, sdk) {
       const next = (await query("toolchain")).tools;
       if (!toolBusy && JSON.stringify(tools) !== JSON.stringify(next)) {
         tools = next;
-        render();
+        const panel = container.querySelector("[data-tools]");
+        if (!panel || sdk.signal.aborted) return;
+        panel.innerHTML = toolchain();
+        bindTools();
       }
     } catch { /* Retry when the page is next refreshed. */ }
     finally { readingTools = false; }
@@ -22,9 +27,13 @@ export function mount(container, sdk) {
   async function toolOperation(operation, row) {
     if (toolBusy) return;
     const version = operation === "upgrade" ? row?.latest : row?.previous;
-    if (row && !window.confirm(operation === "upgrade" ?
-      words("将本机默认 " + row.name + " 升级到 " + version + "，继续？", "Upgrade the default " + row.name + " installation to " + version + "?") :
-      words("将本机默认 " + row.name + " 回滚到 " + version + "，继续？", "Roll back the default " + row.name + " installation to " + version + "?"))) return;
+    if (row && !await confirmDialog({
+      root: container, signal: sdk.signal, destructive: true,
+      title: operation === "upgrade" ? words("升级工具", "Upgrade tool") : words("回滚工具", "Roll back tool"),
+      target: row.name + " → " + version,
+      description: words("这会更改本机默认安装，其他使用该工具的服务也会受影响。", "Changing the default installation affects other services on this host."),
+      cancel: words("取消", "Cancel"), confirmLabel: words("提交审批", "Request approval"),
+    })) return;
     toolBusy = true; toolError = false; toolMessage = undefined; pendingApproval = false; render();
     try {
       if (row) {
@@ -74,12 +83,17 @@ export function mount(container, sdk) {
   }
   function render() {
     if (sdk.signal.aborted) return;
-    container.innerHTML = '<section class="lm-page"><header class="lm-page-head"><div><h1 class="lm-title">' +
-      words("AI 引擎", "AI Engines") + '</h1><p class="lm-subtitle">' + words("从本机引擎读取模型和推理档位。", "Models and reasoning options from local engines.") +
-      '</p></div><button class="lm-btn" data-refresh' + (loading ? " disabled" : "") + '>' + words("刷新模型目录", "Refresh model catalog") + '</button></header>' +
+    container.innerHTML = '<section class="lm-page">' +
+      pageHead({ title: words("AI 引擎", "AI Engines"), embedded: sdk.embedded,
+        subtitle: words("从本机引擎读取模型和推理档位。", "Models and reasoning options from local engines."),
+        actions: '<button class="lm-btn" data-refresh' + (loading ? " disabled" : "") + '>' + words("刷新模型目录", "Refresh model catalog") + '</button>' }) +
       (loading ? '<p class="lm-banner is-info">' + words("正在读取模型目录…", "Reading model catalog…") + '</p>' : "") +
       (failure.has("") ? '<p class="lm-banner is-error">' + words("无法读取引擎。", "Could not read engines.") + '</p>' : "") +
-      toolchain() + '<div class="lm-grid-2">' + engines.map(engine => {
+      '<div data-tools>' + toolchain() + '</div>' +
+      (!loading && !failure.has("") && !engines.length ? emptyState({
+        title: words("暂无引擎", "No engines"), description: words("配置本机引擎后刷新目录。", "Configure a local engine, then refresh."),
+        action: '<button class="lm-btn" data-refresh>'+words("重试", "Retry")+'</button>',
+      }) : "") + '<div class="lm-grid-2">' + engines.map(engine => {
         const status = engine.status === "ready" && !failure.has(engine.id);
         const version = tools.find(row => row.id === engine.id)?.installed ?? engine.version;
         return '<section class="lm-card"><header class="lm-card-head"><h2>' + escape(engine.name) + '</h2><div class="lm-actions">' +
@@ -92,7 +106,10 @@ export function mount(container, sdk) {
             (model.efforts ?? []).map(effort => '<span class="lm-badge">' + escape(effort.name) + '</span>').join("") + '</div></div>').join("") +
           '</div></section>';
       }).join("") + '</div></section>';
-    container.querySelector("[data-refresh]").onclick = () => { void readTools(); void refresh(true); };
+    for (const button of container.querySelectorAll("[data-refresh]")) button.onclick = () => { void readTools(); void refresh(true); };
+    bindTools();
+  }
+  function bindTools() {
     container.querySelector("[data-check-tools]").onclick = () => toolOperation("check");
     for (const button of container.querySelectorAll("[data-tool]"))
       button.onclick = () => toolOperation(button.dataset.operation, tools.find(row => row.id === button.dataset.tool));

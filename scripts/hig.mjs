@@ -1,5 +1,8 @@
 import {parse} from "espree";
 import postcss from "postcss";
+import colors from "color-name";
+
+const namedColor = new RegExp("(?<![\\w-])(?:" + Object.keys(colors).join("|") + ")(?![\\w-])", "i");
 
 export function checkCss(source,id){
   const issues=[];
@@ -13,7 +16,7 @@ export function checkCss(source,id){
   });
   root.walkDecls(({prop,value})=>{
     if(/^(?:font(?:-size)?|border(?:-.*)?-radius)$/i.test(prop)&&/[\d.](?:px|r?em|pt)\b/i.test(value))issues.push(prop+": "+value);
-    if(/#[a-f0-9]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|lab|lch)\s*\(|\b(?:red|white|black|green|blue)\b/i.test(value))issues.push("color "+value);
+    if(/#[a-f0-9]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color)\s*\(/i.test(value) || namedColor.test(value))issues.push("color "+value);
   });
   root.walkAtRules("media",({params})=>{
     for(const [,test] of params.matchAll(/\(([^()]*width[^()]*)\)/gi)){
@@ -31,6 +34,15 @@ export function checkScript(source,entry=false){
     if(node.type==="CallExpression"){
       const callee=node.callee;
       if(callee.name==="usePluginStyles")styles=true;
+      if(callee.property?.name==="setAttribute"&&node.arguments[0]?.value==="type"&&node.arguments[1]?.value==="checkbox"){
+        const name=callee.object.name;
+        if(!source.includes(name+".className")&&!source.includes(name+".classList"))issues.push("bare checkbox");
+      }
+      if(["element","node"].includes(callee.name)&&node.arguments[0]?.value==="button"){
+        const label=node.arguments[1], style=node.arguments[2];
+        const text=label&&source.slice(label.start,label.end);
+        if(/删除|清空|卸载|停止|delete|remove/i.test(text)&&/lm-btn-primary/.test(style?.value))issues.push("unsafe confirmation");
+      }
       const global=["window","globalThis","self"].includes(callee.object?.name);
       const name=global?(callee.property.name??callee.property.value):callee.name;
       if(["alert","prompt","confirm"].includes(name))issues.push("native "+name);

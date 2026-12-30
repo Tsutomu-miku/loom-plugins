@@ -1,4 +1,4 @@
-import { usePluginStyles } from "./generated-styles.js";
+import { usePluginStyles, pageHead } from "./generated-styles.js";
 const words = {
   title: ["邮箱上下文", "Mail context"], messages: ["同步邮件", "Synced mail"], accounts: ["邮箱配置", "Accounts"],
   add: ["添加邮箱", "Add account"], edit: ["编辑", "Edit"], close: ["取消", "Cancel"], save: ["保存", "Save"],
@@ -119,7 +119,7 @@ export function mount(container, sdk) {
     view.className = "lm-dialog mail-dialog";
     view.innerHTML = '<form><header class="lm-dialog-head"><h2>' + escape(t(title)) + '</h2></header><div class="lm-dialog-body">' +
       body + '<p class="lm-banner is-error" data-error hidden role="alert"></p></div><footer class="lm-dialog-foot">' +
-      button("close", "data-close") + '<button class="lm-btn ' + variant + '">' + escape(t(label)) + "</button></footer></form>";
+      button("close", "data-close autofocus") + '<button class="lm-btn ' + variant + '">' + escape(t(label)) + "</button></footer></form>";
     activeDialog = view;
     container.append(view);
     view.querySelector("[data-close]").onclick = () => view.close();
@@ -151,9 +151,9 @@ export function mount(container, sdk) {
       formField("interval", "interval", account.interval ?? 15, "required min=5 max=60", "number") +
       formField("retentionDays", "retentionDays", account.retentionDays ?? 365, "required min=7 max=365", "number") + '</div>' +
       formField("proxy", "proxy", account.proxy, "maxlength=500", "url") +
-      '<label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"' + (account.enabled ? " checked" : "") + ">" + t("schedule") + '</label>' +
+      '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"' + (account.enabled ? " checked" : "") + ">" + t("schedule") + '</label>' +
       '<details class="mail-notify"' + (account.notify ? " open" : "") + '><summary>' + t("notify") +
-      '</summary><label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="notify"' + (account.notify ? " checked" : "") + ">" + t("enable") + '</label>' +
+      '</summary><label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="notify"' + (account.notify ? " checked" : "") + ">" + t("enable") + '</label>' +
       '<fieldset><legend>' + t("noticeTags") + '</legend><div class="lm-actions">' + categories.map(tag =>
         '<label class="lm-check"><input type="checkbox" name="noticeTags" value="' + tag + '"' + (account.noticeTags?.includes(tag) ? " checked" : "") +
         ">" + t(tag) + '</label>').join("") + '</div></fieldset>' + formField("keyword", "keyword", account.keyword, "maxlength=120") + '</details>';
@@ -168,8 +168,7 @@ export function mount(container, sdk) {
   }
   function render() {
     if (sdk.signal.aborted || activeDialog?.open) return;
-    container.innerHTML = '<section class="lm-page mail-source-page"><header class="lm-page-head"><h1 class="lm-title">' +
-      t("title") + '</h1></header><div class="lm-tabs">' + ["messages", "accounts"].map(key => '<button class="lm-tab" type="button" data-tab="' +
+    container.innerHTML = '<section class="lm-page mail-source-page">' + pageHead({title:t("title"),embedded:sdk.embedded}) + '<div class="lm-tabs">' + ["messages", "accounts"].map(key => '<button class="lm-tab" type="button" data-tab="' +
         key + '" aria-pressed="' + (key === tab) + '">' + t(key) + "</button>").join("") + '</div>' +
       (!archiveAvailable ? '<p class="lm-banner is-info">' + t("archiveUnavailable") + '</p>' : "") +
       (message ? '<p role="status" class="lm-banner is-' + (message.error ? "error" : "ok") + '">' + escape(message.text) + "</p>" : "") +
@@ -213,7 +212,7 @@ export function mount(container, sdk) {
         dialog("clear", '<p>' + t("clearQuestion") + '</p><strong>' + escape(row.label) + '</strong>', async () => {
           const result = await call(accountPath(row.id) + "/archive", "DELETE");
           message = { text: t(result.archiveAvailable ? "cleared" : "clearLocal"), error: false };
-        }, "clear", "lm-btn-danger");
+        }, "clear", "lm-btn-destructive");
       };
     }
   }

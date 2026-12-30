@@ -108,8 +108,28 @@ export function mount(container, sdk) {
         emptyState(label(jobs ? "empty" : "load"),jobs?add:"")}`;
     for (const element of root.querySelectorAll("details")) element.open = open.has(element.closest("[data-job]").dataset.job);
   }
-  async function refresh() {
-    jobs = (await api("jobs")).jobs;
+  async function refresh(background = false) {
+    const next = (await api("jobs")).jobs;
+    if (background) {
+      if (pending || dialog?.open || sdk.signal.aborted || root.contains(document.activeElement) || root.querySelector("details[open]")) return;
+      if (JSON.stringify(next) === JSON.stringify(jobs)) return;
+      const list = root.querySelector(".scheduler-jobs");
+      if (list && next.length && !error) {
+        const previous = new Map(jobs.map(job => [job.id, JSON.stringify(job)]));
+        const nodes = new Map([...list.children].map(node => [node.dataset.job, node]));
+        const template = document.createElement("template");
+        const rows = next.map(job => {
+          const node = nodes.get(String(job.id));
+          if (node && previous.get(job.id) === JSON.stringify(job)) return node;
+          template.innerHTML = jobRow(job);
+          return template.content.firstElementChild;
+        });
+        list.replaceChildren(...rows);
+        jobs = next;
+        return;
+      }
+    }
+    jobs = next;
     render();
   }
   const failure = err => Object.hasOwn(copy, err?.message) ? err.message : "scheduler_unavailable";
@@ -138,7 +158,7 @@ export function mount(container, sdk) {
         <div class="lm-actions"><button class="lm-btn lm-btn-sm" type="button" data-preview>${label("preview")}</button><output aria-live="polite"></output></div>
         <label class="lm-field"><span class="lm-label">${label("input")}</span><textarea class="lm-textarea" name="input" rows="5" required>${escape(JSON.stringify(job?.input ?? {}, null, 2))}</textarea></label>
         <ul class="lm-help" data-parameters hidden></ul><div><button class="lm-btn lm-btn-sm" type="button" data-template hidden>${label("template")}</button></div>
-        <label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"${job?.enabled === false ? "" : " checked"}>${label("enabled")}</label>
+        <label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"${job?.enabled === false ? "" : " checked"}>${label("enabled")}</label>
         <p class="lm-banner is-error" role="alert" hidden></p>
       </div><div class="lm-dialog-foot"><button class="lm-btn" type="button" data-cancel>${label("cancel")}</button><button class="lm-btn lm-btn-primary" type="submit">${label("save")}</button></div>
     </form>`;
@@ -253,7 +273,7 @@ export function mount(container, sdk) {
     if (canAutoRefresh({
       dialogOpen: dialog?.open, hidden: document.hidden, pending,
       editingField: root.contains(active) && active.matches("input, textarea, select, [contenteditable=true]"),
-    })) void refresh().catch(() => {});
+    })) void refresh(true).catch(() => {});
   }, 5000);
   render();
   void refresh().catch(err => { error = failure(err); render(); });

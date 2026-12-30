@@ -11,7 +11,7 @@
 .ho-dir-status { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ho-page .lm-input, .ho-page .lm-select, .ho-page .lm-field { width: 100%; min-width: 0; }
 .ho-save { justify-content: flex-end; }
-@media (max-width: 580px) {
+@media (max-width: 767px) {
   .ho-fields { grid-template-columns: minmax(0,1fr); }
   .ho-dir { grid-template-columns: minmax(0,1fr) auto; }
   .ho-dir label:first-child { grid-column: 1 / -1; }

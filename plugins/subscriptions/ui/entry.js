@@ -1,4 +1,4 @@
-import { usePluginStyles } from "./generated-styles.js";
+import { usePluginStyles, emptyState } from "./generated-styles.js";
 const styleUrl = new URL("./style.css", import.meta.url).href;
 const english = {
   订阅账单: "Subscriptions",
@@ -149,11 +149,10 @@ export function mountPage(container, ctx) {
       list.append(row);
     }
     if (!data.items.length) {
-      const empty = element(
-        "td",
-        message("添加第一笔订阅以开始记录。"),
-        "lm-empty",
-      );
+      const empty = element("td");
+      empty.innerHTML = emptyState({ title: message("订阅账单"), description: message("添加第一笔订阅以开始记录。"),
+        action: '<button type="button" class="lm-btn">' + message("添加订阅") + '</button>' });
+      empty.querySelector("button").onclick = () => form.elements.namedItem("name").focus();
       empty.colSpan = 5;
       const row = element("tr");
       row.append(empty);

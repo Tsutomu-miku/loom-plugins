@@ -1,0 +1,10 @@
+@scope ([data-loom-plugin="ai-engines"]) {
+  .lm-row-main code {
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+  }
+  @media (max-width: 767px) {
+    .lm-card-head, .lm-row { flex-wrap: wrap; }
+    .lm-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  }
+}

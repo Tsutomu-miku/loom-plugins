@@ -14,3 +14,12 @@ test("settings headings and switches escape text and respect embedding",()=>{
   assert.match(pageHead({title:"<test>"}),/&lt;test&gt;/);
   assert.match(toggleSwitch({label:"disabled",disabled:true}),/role="switch"[^>]+disabled/);
 });
+
+test("plugin gate checks DOM builders, computed globals, media ranges and color fallbacks",()=>{
+  for(const script of ['window["confirm"]("delete")','self.alert("x")','field.setAttribute("type","checkbox")',
+    'element("button",message("删除"),"lm-btn lm-btn-primary")']) assert.ok(checkScript(script).length);
+  assert.deepEqual(checkScript('element("button","删除","lm-btn lm-btn-destructive")'),[]);
+  const wrap=css=>'@scope ([data-loom-plugin="demo"]){'+css+'}';
+  assert.equal(checkCss(wrap('.a{background:var(--paper, orange);border-top-left-radius:1rem}@media(width<900px){}'),"demo").length,3);
+  assert.deepEqual(checkCss(wrap('@container(width<430px){.a{color:var(--label-red)}}'),"demo"),[]);
+});

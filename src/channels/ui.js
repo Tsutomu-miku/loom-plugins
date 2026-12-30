@@ -147,7 +147,7 @@ function mountProvider(container, sdk, platform) {
       ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${typeOptions.map(type => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
       <div data-fields class="ntf-fields"></div>
       <div class="lm-check-row">
-      <label class="lm-check"><input type="checkbox" role="switch" class="lm-toggle" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${(existing?.receive ?? platform === "weixin") ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+      <label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${(existing?.receive ?? platform === "weixin") ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
       </div>
       </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
@@ -338,7 +338,7 @@ function mountProvider(container, sdk, platform) {
           }).join("")}
         </div>
         <div class="lm-actions">
-          ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" role="switch" class="lm-toggle" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+          ${platform !== "webhook" ? `<label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
           ${item.type === "weixin-ilink" ? button(item.bound ? "weixinRebind" : "weixinBind", "data-weixin") : ""}
           ${item.type === "weixin-ilink" && item.bound ? button("weixinActivate", "data-activate") + button("unbind", "data-unbind") : ""}
           ${item.type === "qq-bot" ? button("qqBind", "data-qq") : ""}
@@ -397,7 +397,9 @@ export function mount(container, sdk) {
   page.className = "lm-page";
   const header = document.createElement("header"), title = document.createElement("h1"), subtitle = document.createElement("p");
   title.className = "lm-title"; subtitle.className = "lm-subtitle";
-  header.append(title, subtitle); page.append(header, tabs, panel); container.replaceChildren(page);
+  header.className = "lm-page-head";
+  if (!sdk.embedded) header.append(title);
+  header.append(subtitle); page.append(header, tabs, panel); container.replaceChildren(page);
   let platform, dispose, controller;
   function show(next) {
     const language = sdk.locale === "en" ? 1 : 0;

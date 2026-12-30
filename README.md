@@ -107,3 +107,12 @@ node scripts/check-workbench.mjs ../loom
 ## 开源协议
 
 本项目基于 **[MIT License](LICENSE)** 开源。
+
+## 插件界面与提交检查
+
+- 从 `src/ui/styles.js` 复用界面组件。运行 `npm run build` 同步生成文件，渠道插件从 `src/channels` 构建。
+- 标准页用 `.lm-page`、`pageHead` 和 `.lm-card`。设置页传入 `embedded: sdk.embedded`，用 `settingRow` 和 `toggleSwitch` 展示配置。分栏工作区和画布保留自己的布局。
+- 入口调用 `usePluginStyles`。在对应插件的 `@scope` 中使用宿主字号、圆角和颜色变量。视口断点为 768 和 1024 像素，局部布局可用容器查询。
+- 页面导航用 `.lm-tabs`，视图筛选用 `.lm-segmented`。开关用 `.lm-switch`，多选与确认勾选用 `.lm-check`。复用 `emptyState` 和 `popoverMenu`。
+- 输入和确认使用 `promptDialog` 与 `confirmDialog`。破坏性操作传入 `destructive: true`、目标名称和影响说明，默认聚焦取消。轮询只更新变动区域，保留焦点、编辑和展开状态。
+- `npm run check:hig` 扫描所有插件，不接受豁免。额外的本地插件可用 `npm run check:hig -- /path/to/study-memory` 一并检查，目录名应与插件 ID 相同。该检查也会在 lint 和 test 前执行。提交前另跑 `npm run check:styles -- ../loom/web/src`，并在桌面和手机宽度走查交互。
