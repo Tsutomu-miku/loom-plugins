@@ -787,3 +787,32 @@ test("codexFullAccess runs danger-full-access without command approvals only for
   assert.equal(requests[5].onCommandApproval, undefined);
   assert.match(requests[5].prompt, /Full shell access is enabled/);
 });
+
+test("live turn is admin-only, forwards temporary files, streams safe progress and supports history search",async t=>{
+  const f=await fixture(t);
+  const engine={id:"codex",pluginId:"ai-engines",status:"ready"};
+  let path;
+  f.ctx.engines={list:()=>[engine],get:()=>engine,async run(_,request){
+    path=request.attachments[0].path;
+    assert.equal(await readFile(path,"utf8"),"hello");
+    request.onProgress({tool:"command_execution",phase:"start",command:"private argument"});
+    request.onPreview("partial");
+    return {ok:true,text:"final text"};
+  }};
+  installBot(f.ctx);
+  const {id}= (await f.call("POST/sessions",{title:"old"})).body;
+  const handler=f.routes.get("POST/sessions/:id/stream");
+  const request={params:{id},body:{text:"question",attachments:[{name:"../file",mime:"text/plain",data:"aGVsbG8="}]},signal:new AbortController().signal};
+  assert.equal((await handler(request)).status,403);
+  request.actor={role:"human_admin",actor:"human:fixture"};
+  const response=(await handler(request)).raw;
+  assert.match(response.headers.get("content-type"),/event-stream/);
+  const events=await response.text();
+  assert.match(events,/partial/); assert.match(events,/command_execution/);assert.match(events,/done/);
+  assert.doesNotMatch(events,/private argument/);
+  await assert.rejects(readFile(path),{code:"ENOENT"});
+  await f.call("PATCH/sessions/:id/title",{title:"new"},{id});
+  assert.deepEqual((await f.call("GET/search",null,{}, {q:"final text"})).body.sessions.map(x=>x.title),["new"]);
+  request.body.attachments[0].mime="image/png";
+  assert.ok((await handler(request)).status>=400);
+});

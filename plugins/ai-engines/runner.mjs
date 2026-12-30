@@ -252,7 +252,7 @@ export async function runEngine({ root, workdir, engine, binary = engine, prompt
         child.once("close", resolve);
       });
       const files = attachments.map(({ path, name, mime }) => JSON.stringify({ path, name, mime })).join("\n");
-      if (interactive) interactiveCodex({ child, lines, read, signal, prompt, cwd: workdir, nativeId, model,
+      if (interactive) interactiveCodex({ child, lines, read, signal, attachments, prompt: files ? prompt+"\n\nLocal attachments:\n"+files : prompt, cwd: workdir, nativeId, model,
         approve: callbacks.onCommandApproval, stop() {
           grace = setTimeout(cancel, 1500).unref();
         } });
