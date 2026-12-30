@@ -4,6 +4,7 @@ import { approvalText } from "./approval-text.js";
 
 const words = {
   shell: ["此对话启用本机 Codex Shell", "Enable local Codex shell for this chat"],
+  shellFull: ["此对话启用本机 Codex Shell（Full Access）", "Enable local Codex shell for this chat (Full Access)"],
   outside: ["Codex 请求在本机只读沙箱外执行", "Codex requests execution outside the local read-only sandbox"],
   cwd: ["工作目录", "Working directory"], expires: ["失效时间", "Expires"],
   allowOnce: ["仅允许这一次", "Allow once"], deny: ["拒绝", "Deny"],
@@ -361,13 +362,13 @@ export function mount(container, sdk) {
         '<div class="loom-bot-messages"><div class="loom-bot-message-stack">' +
         (thread.nextBefore != null ? btn("olderMessages", "data-older-messages", "lm-btn-sm") : "") +
         thread.messages.map(record => renderMessage(record, enterMessages.has(record), openTools)).join("") +
-        (busy && localCodex ? '<div data-command-slot aria-live="polite"></div>' : "") +
+        (busy && localCodex && !defaults.codexFullAccess ? '<div data-command-slot aria-live="polite"></div>' : "") +
         (busy ? '<p class="lm-banner is-info" role="status">' + h(changing ? "switching" : "working") + '</p>' : "") + '</div></div>' +
         '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
         '</textarea><div class="loom-bot-composer-foot"><small class="lm-help">' + h("composerKeys") + '</small>' +
         (localCodex ? '<label><input type="checkbox" data-shell' + checked(shellSessions.has(active)) +
-          (busy ? ' disabled' : '') + '> ' + h("shell") + '</label>' : "") +
+          (busy ? ' disabled' : '') + '> ' + h(defaults.codexFullAccess ? "shellFull" : "shell") + '</label>' : "") +
         (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
         '</div></form>' : idle) + '</section></div>';
   }

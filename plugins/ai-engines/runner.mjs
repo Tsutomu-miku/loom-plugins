@@ -24,17 +24,22 @@ export function engineEnvironment(env, directory) {
 }
 
 function codexArgs({ interactive, servers, nativeId, model, reasoningEffort, sandbox, attachments }) {
+  const shellEnv = "shell_environment_policy.set={PATH=" + JSON.stringify(process.env.PATH ?? "") +
+    ",HOME=" + JSON.stringify(process.env.HOME ?? "") + "}";
   const args = interactive ? ["app-server", "--listen", "stdio://",
     "-c", "features.shell_tool=true", "-c", "features.unified_exec=true", "-c", "features.hooks=false",
     "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
     "-c", 'shell_environment_policy.inherit="none"',
-    "-c", "shell_environment_policy.set={PATH=" + JSON.stringify(process.env.PATH) + ",HOME=" + JSON.stringify(process.env.HOME) + "}",
+    "-c", shellEnv,
   ] : ["exec", "--json", "--sandbox", sandbox, "--skip-git-repo-check", "--ignore-user-config",
     "-c", 'approval_policy="never"',
     "-c", "features.skill_search=false", "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
     "-c", 'shell_environment_policy.inherit="none"',
   ];
-  if (!interactive && sandbox === "read-only") args.push("-c", "features.shell_tool=false", "-c", "features.unified_exec=false");
+  if (!interactive) {
+    if (sandbox === "read-only") args.push("-c", "features.shell_tool=false", "-c", "features.unified_exec=false");
+    else args.push("-c", "features.shell_tool=true", "-c", "features.unified_exec=true", "-c", shellEnv);
+  }
   for (const [id, server] of servers) {
     const key = "mcp_servers." + id;
     args.push("-c", key + ".command=" + JSON.stringify(server.command),

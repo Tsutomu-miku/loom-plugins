@@ -87,7 +87,14 @@ test("the workspace runner passes sandbox modes, scoped MCP and attachments, and
         assert.equal(binary, engine);
         assert.equal(workdir, options.cwd);
         if (engine === "codex") {
+          assert.equal(args[0], "exec");
           assert.equal(args[args.indexOf("--sandbox") + 1], "danger-full-access");
+          assert.ok(args.includes('approval_policy="never"'));
+          assert.ok(args.includes("features.shell_tool=true"));
+          assert.ok(args.includes("features.unified_exec=true"));
+          assert.ok(!args.includes("features.shell_tool=false"));
+          assert.ok(args.includes('shell_environment_policy.inherit="none"'));
+          assert.ok(args.some(arg => arg.startsWith("shell_environment_policy.set={PATH=") && arg.includes(",HOME=")));
           assert.ok(args.includes('mcp_servers.board.tools.board_set_outcome.approval_mode="approve"'));
           assert.ok(!args.join(" ").includes(mcpServers.board.env.BOARD_TOKEN));
           assert.equal(args[args.indexOf("--image") + 1], image);
