@@ -1,4 +1,4 @@
-import { usePluginStyles } from "./generated-styles.js";
+import { usePluginStyles, pageHead, emptyState } from "./generated-styles.js";
 import { connectorEditor, display, esc, writeModeLabel } from "./editor.js";
 import { canMutate, capabilityPanel, previewDraft, queryDraft, writeDraft } from "./workbench.js";
 
@@ -80,12 +80,13 @@ export function mountPage(container, sdk) {
   }
   function connected() {
     const shown = rows.filter(row => !filter || row.driver === filter);
-    return '<div class="lm-segmented con-filters" aria-label="' + t("驱动筛选", "Filter by driver") + '">' +
+    return '<div class="lm-segmented con-filters" role="group" aria-label="' + t("驱动筛选", "Filter by driver") + '">' +
       ["", ...kinds].map(key => '<button type="button" data-filter value="' + key + '" aria-pressed="' + (key === filter) +
         '">' + esc(key ? display(t, key) : t("全部", "All")) + "</button>").join("") + "</div>" +
       (shown.length ? '<div class="lm-grid-2 con-connections">' + shown.map(card).join("") + "</div>" :
-        '<div class="lm-card con-empty"><strong>' + (loaded ? t("暂无连接器", "No connectors yet") : t("正在读取连接器…", "Loading connectors…")) +
-        '</strong><p class="lm-subtitle">' + (loaded ? t("添加工具的 API 地址后，即可测试并选择显示到 主机监控。", "Add a service API URL, test it, and choose whether to show it on the host monitor.") : "") + "</p></div>");
+        emptyState({title: loaded ? t("暂无连接器", "No connectors yet") : t("正在读取连接器…", "Loading connectors…"),
+          description: loaded ? t("添加服务地址后即可测试连接。", "Add a service URL to test a connection.") : "",
+          action: loaded ? button(t("添加连接器", "Add connector"), "add") : ""}));
   }
   function openWorkbench(row) {
     if (row && selected !== row.id) {
@@ -98,9 +99,11 @@ export function mountPage(container, sdk) {
 
   function render() {
     if (sdk.signal.aborted || modal?.open) return;
-    root.innerHTML = '<header class="lm-page-head"><div><h1 class="lm-title">' + t("外部连接器", "Connectors") +
-      '</h1><p class="lm-subtitle">' + t("在 Loom 查看工具状态、调用常用能力，或打开原版界面。", "Check service status, run common actions, or open the original UI.") +
-      "</p></div>" + button(t("+ 添加连接器", "+ Add connector"), "add", "lm-btn-primary") + "</header>" +
+    root.innerHTML = pageHead({
+      title: t("外部连接器", "Connectors"), embedded: sdk.embedded,
+      subtitle: t("在 Loom 查看工具状态、调用常用能力，或打开原版界面。", "Check service status, run common actions, or open the original UI."),
+      actions: button(t("+ 添加连接器", "+ Add connector"), "add", "lm-btn-primary"),
+    }) +
       '<div class="lm-tabs" role="tablist" aria-label="' + t("外部连接器", "Connectors") + '">' +
       [t("已接入工具", "Connected tools"), t("能力面板", "Capability workbench")].map((label, i) =>
         '<button type="button" class="lm-tab" role="tab" data-tab value="' + i + '" id="con-tab-' + i +
@@ -281,6 +284,6 @@ export function mountPage(container, sdk) {
   });
   const unsubscribe = sdk.onLocaleChange(render);
   render(); void refresh();
-  const timer = setInterval(() => { if (tab === 0 && !modal?.open && !running) void refresh(); }, 20_000);
+  const timer = setInterval(() => { if (tab === 0 && !modal?.open && !running && !root.contains(document.activeElement) && !root.querySelector("details[open]")) void refresh(); }, 20_000);
   return () => { clearInterval(timer); unsubscribe(); modal?.close(); root.remove(); };
 }

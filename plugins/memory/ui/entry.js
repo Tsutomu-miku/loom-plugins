@@ -78,7 +78,7 @@ export function mount(container, sdk) {
       '<select class="lm-select" name="layer" aria-label="' + esc(t("layer")) + '">' +
       ["", "core", "wiki", "daily", "external"].map(key => '<option value="' + key + '"' + (search.layer === key ? " selected" : "") +
         '>' + esc(t(key || "allLayers")) + '</option>').join("") + '</select>' +
-      '<label class="lm-actions"><input type="checkbox" name="includeArchived" value="true"' +
+      '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="includeArchived" value="true"' +
       (search.includeArchived ? " checked" : "") + '>' + esc(t("includeArchived")) + '</label>' +
       '<button class="lm-btn lm-btn-primary">' + esc(t("search")) + '</button></form><section class="lm-card lm-list" data-results>' +
       items(results, searched ? "none" : "type") + '</section>';
@@ -99,8 +99,8 @@ export function mount(container, sdk) {
     }
     render();
   }
-  function selectTab(next) {
-    if (tab === "wiki" && next !== tab && !wiki.canLeave()) return;
+  async function selectTab(next) {
+    if (tab === "wiki" && next !== tab && !await wiki.canLeave()) return;
     if (tab === "wiki" && next !== tab) wiki.discard();
     clearTimeout(timer);
     revision++;

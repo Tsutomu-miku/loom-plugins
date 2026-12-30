@@ -1,4 +1,4 @@
-import { usePluginStyles } from "./generated-styles.js";
+import { usePluginStyles, pageHead } from "./generated-styles.js";
 const labels={
   title:["主机运维","Host operations"], enabled:["启用主机 Shell","Enable host shell"],
   folders:["开放目录","Allowed directories"], label:["标签","Label"], path:["绝对路径","Absolute path"],
@@ -41,10 +41,10 @@ export function mount(container,sdk){
     if(root.querySelector("details"))advancedOpen ||= root.querySelector("details").open;
     const current=status?.state??(settings?.shellEnabled?"idle":"disabled");
     const home=[status?.hostname,status?.system].filter(Boolean);
-    root.innerHTML=`<header class="lm-page-head"><h1 class="lm-title">${t("title")}</h1></header>
+    root.innerHTML=`${pageHead({title:t("title"),embedded:sdk.embedded})}
       ${feedback?`<p class="lm-banner ${feedback==="saved"?"is-ok":"is-error"}" role="status">${t(feedback)}</p>`:""}
       ${settings?`<form>
-        <section class="lm-card ho-intro"><div class="ho-heading"><label class="ho-toggle">
+        <section class="lm-card ho-intro"><div class="ho-heading"><label class="lm-switch ho-toggle">
           <input name="shellEnabled" type="checkbox" class="lm-toggle" role="switch" ${settings.shellEnabled?"checked":""}> ${t("enabled")}</label>
           ${badge(current,current==="ready"?"is-ok":current==="error"?"is-danger":"")}
         </div>${home.length?`<p class="ho-status">${home.map(html).join(" · ")}</p>`:""}

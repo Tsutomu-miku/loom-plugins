@@ -75,7 +75,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
   const t = key => labels[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
   const date = value => value ? new Date(value).toLocaleString(sdk.locale) : "";
   const button = (key, attrs, variant = "") => `<button type="button" class="lm-btn ${variant}" ${attrs}>${html(t(key))}</button>`;
-  const alert = (text, failed) => text ? `<div class="lm-banner ${failed ? "is-error" : "is-ok"}" role="status">${html(t(text))}</div>` : "";
+  const banner = (text, failed) => text ? `<div class="lm-banner ${failed ? "is-error" : "is-ok"}" role="status">${html(t(text))}</div>` : "";
   let pages, active, selected = "USER.md", tag = "", draft, dirty = false, message = "", failed = false, loading = false, request = 0;
   let historyPage, historyPath = "", organization, runStatus, running = false;
 
@@ -130,7 +130,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
     const pageKey = draft ? "editor/" + (draft.path ?? "new") : active?.path;
     const enter = pageKey && renderedPage && renderedPage !== pageKey;
     renderedPage = pageKey;
-    return `<div class="lm-wiki-layout">${directory}<section class="lm-card lm-wiki-detail${enter ? " lm-enter" : ""}">${alert(message, failed)}${detail}</section></div>`;
+    return `<div class="lm-wiki-layout">${directory}<section class="lm-card lm-wiki-detail${enter ? " lm-enter" : ""}">${banner(message, failed)}${detail}</section></div>`;
   }
   function preview(page) {
     return `<header class="lm-wiki-doc-head"><div><span class="lm-help">${html(page.path)}</span><h2>${html(titleText(page))}</h2></div>
@@ -159,7 +159,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
   function history() {
     return `<section class="lm-card"><div class="lm-wiki-doc-head"><h2>${html(t("history"))}</h2>
       ${historyPath ? button("allPages", "data-all-revisions") : ""}</div>
-      ${alert(message, failed)}${historyPath ? `<p class="lm-help">${html(historyPath)}</p>` : ""}
+      ${banner(message, failed)}${historyPath ? `<p class="lm-help">${html(historyPath)}</p>` : ""}
       ${historyPage?.entries.length ? historyPage.entries.map(row => `<article class="lm-wiki-revision">
         <div class="lm-wiki-doc-head"><div><strong>${html(row.path)}</strong><div class="lm-help">${html(t(row.action))} · ${html(date(row.createdAt))} · ${html(row.actor)}</div></div>
         ${row.restorable ? button("rollback", 'data-rollback="' + row.id + '"', "lm-btn-sm") : ""}</div>
@@ -177,7 +177,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
       <div class="lm-actions">${button("dryRun", "data-organize-preview " + (disabled ? "disabled" : ""))}
       ${button("now", "data-organize-now " + (disabled ? "disabled" : ""), "lm-btn-primary")}</div></div>
       <p class="lm-subtitle">${html(t(disabled && !engines.length ? "noEngines" : running ? "scheduling" : "noMaterial"))}</p>
-      ${alert(message, failed)}
+      ${banner(message, failed)}
       <form data-preferences><h3>${html(t("preferences"))}</h3><div class="lm-wiki-fields">
         <label class="lm-field">${html(t("engine"))}<select class="lm-select" name="engine">
         <option value="">${html(t("automatic"))}</option>${engines.map(engine =>
@@ -185,7 +185,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
         </select></label>${field("model", preferences.model, preferences.engine ? 'maxlength="160"' : 'maxlength="160" disabled')}</div>
         <button class="lm-btn">${html(t("save"))}</button></form>
       ${schedule.available ? `<form data-schedule><h3>${html(t("schedule"))}</h3>
-        <label class="lm-actions"><input name="enabled" type="checkbox" class="lm-toggle" role="switch" ${schedule.enabled ? "checked" : ""}>${html(t("enable"))}</label>
+        <label class="lm-switch"><input name="enabled" type="checkbox" class="lm-toggle" role="switch" ${schedule.enabled ? "checked" : ""}>${html(t("enable"))}</label>
         <div class="lm-wiki-fields">${field("time", schedule.time, 'type="time" required')}${field("timezone", schedule.timezone, 'required maxlength="80"')}</div>
         <button class="lm-btn">${html(t("save"))}</button></form>` : ""}
       </section><section class="lm-card"><h2>${html(t("runs"))}</h2>
@@ -201,19 +201,24 @@ export function createWikiView(sdk, api, rerender, showTab) {
     resetStatus();
     Promise.resolve().then(fn).then(rerender, error => { message = error.code ?? error.message; failed = true; rerender(); });
   }
-  function canLeave() { return !dirty || window.confirm(t("discard")); }
+  async function canLeave() {
+    return !dirty || confirmDestructive(document.body, {
+      title: t("discard"), subject: draft?.title || active?.path || t("wiki"),
+      cancel: t("cancel"), signal: sdk.signal,
+    });
+  }
   function discard() { draft = null; dirty = false; }
   function bind(root) {
     const on = (selector, listener) => root.querySelectorAll(selector).forEach(element => { element.onclick = () => listener(element); });
-    on("[data-open]", element => {
-      if (!canLeave()) return;
+    on("[data-open]", async element => {
+      if (!await canLeave()) return;
       discard();
       if (element.closest("[data-results]")) { selected = element.dataset.open; showTab("wiki"); return; }
       perform(() => select(element.dataset.open));
     });
-    on("[data-new]", () => { if (canLeave()) { resetStatus(); draft = { creating: true, layer: "wiki" }; dirty = false; rerender(); } });
+    on("[data-new]", async () => { if (await canLeave()) { resetStatus(); draft = { creating: true, layer: "wiki" }; dirty = false; rerender(); } });
     on("[data-edit]", () => { resetStatus(); draft = { ...active, tags: active.tags.join(", ") }; rerender(); });
-    on("[data-cancel]", () => { if (canLeave()) { discard(); resetStatus(); rerender(); } });
+    on("[data-cancel]", async () => { if (await canLeave()) { discard(); resetStatus(); rerender(); } });
     on("[data-page-history]", () => { historyPath = active.path; showTab("history"); });
     on("[data-all-revisions]", () => { historyPath = ""; perform(() => loadHistory()); });
     on("[data-more-revisions]", () => perform(() => loadHistory(historyPage.nextBefore)));
