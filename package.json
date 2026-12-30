@@ -10,17 +10,22 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest": "npm run check:hig",
+    "prelint": "npm run check:hig",
     "typecheck": "npm run lint",
     "lint": "eslint plugins deploy test src scripts",
     "test": "node --test",
     "build": "node scripts/build.mjs",
+    "check:hig": "node scripts/check-hig.mjs",
     "check:styles": "node scripts/check-ui-css.mjs"
   },
   "devDependencies": {
     "cron-parser": "5.10.7",
     "esbuild": "0.28.2",
     "eslint": "10.17.0",
+    "espree": "11.2.0",
     "globals": "17.15.0",
+    "postcss": "8.5.35",
     "qrcode": "1.5.4",
     "yaml": "2.8.3"
   }
