@@ -1,3 +1,4 @@
+import { liveTurn, uploads } from "./live-turn.mjs";
 import { webShell } from "./command-approval.mjs";
 import { weixinShell } from "./weixin-shell.mjs";
 import { availableActions } from "./action-index.mjs";
@@ -83,6 +84,10 @@ function openChat(directory) {
         message?.senderName ?? null, "", at, at, locale, null);
       return readSession(get.get(id));
     },
+    search(term) {
+      return db.prepare("SELECT id,title FROM sessions s WHERE instr(lower(title),lower(?)) OR EXISTS (SELECT 1 FROM messages m WHERE m.session_id=s.id AND instr(lower(m.content),lower(?))) ORDER BY updated_at DESC LIMIT 50").all(term,term);
+    },
+    rename(id,title){db.prepare("UPDATE sessions SET title=? WHERE id=?").run(title,id);},
     list(offset = 0) {
       const rows = sessionsPage.all(offset);
       return { sessions: rows.slice(0, 100).map(readSession), nextSessionOffset: rows.length > 100 ? offset + 100 : null };
@@ -409,7 +414,7 @@ export function installBot(ctx) {
     return { prompt, hash };
   }
 
-  function send(id, text, externalSignal, inbound, webActor) {
+  function send(id, text, externalSignal, inbound, webActor, live) {
     const paired = inbound && shell.authorize(inbound);
     return serial(id, async () => {
       if (inbound) note(inbound.channelId, "started");
@@ -509,9 +514,14 @@ export function installBot(ctx) {
                 return webTurn ? web.ask(id, webActor, request, lifetime, activity)
                   : shell.ask(inbound, request, lifetime, activity, paired);
               } }),
-              onProgress: activity,
-              onPreview: text => { if (text) activity(); },
-              onEvent: kind => { if (kind === "output" || kind === "tool" || kind === "tool_result" || kind === "command") activity(); },
+              attachments: live?.attachments,
+              onProgress: ({tool,phase}={}) => {
+                activity();
+                live?.emit({type:"progress",phase:phase==="end"?"end":"start",
+                  tool:/^[a-z0-9_.-]{1,64}$/i.test(tool??"")?tool:"tool"});
+              },
+              onPreview: text => { if (text) {activity();live?.emit({type:"preview",text:scrub(text)});} },
+              onEvent: (kind,value) => { if(kind==="output"&&registered.id==="codex"&&typeof value==="string")live?.emit({type:"snapshot",text:scrub(value)}); if (kind === "output" || kind === "tool" || kind === "tool_result" || kind === "command") activity(); },
             });
           } finally {
             stopIdleTimer();
@@ -650,6 +660,13 @@ export function installBot(ctx) {
   });
 
   const routes = [
+    ["GET", "/search", ({query})=>({sessions:chat().search(trimmed(query?.q,128))})],
+    ["PATCH","/sessions/:id/title",({params,body})=>serial(params.id,async()=>{
+      const session=sessionFor(params.id),title=trimmed(body?.title,64);
+      if(!title)throw new BotError("title_required");
+      chat().rename(session.id,title);
+      return {ok:true};
+    })],
     ["GET", "/sessions", sessionsPage],
     ["POST", "/sessions", ({ body }) => publicSession(create(trimmed(body?.title, 64), { ...settings(), locale: locales(body?.locale ?? settings().locale) }))],
     ["PATCH", "/sessions/:id/engine", ({ params, body }) => serial(params.id, async () => {
@@ -701,6 +718,19 @@ export function installBot(ctx) {
     }],
     ["PUT", "/settings", ({ body }) => saveSettings(body)],
   ];
+  ctx.registerRoute({method:"POST",path:"/sessions/:id/stream",auth:"admin",maxBodyBytes:9*1024*1024,handler({actor,body,params,signal}){
+    try{
+      const identity=admin(actor);
+      const {session,content}=make({sessionId:params.id,text:body?.text});
+      const files=uploads(body?.attachments);
+      if(!files)throw new BotError("invalid_attachments");
+      return {raw:liveTurn(join(ctx.dataDir,"sandbox"),files,(lifetime,live)=>
+        send(session.id,content,lifetime,undefined,body?.shell===true?identity:undefined,live),signal)};
+    }catch(error){
+      if(error instanceof BotError)return {status:error.status,body:{error:error.message}};
+      throw error;
+    }
+  }});
   for (const [method, path, handler] of routes) ctx.registerRoute({ method, path, auth: "admin", async handler(request) {
     try { return { body: await handler(request) }; }
     catch (error) {

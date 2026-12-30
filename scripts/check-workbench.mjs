@@ -33,6 +33,8 @@ try {
     `export function apply(ctx){ctx.registerEngine({
 id:'codex',name:'Codex',supportsResume:true,listModels:async()=>[],getStatus:()=>({status:"ready"}),
 async run(req){
+ req.onProgress?.({phase:"start",tool:"fixture_tool"});
+ req.onPreview?.("streamed ");req.onPreview?.("fixture");
  const ok=await req.onCommandApproval?.({command:"echo '<strong>no html</strong>'",cwd:'/fixture'},req.signal)
  return {ok:true,text:ok?'accepted-fixture':ok===false?'rejected-fixture':'ordinary-fixture',nativeSessionId:'test-session'}
 }
@@ -82,15 +84,24 @@ async run(req){
   await page.locator("[data-create]").click();
   const box = page.locator("[data-shell]");
   await box.check();
+  await page.reload();
+  await box.waitFor();
+  assert.equal(await box.isChecked(),true);
+  await page.locator("[data-menu]").click();
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("[data-menu]").getAttribute("aria-expanded"),"false");
   for (const [answer, text] of [
     ["deny", "rejected-fixture"],
     ["allow", "accepted-fixture"],
   ]) {
     const composer = page.locator("[data-message] textarea");
+    await page.locator("[data-file]").setInputFiles({name:"note.txt",mimeType:"text/plain",buffer:Buffer.from("hello")});
+    await page.locator("[data-files] button").waitFor();
     await composer.fill("test");
     await composer.press("Enter");
     const preview = page.locator("[data-command-slot] pre");
     await preview.waitFor();
+    assert.equal(await page.locator("[data-preview]").textContent(),"streamed fixture");
     assert.equal(
       await preview.textContent(),
       "echo '<strong>no html</strong>'",
@@ -100,6 +111,13 @@ async run(req){
     await page.getByText(text, { exact: true }).first().waitFor();
     console.log("card", answer, "pass");
   }
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  await page.locator("[data-session]").first().click();
+  await page.locator("[data-back]").click();
+  await page.locator("[data-history]").fill("accepted-fixture");
+  await page.locator("[data-results] button").first().waitFor();
+  await page.setViewportSize({width:1280,height:800});
   const api = async (path, body, method = "POST") => {
     const response = await fetch(origin + "/api/v1/p/" + path, {
       headers: {

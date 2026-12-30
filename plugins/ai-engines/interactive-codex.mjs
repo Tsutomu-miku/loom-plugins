@@ -1,6 +1,6 @@
 // A single stdio App Server turn. The same native thread is resumed on the next
 // message. Unlike exec --json this transport can answer live approval requests.
-export function interactiveCodex({ child, lines, read, signal, prompt, cwd, nativeId, model, approve, stop }) {
+export function interactiveCodex({ child, lines, read, signal, attachments = [], prompt, cwd, nativeId, model, approve, stop }) {
   const lifetime = new AbortController();
   const active = AbortSignal.any([signal, lifetime.signal]);
   let thread, turn, next = 1;
@@ -47,7 +47,7 @@ export function interactiveCodex({ child, lines, read, signal, prompt, cwd, nati
             result.sandbox.networkAccess !== false || result.approvalPolicy !== "on-request" ||
             result.approvalsReviewer !== "user") return finish("Unsafe thread settings");
         read({ type: "thread.started", thread_id: thread });
-        send({ id: ++next, method: "turn/start", params: { threadId: thread, input: [{ type: "text", text: prompt }] } });
+        send({ id: ++next, method: "turn/start", params: { threadId: thread, input: [{ type: "text", text: prompt }, ...attachments.filter(file=>file.inline).map(file=>({type:"localImage",path:file.path}))] } });
       } else if (id === 3) {
         turn = result.turn?.id;
         if (!turn) return finish("No turn");
