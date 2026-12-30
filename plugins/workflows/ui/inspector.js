@@ -61,7 +61,7 @@ function triggerEditor(rules = [], { hooks = [], matchFields = {} }, ui) {
     rules.map((rule, index) => {
       const topic = rule.type === "webhook" ? hookTopic : rule.event;
       const attr = 'data-trigger-index="' + index + '" ';
-      return '<div class="wf-trigger-rule"><div class="wf-trigger-row"><label class="lm-check"><input type="checkbox" name="enabled" ' +
+      return '<div class="wf-trigger-rule"><div class="wf-trigger-row"><label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="enabled" ' +
         attr + (rule.enabled !== false ? " checked" : "") + '>' + t("enabled") + '</label>' +
         button("delete", 'data-remove-trigger="' + index + '"', "lm-btn-ghost") + "</div>" +
         select("trigger", "type", [["event", t("event")], ["webhook", t("webhook")]], rule.type, attr) +
@@ -82,7 +82,7 @@ export function editInspector(draft, index, actions, contract, recent, ui, buffe
   if (index === -1) {
     return '<div class="wf-inspector-fields">' + input("name", "name", draft.name, "maxlength=100") +
       area("description", "description", draft.description, 3, "maxlength=1000") +
-      '<label class="lm-check"><input type="checkbox" name="enabled"' + (draft.enabled ? " checked" : "") + '>' + t("enabled") + "</label>" +
+      '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"' + (draft.enabled ? " checked" : "") + '>' + t("enabled") + "</label>" +
       scheduleList(workflow, ui) +
       triggerEditor(draft.triggers, triggerSources, ui) +
       group(area("inputsSchema", "inputsSchema", buffered("inputsSchema", draft.inputsSchema), 6)) + "</div>";

@@ -108,7 +108,7 @@ export function mountWebhooks(root, sdk, signalChanged) {
         ${["info", "warn", "error"].map(level => `<option value="${level}" ${level === hook.defaultLevel ? "selected" : ""}>${t(level)}</option>`).join("")}</select></label>
       ${field("defaultUrl", "url", 400, 'placeholder="https://…"')}${field("eventType", "event", 64, 'placeholder="notice.message"')}
       <p class="lm-help">${t("eventHelp")}</p>
-      <label class="lm-check"><input name="allowPublic" type="checkbox" ${hook.allowPublic ? "checked" : ""}>${t("public")}</label>
+      <label class="lm-switch"><input name="allowPublic" type="checkbox" class="lm-toggle" role="switch" ${hook.allowPublic ? "checked" : ""}>${t("public")}</label>
       <p class="lm-help">${t("useHttps")}</p><p data-error class="lm-banner is-error" role="alert" hidden></p>
       <footer class="lm-actions">${action("cancel")}<button class="lm-btn lm-btn-primary" type="submit">${t("save")}</button></footer></form>`);
     node.onclick = event => { if (event.target.closest("[data-action=cancel]")) node.close(); };

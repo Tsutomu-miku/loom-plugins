@@ -17,43 +17,8 @@
     "font-size: 12px",
     "breakpoint max-width: 600px"
   ],
-  "docker-manager/diagnostics.js": [
-    "checkbox input"
-  ],
-  "docker-manager/entry.js": [
-    "checkbox useProxy",
-    "checkbox box"
-  ],
-  "docker-manager/resources.js": [
-    "native confirm",
-    "native confirm",
-    "native confirm"
-  ],
-  "docker-manager/style.css": [
-    "border-radius: 9px",
-    "font-size: 13px",
-    "font: 600 23px/1.1 var(--font-mono)",
-    "font-size: 11px",
-    "font-size: 11px",
-    "font-size: 13px",
-    "font: 11px/1.35 var(--font-mono)",
-    "border-radius: 4px",
-    "font-size: 11px",
-    "font-size: 12px",
-    "font: 12px/1.5 var(--font-mono)",
-    "font-size: 13px",
-    "font-size: 12px"
-  ],
   "host-ops/style.css": [
     "breakpoint max-width: 580px"
-  ],
-  "loom-bot/entry.js": [
-    "native prompt"
-  ],
-  "loom-bot/style.css": [
-    "border-radius: 8px",
-    "font-size: 10.5px",
-    "breakpoint max-width: 720px"
   ],
   "mail-source/style.css": [
     "font-size: 12px",
@@ -76,90 +41,6 @@
     "native alert",
     "native confirm"
   ],
-  "nas-dashboard/style.css": [
-    "font-size: 13px",
-    "font-size: 12px",
-    "border-radius: 10px",
-    "border-start-start-radius: 9px",
-    "border-end-end-radius: 9px",
-    "font-size: 12px",
-    "font-size: 10px",
-    "font-size: 22px",
-    "font-size: 10px",
-    "font-size: 10.5px",
-    "font: 9px/1 var(--font-mono)",
-    "font-size: 11px",
-    "font-size: 11px",
-    "border-radius: 8px",
-    "font-size: 12.5px",
-    "border-radius: 6px",
-    "font-size: 10px",
-    "font-size: 11px",
-    "font-size: 10px",
-    "font-size: 11.5px",
-    "font-size: 11px",
-    "font-size: 15px",
-    "border-radius: 999px",
-    "font-size: 11px",
-    "font-size: 11px",
-    "border-radius: 10px",
-    "font-size: 11px",
-    "font-size: 12px",
-    "font-size: 11px",
-    "font-size: 10px",
-    "font-size: 13px",
-    "font-size: 10.5px",
-    "font-size: 12px",
-    "border-radius: 4px",
-    "font-size: 10px",
-    "border-radius: 2px",
-    "border-radius: 7px",
-    "font-size: 10px",
-    "font-size: 9.5px",
-    "border-radius: 4px",
-    "font-size: 10px",
-    "font-size: 9.5px",
-    "font-size: 9.5px",
-    "font-size: 11px",
-    "font-size: 10px",
-    "font-size: 11px",
-    "font-size: 16px",
-    "font-size: 13px",
-    "font-size: 13px",
-    "font-size: 16px",
-    "font-size: 10px",
-    "font-size: 10px",
-    "font-size: 11px",
-    "font-size: 13px",
-    "font-size: 11px",
-    "font: 10px var(--font-mono)",
-    "font-size: 11px",
-    "font-size: 10.5px",
-    "border-radius: 5px",
-    "font-size: 10.5px",
-    "font-size: 9px",
-    "font-size: 9px",
-    "font-size: 20px",
-    "font-size: 10px",
-    "font-size: 22px",
-    "font-size: 11px",
-    "border-radius: 5px",
-    "font-size: 10px",
-    "breakpoint max-width: 1120px",
-    "breakpoint max-width: 630px",
-    "breakpoint max-width: 540px"
-  ],
-  "notification-center/style.css": [
-    "border-radius: 999px",
-    "border-radius: 999px",
-    "border-radius: 8px",
-    "breakpoint max-width: 560px",
-    "breakpoint max-width: 760px",
-    "breakpoint max-width: 520px",
-    "breakpoint min-width: 1000px",
-    "breakpoint max-width: 999px",
-    "breakpoint max-width: 520px"
-  ],
   "reverse-proxy/style.css": [
     "font-size: 14px",
     "font-size: 12px",
@@ -170,24 +51,5 @@
     "font-size: 12px",
     "font: 11px var(--font-mono)",
     "font-size: 12px"
-  ],
-  "workflows/entry.js": [
-    "native confirm"
-  ],
-  "workflows/style.css": [
-    "border-radius: 11px",
-    "border-radius: 4px",
-    "border-radius: 6px",
-    "border-radius: 9px",
-    "border-radius: 6px",
-    "font-size: 10px",
-    "border-radius: 4px",
-    "border-radius: 8px",
-    "border-radius: 5px",
-    "border-radius: 4px",
-    "border-radius: 6px",
-    "border-radius: 13px 13px 0 0",
-    "breakpoint max-width: 880px",
-    "breakpoint max-width: 550px"
   ]
 }

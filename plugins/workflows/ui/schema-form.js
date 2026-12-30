@@ -19,7 +19,7 @@ export function schemaForm(schema, values, ui) {
     } else if (templated(value)) {
       control = '<input class="lm-input" ' + attrs + ' data-schema-kind="string" value="' + escape(value) + '">';
     } else if (field.type === "boolean") {
-      return '<label class="lm-check wf-schema-switch"><input type="checkbox" ' + attrs + ' data-schema-kind="boolean"' +
+      return '<label class="lm-switch wf-schema-switch"><input type="checkbox" class="lm-toggle" role="switch" ' + attrs + ' data-schema-kind="boolean"' +
         ((value ?? field.default) === true ? " checked" : "") + '><span>' + escape(label) + "</span></label>";
     } else if (simple.includes(field.type)) {
       const numeric = field.type !== "string";

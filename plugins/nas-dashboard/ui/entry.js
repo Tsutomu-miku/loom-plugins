@@ -1,3 +1,4 @@
+import {emptyState} from "./generated-styles.js";
 import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { bytes, esc, percent, scalar, status, tone, uptime } from "./format.js";
 import { connectCharts, heroView, performanceView } from "./charts.js";
@@ -115,7 +116,7 @@ function hostStrip(t, overview, navigation) {
   const cores = m?.cpu.cores;
   const spec = [cpu && cpu + (cores ? " (" + cores + "C)" : ""),
     m?.host?.kernel && "Linux " + m.host.kernel, m && uptime(m.uptimeSeconds, t)].filter(Boolean);
-  return '<header class="nas-host-head"><div class="nas-host-title"><h1 class="lm-title">' + title(t) +
+  return '<header class="lm-page-head nas-host-head"><div class="nas-host-title"><h1 class="lm-title">' + title(t) +
     '</h1><span class="nas-badge is-' + state + '">' + dot(state) + esc(overview?.node || "NAS") + '</span>' +
     '<p class="nas-host-spec nas-mono">' + esc(spec.join(" · ")) + '</p></div>' +
     '<div class="nas-host-actions">' + navigation + '<button type="button" class="lm-btn" data-refresh>' + icon("refresh") + t("刷新", "Refresh") + '</button>' + "</div></header>";
@@ -166,15 +167,15 @@ export function mountPage(container, sdk) {
           icon("boxes") + t("Loom 插件状态", "Loom plugin status") +
           "</h2></header>" + (plugins.length ? '<div class="nas-plugin-list">' +
           plugins.map(summaryRow).join("") + "</div>" :
-          '<p class="nas-muted">' + t("当前没有插件提供摘要。", "No plugin is providing a summary yet.") + "</p>") +
+          emptyState({title:t("当前没有插件提供摘要。","No summaries available."),action:'<button class="lm-btn" data-refresh>'+t("刷新","Refresh")+'</button>'})) +
           "</section></div></div>";
       }
     }
     const focusedTab = root.contains(document.activeElement) && document.activeElement.getAttribute("role") === "tab";
     const heroControl = root.contains(document.activeElement) && document.activeElement.closest("[data-hero-dimension], [data-hero-window]");
     const heroSelector = heroControl ? (heroControl.hasAttribute("data-hero-dimension") ? "hero-dimension" : "hero-window") : "";
-    const navigation = '<div class="lm-segmented nas-view-switch" role="tablist" aria-label="' + title(t) + '">' + tTabs().map((label, i) =>
-      '<button type="button" role="tab" id="nas-' + tabs[i] + '" aria-controls="nas-panel" aria-selected="' + (current === tabs[i]) +
+    const navigation = '<div class="lm-tabs nas-view-switch" role="tablist" aria-label="' + title(t) + '">' + tTabs().map((label, i) =>
+      '<button type="button" class="lm-tab" role="tab" id="nas-' + tabs[i] + '" aria-controls="nas-panel" aria-selected="' + (current === tabs[i]) +
       '" tabindex="' + (current === tabs[i] ? "0" : "-1") + '" data-tab value="' + tabs[i] + '">' + label + "</button>").join("") + '</div>';
     root.innerHTML = hostStrip(t, overview, navigation) +
       (current === "overview" ? trafficBanner(t, overview?.cloudTraffic) : "") +
@@ -366,7 +367,7 @@ export function mountPage(container, sdk) {
   render();
   void refresh();
   const timer = setInterval(() => {
-    if (!document.hidden && !dialog?.open && !root.contains(document.activeElement) && current !== "settings" && !root.querySelector(".nas-chart-surface:hover, .nas-chart-surface:focus")) void refresh();
+    if (!document.hidden && !dialog?.open && !root.querySelector("details[open]") && !root.contains(document.activeElement) && current !== "settings" && !root.querySelector(".nas-chart-surface:hover, .nas-chart-surface:focus")) void refresh();
   }, 10_000);
   return () => { observer.disconnect(); off(); clearInterval(timer); dialog?.close(); root.remove(); };
 }

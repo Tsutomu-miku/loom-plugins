@@ -14,12 +14,7 @@
 .docker-simple .lm-btn > .dm-icon { width: 13px; height: 13px; }
 .docker-simple .lm-page-head { min-height: 36px; }
 
-.docker-simple :is(.dm-kpis, .dm-group, .dm-resource) {
-  min-width: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: 9px;
-  background: var(--bg-elevated);
-}
+.docker-simple :is(.dm-kpis, .dm-group, .dm-resource) {padding:0}
 
 .docker-simple .dm-kpis {
   display: grid;
@@ -44,15 +39,15 @@
   gap: 6px;
   margin: 0;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .docker-simple .dm-kpi h2, .docker-simple .dm-kpi-caption { color: var(--text-secondary); }
 .docker-simple .dm-kpi h2 svg { color: var(--brand-fg); }
-.docker-simple .dm-kpi-value { font: 600 23px/1.1 var(--font-mono); letter-spacing: -.05em; }
-.docker-simple .dm-kpi-caption { display: flex; align-items: center; gap: 5px; font-size: 11px; }
+.docker-simple .dm-kpi-value { font: 600 var(--text-page-title)/1.1 var(--font-mono); letter-spacing: -.05em; }
+.docker-simple .dm-kpi-caption { display: flex; align-items: center; gap: 5px; font-size: var(--text-xs); }
 
 .docker-simple .dm-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-muted); }
 .docker-simple .dm-dot.is-ok { background: var(--status-ok-fg); }
@@ -68,7 +63,7 @@
 }
 .docker-simple .dm-nav-row { justify-content: space-between; gap: 8px; }
 .docker-simple .dm-tabs { gap: 1px; }
-.docker-simple .dm-tabs .lm-btn { gap: 5px; }
+.docker-simple .dm-tabs .lm-tab {display:inline-flex;align-items:center;gap:5px; }
 .docker-simple .dm-filters { margin-bottom: 12px; }
 .docker-simple .dm-search { flex: 1 1 180px; max-width: 300px; min-width: 0; }
 .docker-simple .dm-filter { width: auto; max-width: 100%; }
@@ -76,7 +71,7 @@
 .docker-simple .dm-group-head { justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid var(--border-subtle); }
 .docker-simple .dm-group-head h2 { flex: 1 1 auto; }
 .docker-simple .dm-group-head h2 svg { color: var(--text-secondary); }
-.docker-simple .dm-group-count, .docker-simple .dm-muted { color: var(--text-secondary); font-size: 11px; }
+.docker-simple .dm-group-count, .docker-simple .dm-muted { color: var(--text-secondary); font-size: var(--text-xs); }
 .docker-simple .dm-group-count { font-variant-numeric: tabular-nums; font-weight: 400; white-space: nowrap; }
 .docker-simple .dm-muted { display: block; margin-top: 3px; overflow-wrap: anywhere; }
 
@@ -94,10 +89,10 @@
 }
 .docker-simple :is(.dm-container-row, .dm-resource-row):is(:hover, :focus-within) { background: var(--bg-hover); }
 .docker-simple :is(.dm-container-row, .dm-resource-row) > * { min-width: 0; }
-.docker-simple .dm-container-name strong, .docker-simple .dm-resource-row strong { font-size: 13px; overflow-wrap: anywhere; }
+.docker-simple .dm-container-name strong, .docker-simple .dm-resource-row strong { font-size: var(--text-body); overflow-wrap: anywhere; }
 .docker-simple .dm-container-name .dm-line:first-child { flex-wrap: nowrap; }
 .docker-simple .dm-container-name .dm-line + .dm-line { margin-top: 3px; }
-.docker-simple :is(.dm-container-image code, .dm-container-usage, .dm-port) { font: 11px/1.35 var(--font-mono); overflow-wrap: anywhere; }
+.docker-simple :is(.dm-container-image code, .dm-container-usage, .dm-port) { font: var(--text-xs)/1.35 var(--font-mono); overflow-wrap: anywhere; }
 .docker-simple .dm-container-image code { color: var(--text-secondary); }
 .docker-simple :is(.dm-container-name strong, .dm-container-image code) {
   display: -webkit-box;
@@ -110,7 +105,7 @@
 .docker-simple .dm-icon-button { display: inline-grid; place-items: center; width: 25px; height: 25px; min-height: 25px; padding: 0; }
 .docker-simple .dm-container-actions .dm-icon-button:not(:hover):not(:focus-visible) { border-color: transparent; background: transparent; }
 .docker-simple .dm-static-lock, .docker-simple .dm-previous { color: var(--status-warn-fg); }
-.docker-simple .dm-tag { display: inline-block; max-width: 100%; padding: 1px 4px; border-radius: 4px; background: var(--bg-selected); color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.docker-simple .dm-tag { display: inline-block; max-width: 100%; padding: 1px 4px; border-radius: var(--radius-sm); background: var(--bg-selected); color: var(--text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .docker-simple .dm-port { white-space: nowrap; }
 .docker-simple .dm-resource-row { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr) minmax(0, .9fr) auto; }
 .docker-simple .dm-resource-meta { display: flex; flex-wrap: wrap; gap: 3px; }
@@ -121,7 +116,7 @@
 .docker-simple :is(.dm-diagnostics-status, .dm-log-status > p) { margin: 0 0 8px; color: var(--text-secondary); }
 .docker-simple .dm-log-controls { margin-block: 7px 9px; }
 .docker-simple .dm-log-search { flex: 1 1 140px; min-width: 0; }
-.docker-simple .dm-log-option { gap: 5px; align-items: center; font-size: 12px; }
+.docker-simple .dm-log-option { gap: 5px; align-items: center; font-size: var(--text-sm); }
 .docker-simple .dm-log {
   min-height: 52px;
   max-height: min(32vh, 310px);
@@ -131,7 +126,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--bg-input);
-  font: 12px/1.5 var(--font-mono);
+  font: var(--text-sm)/1.5 var(--font-mono);
   white-space: pre-wrap;
 }
 .docker-simple .dm-log-stream { min-height: 110px; }
@@ -139,11 +134,11 @@
 .docker-simple .dm-copy-field { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .docker-simple .dm-form { display: grid; gap: 10px; }
 .docker-simple .dm-detail-section { padding-block: 8px; border-top: 1px solid var(--border-subtle); }
-.docker-simple :is(.dm-detail-section h3, .dm-log-health h3, .dm-file-path) { margin: 5px 0 8px; font-size: 13px; }
+.docker-simple :is(.dm-detail-section h3, .dm-log-health h3, .dm-file-path) { margin: 5px 0 8px; font-size: var(--text-body); }
 .docker-simple .dm-keyvalues { display: grid; gap: 4px; min-width: 0; margin: 0; }
 .docker-simple .dm-keyvalues > div { display: grid; grid-template-columns: minmax(80px, .6fr) minmax(0, 1.4fr); gap: 8px; }
 .docker-simple .dm-keyvalues dt { color: var(--text-secondary); }
-.docker-simple .dm-keyvalues dd { margin: 0; font-family: var(--font-mono); font-size: 12px; }
+.docker-simple .dm-keyvalues dd { margin: 0; font-family: var(--font-mono); font-size: var(--text-sm); }
 
 @container docker-manager (max-width: 970px) {
   .docker-simple .dm-container-row {

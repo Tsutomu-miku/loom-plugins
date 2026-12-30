@@ -83,6 +83,12 @@ async run(req){
   await page.goto(origin + "/p/loom-bot");
   await page.locator("[data-create]").click();
   const box = page.locator("[data-shell]");
+  await page.locator("[data-menu]").click();
+  await page.locator("[data-rename]").click();
+  const rename=page.locator("dialog[open] input[name=answer]");
+  await rename.fill("Renamed fixture");
+  await rename.press("Enter");
+  await page.locator("[data-session] strong").filter({hasText:"Renamed fixture"}).first().waitFor();
   await box.check();
   await page.reload();
   await box.waitFor();

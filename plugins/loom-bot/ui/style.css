@@ -125,7 +125,7 @@
   padding: 10px 12px;
   border: 1px solid var(--border-subtle);
   border-inline-start: 2px solid var(--status-warn-fg);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: var(--bg-surface);
 }
 .loom-bot-approval header, .loom-bot-approval li {
@@ -193,7 +193,7 @@
 .loom-bot-diagnostics { display: grid; gap: 5px; margin-bottom: 0; }
 .loom-bot-diagnostics > div { display: flex; gap: 8px; flex-wrap: wrap; color: var(--text-secondary); }
 .loom-bot-diagnostics dd { margin: 0; }
-@media (max-width: 720px) {
+@media (max-width: 767px) {
   .loom-bot-workspace-bar { padding: 8px 10px; }
   .loom-bot-views .lm-tab { padding-inline: 5px; }
   .loom-bot-chat { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -207,7 +207,7 @@
   .loom-bot-selectors { flex: 1; }
   .loom-bot-selectors .lm-select { flex: 1; width: 0; }
   .loom-bot-session-menu summary { min-height: var(--control-h); }
-  .loom-bot-composer-foot small { font-size: 10.5px; }
+  .loom-bot-composer-foot small { font-size: var(--text-xs); }
 }
 
 .loom-bot-session {
@@ -245,7 +245,7 @@
 [data-history]{width:100%;margin-bottom:8px}
 .loom-bot-composer-foot{flex-wrap:wrap}
 .loom-bot-session-menu > div{max-height:50dvh;overflow:auto}
-@media(max-width:767px){
+@media(max-width: 767px){
 .loom-bot-workspace [data-back]{display:inline-flex;align-self:flex-start}
 .loom-bot-chat{display:flex;min-width:0}
 .loom-bot-chat:not(.is-detail) .loom-bot-conversation,.loom-bot-chat.is-detail .loom-bot-sessions{display:none}
