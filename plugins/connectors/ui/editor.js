@@ -10,7 +10,7 @@ const masks = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#3
 export const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => masks[ch]);
 const input = (label, name, value, attrs = "") => '<label class="lm-field"><span class="lm-label">' + esc(label) +
   '</span><input class="lm-input" name="' + name + '" value="' + esc(value) + '" ' + attrs + "></label>";
-const box = (label, name, checked) => '<label class="con-check"><input type="checkbox" name="' + name +
+const box = (label, name, checked) => '<label class="con-check"><input type="checkbox" class="lm-toggle" role="switch" name="' + name +
   '"' + (checked ? " checked" : "") + "><span>" + esc(label) + "</span></label>";
 const select = (label, name, options, actual) => '<label class="lm-field"><span class="lm-label">' + esc(label) +
   '</span><select class="lm-select" name="' + name + '">' + options.map(([id, text]) =>

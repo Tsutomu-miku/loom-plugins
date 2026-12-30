@@ -196,6 +196,15 @@ async run(req){
     assert.equal(sends, 2);
     assert.equal((await api("workflows/runs")).runs.length, 1);
     console.log("resend pass");
+    await page.locator('[data-command="remove"]').first().click();
+    const confirm=page.locator("dialog[open]");
+    await confirm.locator(".lm-btn-destructive").waitFor();
+    assert.ok((await confirm.locator("strong").textContent()).includes(job.name));
+    assert.equal(await confirm.locator("[autofocus]").evaluate(node=>node===node.ownerDocument.activeElement),true);
+    await page.keyboard.press("Escape");
+    await confirm.waitFor({state:"detached"});
+    assert.equal((await api("scheduler/jobs")).jobs.length,1);
+    console.log("cancel delete pass");
   } finally {
     webhook.close();
   }

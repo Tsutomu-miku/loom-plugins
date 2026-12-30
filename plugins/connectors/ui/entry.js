@@ -133,8 +133,8 @@ export function mountPage(container, sdk) {
     modal.setAttribute("aria-labelledby", "con-remove-title");
     modal.innerHTML = '<header class="lm-dialog-head"><h2 id="con-remove-title">' + t("删除连接器", "Delete connector") +
       '</h2></header><div class="lm-dialog-body"><p>' + esc(t("从 Loom 移除连接记录「", "Remove the Loom connection “") + row.name + t("」？", "”?")) +
-      '</p></div><footer class="lm-dialog-foot">' + button(t("取消", "Cancel"), "cancel") +
-      button(t("删除连接器", "Delete connector"), "confirm", "lm-btn-primary") + "</footer>";
+      '</p></div><footer class="lm-dialog-foot">' + button(t("取消", "Cancel"), "cancel","","autofocus") +
+      button(t("删除连接器", "Delete connector"), "confirm", "lm-btn-destructive") + "</footer>";
     const dialog = modal;
     dialog.addEventListener("close", () => { dialog.remove(); finish(); }, { once: true });
     dialog.querySelector("[data-cancel]").onclick = () => dialog.close();

@@ -21,30 +21,6 @@ export async function readEvents(response, receive) {
   }finally{await reader.cancel().catch(()=>{});}
 }
 
-export function setupMenu(node) {
-  if(!node)return;
-  const trigger=node.querySelector("[data-menu]"),menu=node.querySelector("[role=menu]");
-  const buttons=()=>[...menu.querySelectorAll("button:enabled")];
-  for(const button of menu.querySelectorAll("button"))button.setAttribute("role","menuitem");
-  const toggle=open=>{
-    menu.hidden=!open;
-    trigger.setAttribute("aria-expanded",String(open));
-    if(open)buttons()[0]?.focus();
-  };
-  trigger.onclick=()=>toggle(menu.hidden);
-  node.onkeydown=event=>{
-    if(event.key==="Escape"){toggle(false);trigger.focus();event.stopPropagation();}
-    if(["ArrowDown","ArrowUp"].includes(event.key)){
-      event.preventDefault();
-      const rows=buttons();
-      if(menu.hidden)toggle(true);
-      else rows[(rows.indexOf(document.activeElement)+(event.key==="ArrowDown"?1:-1)+rows.length)%rows.length]?.focus();
-    }
-  };
-  node.onfocusout=e=>{if(!node.contains(e.relatedTarget))toggle(false);};
-  menu.onclick=()=>toggle(false);
-}
-
 export function encodeFile(file){
   return new Promise((resolve,reject)=>{
     const reader=new FileReader();

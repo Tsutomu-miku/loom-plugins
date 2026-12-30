@@ -15,7 +15,7 @@ const icons = {
 const svg = name => '<svg class="rp-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (icons[name] ?? "") + '</svg>';
 const btn = (label, action, value = "", opts = "") => '<button type="button" class="lm-btn lm-btn-sm" data-action="' +
   action + '" value="' + esc(value) + '" ' + opts + '>' + label + '</button>';
-const checkbox = (label, name, value) => '<label class="lm-check"><input type="checkbox" name="' +
+const checkbox = (label, name, value) => '<label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="' +
   name + '"' + (value ? ' checked' : '') + '><span>' + label + '</span></label>';
 const field = (label, name, value, attrs = "") => '<label class="lm-field">' + label + '<input class="lm-input" name="' +
   name + '" value="' + esc(value) + '" ' + attrs + '></label>';
@@ -86,7 +86,7 @@ export function mountPage(container, sdk) {
       if (!disposed) render();
     }
   }
-  function open(title, content, action) {
+  function open(title, content, action, destructive=false) {
     dialog.innerHTML = '<form class="rp-form"><header class="lm-dialog-head"><h2>' + esc(title) +
       '</h2><button type="button" class="lm-dialog-close" data-close aria-label="' + t("关闭", "Close") +
       '">×</button></header><div class="lm-dialog-body">' + content + '<p class="field-error" role="alert" data-dialog-error hidden></p>' +
@@ -106,6 +106,12 @@ export function mountPage(container, sdk) {
       }
       submit.disabled = false;
     };
+    if(destructive){
+      dialog.querySelector("footer [data-close]").autofocus=true;
+      const submit=dialog.querySelector('[type="submit"]');
+      submit.classList.replace("lm-btn-primary","lm-btn-destructive");
+      submit.textContent=t("删除","Delete");
+    }
     dialog.showModal();
   }
 
@@ -284,7 +290,7 @@ export function mountPage(container, sdk) {
         t("应用状态已更新。", "App state updated."));
     } else if (action === "remove" && app) {
       open(t("删除反代应用", "Delete proxy app"), '<p>' + esc(app.name) + ' · ' + esc(entry(app)) + '</p>',
-        () => change(() => api("/apps/" + app.slug, "DELETE"), t("应用已删除。", "App deleted.")));
+        () => change(() => api("/apps/" + app.slug, "DELETE"), t("应用已删除。", "App deleted.")),true);
     } else if (action === "test" && app) {
       await change(async () => tests.set(app.slug, await api("/apps/" + app.slug + "/test", "POST")),
         t("测试完成。", "Reachability check finished."));

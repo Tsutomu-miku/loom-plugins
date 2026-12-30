@@ -23,11 +23,11 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 
 export function mount(container, sdk) {
   usePluginStyles(container, sdk, "memory", import.meta.url);
-  const requested = new URLSearchParams(location.search).get("tab");
+  const params=new URLSearchParams(location.search); const requested=params.has("q")?"search":params.get("tab");
   const tabs = ["wiki", "daily", "external", "search", "history", "organize"];
   let tab = tabs.includes(requested) ? requested : "wiki", daily = [], results = [], searched = false, status = "", verify = null;
   let sources = [], sourceId = "", archived = [], term = "";
-  let search = { q: "", source: "", tags: "", layer: "", category: "" }, timer, revision = 0;
+  let search = { q: params.get("q")?.slice(0,128)??"", source: "", tags: "", layer: "", category: "" }, timer, revision = 0;
   const t = key => translations[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
   const call = (path, method = "GET", body) => sdk.apiFetch(path, { method, body });
   const wiki = createWikiView(sdk, call, render, selectTab);
@@ -134,8 +134,8 @@ export function mount(container, sdk) {
       '<div class="lm-memory-panel">' + panel() + '</div>' +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + esc(t("remove")) +
       '</h2></div><div class="lm-dialog-body" data-confirm-copy>' + esc(t("confirm")) + '</div><div class="lm-dialog-foot">' +
-      '<button value="cancel" class="lm-btn">' + (sdk.locale === "en" ? "Cancel" : "取消") + '</button>' +
-      '<button value="confirm" class="lm-btn lm-btn-danger">' + esc(t("remove")) + '</button></div></form></dialog></section>';
+      '<button autofocus value="cancel" class="lm-btn">' + (sdk.locale === "en" ? "Cancel" : "取消") + '</button>' +
+      '<button value="confirm" class="lm-btn lm-btn-destructive">' + esc(t("remove")) + '</button></div></form></dialog></section>';
     keepTabPanel(previousView, container.querySelector(".lm-memory-panel"), enter);
     wiki.bind(container);
     for (const option of container.querySelectorAll("[data-tab]")) option.onclick = () => selectTab(option.dataset.tab);
@@ -167,14 +167,14 @@ export function mount(container, sdk) {
       external.onsubmit = event => { event.preventDefault(); refresh().catch(error); };
       external.querySelector("[data-purge]").onclick = () => confirmRemoval("sources/" + encodeURIComponent(sourceId), "purgeConfirm");
     }
-    function confirmRemoval(path, label) {
+    function confirmRemoval(path, label, title) {
       verify = path;
-      dialog.querySelector("[data-confirm-copy]").textContent = t(label);
+      dialog.querySelector("[data-confirm-copy]").textContent = t(label)+" · "+(title||decodeURIComponent(path.split("/").at(-1)));
       dialog.returnValue = "";
       dialog.showModal();
     }
     for (const button of container.querySelectorAll("[data-remove]")) button.onclick = () => {
-      confirmRemoval("entries/" + encodeURIComponent(button.dataset.remove), "confirm");
+      confirmRemoval("entries/" + encodeURIComponent(button.dataset.remove), "confirm",button.closest("article")?.querySelector("strong")?.textContent);
     };
     dialog.onclose = () => {
       if (verify && dialog.returnValue === "confirm") {
@@ -186,6 +186,6 @@ export function mount(container, sdk) {
   }
   const off = sdk.onLocaleChange(render);
   render();
-  refresh().catch(error);
+  if(tab==="search"&&search.q)performSearch().catch(error);else refresh().catch(error);
   return () => { off(); clearTimeout(timer); container.replaceChildren(); };
 }

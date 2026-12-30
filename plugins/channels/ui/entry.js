@@ -2318,7 +2318,7 @@ function mountProvider(container, sdk, platform) {
       ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${typeOptions.map((type) => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
       <div data-fields class="ntf-fields"></div>
       <div class="lm-check-row">
-      <label class="lm-check"><input type="checkbox" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${existing?.receive ?? platform === "weixin" ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+      <label class="lm-check"><input type="checkbox" role="switch" class="lm-toggle" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${existing?.receive ?? platform === "weixin" ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
       </div>
       </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
@@ -2486,11 +2486,11 @@ function mountProvider(container, sdk, platform) {
       feedback(error.message, true);
     }
   }
-  function confirmChannel(action, prompt, submit) {
+  function confirmChannel(action, prompt, name, submit) {
     const { dialog, signal, feedback } = setDialog(
       action,
-      `<p>${escape(t(prompt))}</p>`,
-      button("cancel", "data-cancel") + button(action, "data-confirm", "lm-btn-danger")
+      `<p>${escape(t(prompt))}</p><strong>${escape(name)}</strong>`,
+      button("cancel", "data-cancel autofocus") + button(action, "data-confirm", "lm-btn-destructive")
     );
     dialog.querySelector("[data-cancel]").onclick = () => dialog.close();
     const confirm = dialog.querySelector("[data-confirm]");
@@ -2536,7 +2536,7 @@ function mountProvider(container, sdk, platform) {
     }).join("")}
         </div>
         <div class="lm-actions">
-          ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+          ${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" role="switch" class="lm-toggle" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
           ${item.type === "weixin-ilink" ? button(item.bound ? "weixinRebind" : "weixinBind", "data-weixin") : ""}
           ${item.type === "weixin-ilink" && item.bound ? button("weixinActivate", "data-activate") + button("unbind", "data-unbind") : ""}
           ${item.type === "qq-bot" ? button("qqBind", "data-qq") : ""}
@@ -2570,10 +2570,10 @@ function mountProvider(container, sdk, platform) {
           notice(result.ok ? "accepted" : result.error ?? "failed", !result.ok);
           await refresh();
         },
-        "[data-unbind]": () => confirmChannel("unbind", "unbindConfirm", async (signal) => {
+        "[data-unbind]": () => confirmChannel("unbind", "unbindConfirm", item.name, async (signal) => {
           await call(`weixin/${item.id}/unbind`, "POST", {}, signal);
         }),
-        "[data-remove]": () => confirmChannel("remove", "removeConfirm", async (signal) => {
+        "[data-remove]": () => confirmChannel("remove", "removeConfirm", item.name, async (signal) => {
           await call("channels/" + item.id, "DELETE", void 0, signal);
         })
       })) {

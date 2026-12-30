@@ -1,3 +1,4 @@
+import {confirmDestructive} from "./generated-styles.js";
 const labels = {
   title: ["入站 Webhook", "Inbound webhooks"], add: ["新建 Webhook", "New webhook"],
   help: ["接收外部工具消息，按分类规则投递。新建入口仅允许内网访问。", "Receive messages from external tools and route them by category. New hooks are LAN-only."],
@@ -136,8 +137,8 @@ export function mountWebhooks(root, sdk, signalChanged) {
     const hook = rows?.find(item => item.id === id);
     if (kind === "reload") return refresh();
     if (kind === "add" || kind === "edit") return edit(hook);
-    if (!hook || (kind === "rotate" && !confirm(t("confirmRotate"))) ||
-        (kind === "remove" && !confirm(t("confirmRemove")))) return;
+    if(!hook)return;
+    if(["rotate","remove"].includes(kind)&&!await confirmDestructive(root,{title:t(kind),subject:hook.name,details:t(kind==="remove"?"confirmRemove":"confirmRotate"),cancel:t("cancel"),signal:sdk.signal}))return;
     const path = "hooks/" + id;
     button.disabled = true;
     try {

@@ -366,7 +366,7 @@ export function mountPage(container, sdk) {
   render();
   void refresh();
   const timer = setInterval(() => {
-    if (current !== "settings" && !root.querySelector(".nas-chart-surface:hover, .nas-chart-surface:focus")) void refresh();
+    if (!document.hidden && !dialog?.open && !root.contains(document.activeElement) && current !== "settings" && !root.querySelector(".nas-chart-surface:hover, .nas-chart-surface:focus")) void refresh();
   }, 10_000);
   return () => { observer.disconnect(); off(); clearInterval(timer); dialog?.close(); root.remove(); };
 }

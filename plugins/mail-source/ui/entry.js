@@ -151,9 +151,9 @@ export function mount(container, sdk) {
       formField("interval", "interval", account.interval ?? 15, "required min=5 max=60", "number") +
       formField("retentionDays", "retentionDays", account.retentionDays ?? 365, "required min=7 max=365", "number") + '</div>' +
       formField("proxy", "proxy", account.proxy, "maxlength=500", "url") +
-      '<label class="lm-check"><input type="checkbox" name="enabled"' + (account.enabled ? " checked" : "") + ">" + t("schedule") + '</label>' +
+      '<label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"' + (account.enabled ? " checked" : "") + ">" + t("schedule") + '</label>' +
       '<details class="mail-notify"' + (account.notify ? " open" : "") + '><summary>' + t("notify") +
-      '</summary><label class="lm-check"><input type="checkbox" name="notify"' + (account.notify ? " checked" : "") + ">" + t("enable") + '</label>' +
+      '</summary><label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="notify"' + (account.notify ? " checked" : "") + ">" + t("enable") + '</label>' +
       '<fieldset><legend>' + t("noticeTags") + '</legend><div class="lm-actions">' + categories.map(tag =>
         '<label class="lm-check"><input type="checkbox" name="noticeTags" value="' + tag + '"' + (account.noticeTags?.includes(tag) ? " checked" : "") +
         ">" + t(tag) + '</label>').join("") + '</div></fieldset>' + formField("keyword", "keyword", account.keyword, "maxlength=120") + '</details>';
