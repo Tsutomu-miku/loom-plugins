@@ -7,7 +7,7 @@ const field = (label, name, value, opts = "") =>
   '<label class="lm-field"><span class="lm-label">' + esc(label) + '</span><input class="lm-input" name="' +
   name + '" value="' + esc(value) + '" ' + opts + "></label>";
 const check = (label, name, value) =>
-  '<label class="nas-check"><input type="checkbox" name="' + name + '"' + (value ? " checked" : "") +
+  '<label class="nas-check"><input type="checkbox" class="lm-toggle" role="switch" name="' + name + '"' + (value ? " checked" : "") +
   "><span>" + esc(label) + "</span></label>";
 
 export function settingsForm(t, draft, notifyAvailable, saving) {

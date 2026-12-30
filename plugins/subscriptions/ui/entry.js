@@ -173,13 +173,13 @@ export function mountPage(container, ctx) {
     const foot = element("footer", "", "lm-dialog-foot");
     const cancel = element("button", message("取消"), "lm-btn");
     cancel.autofocus = true;
-    const remove = element("button", message("删除"), "lm-btn lm-btn-danger");
+    const remove = element("button", message("删除"), "lm-btn lm-btn-destructive");
     close.onclick = cancel.onclick = () => dialog.close();
     remove.onclick = () => {
       dialog.close();
       void mutate(async () => {
         await ctx.apiFetch("/items/" + encodeURIComponent(item.id), { method: "DELETE" });
-        ctx.toast(message("已删除订阅"));
+        ctx.toast(message("已删除订阅"),{tone:"success"});
       });
     };
     foot.append(cancel, remove);

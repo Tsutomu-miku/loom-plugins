@@ -107,7 +107,7 @@ function chartCard(t, data, window, config, index) {
   const surface = geometry ? chartSurface(t, rows, window, config, geometry) :
     '<div class="nas-chart-empty">' + t("等待采样数据", "Waiting for samples") + "</div>";
   return '<article class="lm-card nas-chart-card nas-metric-' + config.tone + '" data-chart="' + index + '"><header class="lm-card-head"><h2>' +
-    esc(title) + "</h2>" + legend + '</header><dl class="nas-chart-stats">' +
+    esc(title) + "</h2>" + legend + '</header><dl class="nas-chart-stats" aria-label="' + esc(title) + '">' +
     field(t("当前", "Latest"), "current") + field(t("平均", "Average"), "avg") + field(t("峰值", "Peak"), "max") +
     "</dl>" + surface + "</article>";
 }

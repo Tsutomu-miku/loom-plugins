@@ -1,3 +1,4 @@
+import {confirmDestructive} from "./generated-styles.js";
 const labels = {
   wiki: ["个人 Wiki", "Personal Wiki"], history: ["变更历史", "Change history"], organize: ["整理 Wiki", "Organize Wiki"],
   core: ["核心档案", "Core pages"], newPage: ["新建 Wiki 页", "New Wiki page"], tag: ["标签", "Tag"],
@@ -184,7 +185,7 @@ export function createWikiView(sdk, api, rerender, showTab) {
         </select></label>${field("model", preferences.model, preferences.engine ? 'maxlength="160"' : 'maxlength="160" disabled')}</div>
         <button class="lm-btn">${html(t("save"))}</button></form>
       ${schedule.available ? `<form data-schedule><h3>${html(t("schedule"))}</h3>
-        <label class="lm-actions"><input name="enabled" type="checkbox" ${schedule.enabled ? "checked" : ""}>${html(t("enable"))}</label>
+        <label class="lm-actions"><input name="enabled" type="checkbox" class="lm-toggle" role="switch" ${schedule.enabled ? "checked" : ""}>${html(t("enable"))}</label>
         <div class="lm-wiki-fields">${field("time", schedule.time, 'type="time" required')}${field("timezone", schedule.timezone, 'required maxlength="80"')}</div>
         <button class="lm-btn">${html(t("save"))}</button></form>` : ""}
       </section><section class="lm-card"><h2>${html(t("runs"))}</h2>
@@ -216,13 +217,13 @@ export function createWikiView(sdk, api, rerender, showTab) {
     on("[data-page-history]", () => { historyPath = active.path; showTab("history"); });
     on("[data-all-revisions]", () => { historyPath = ""; perform(() => loadHistory()); });
     on("[data-more-revisions]", () => perform(() => loadHistory(historyPage.nextBefore)));
-    on("[data-rollback]", element => {
-      if (!window.confirm(t("rollbackConfirm"))) return;
+    on("[data-rollback]", async element => {
+      if (!await confirmDestructive(root,{title:t("rollback"),subject:element.dataset.rollback,details:t("rollbackConfirm"),cancel:t("cancel"),signal:sdk.signal})) return;
       perform(async () => { await api("revisions/" + element.dataset.rollback + "/rollback", "POST", {}); await loadHistory(); message = "rolledBack"; });
     });
     for (const [name, action, result] of [["data-archive", "archive", "archived"], ["data-restore", "restore", "restored"]]) {
-      on("[" + name + "]", () => {
-        if (action === "archive" && !window.confirm(t("confirmArchive"))) return;
+      on("[" + name + "]", async () => {
+        if (action === "archive" && !await confirmDestructive(root,{title:t("archive"),subject:active.path,details:t("confirmArchive"),cancel:t("cancel"),signal:sdk.signal})) return;
         perform(async () => {
           const next = await api("pages/reorganize", "POST", { action, from: active.path });
           active = next; selected = next.path;

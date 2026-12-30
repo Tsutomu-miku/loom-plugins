@@ -1,4 +1,5 @@
-import { readEvents,setupMenu,encodeFile } from "./live.js";
+import {setupMenu} from "./generated-styles.js";
+import { readEvents,encodeFile } from "./live.js";
 import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { markdown } from "./markdown.js";
 import { approvalText } from "./approval-text.js";

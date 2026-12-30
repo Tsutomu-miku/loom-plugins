@@ -45,7 +45,7 @@ export function mount(container,sdk){
       ${feedback?`<p class="lm-banner ${feedback==="saved"?"is-ok":"is-error"}" role="status">${t(feedback)}</p>`:""}
       ${settings?`<form>
         <section class="lm-card ho-intro"><div class="ho-heading"><label class="ho-toggle">
-          <input name="shellEnabled" type="checkbox" ${settings.shellEnabled?"checked":""}> ${t("enabled")}</label>
+          <input name="shellEnabled" type="checkbox" class="lm-toggle" role="switch" ${settings.shellEnabled?"checked":""}> ${t("enabled")}</label>
           ${badge(current,current==="ready"?"is-ok":current==="error"?"is-danger":"")}
         </div>${home.length?`<p class="ho-status">${home.map(html).join(" · ")}</p>`:""}
           <div class="lm-actions"><button type="button" class="lm-btn" data-test ${busy?"disabled":""}>${t("test")}</button></div>

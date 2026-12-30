@@ -1,3 +1,4 @@
+import { emptyState } from "./generated-styles.js";
 import { usePluginStyles } from "./generated-styles.js";
 import { canvas, miniFlow, replaySteps } from "./canvas.js";
 import { editInspector, parseOperand, runInspector } from "./inspector.js";
@@ -51,7 +52,7 @@ export function mount(container, sdk) {
         ui.button("schedule", attributes("schedule")) + ui.button("delete", attributes("delete"), "lm-btn-ghost") + "</footer></article>";
     }).join("");
     return header + errorMarkup() + (list ? '<div class="wf-list">' + list + "</div>" :
-      '<p class="lm-empty">' + ui.t(workflows ? "empty" : "loading") + "</p>");
+      emptyState(escape(ui.t(workflows?"empty":"loading")),workflows?ui.button("add",attributes("add"),"lm-btn-primary"):""));
   }
   const errorMarkup = () => error ? '<p class="lm-banner is-error" role="alert">' + escape(error) + "</p>" : "";
   function toolbar() {
@@ -62,7 +63,7 @@ export function mount(container, sdk) {
     return '<div class="wf-toolbar-top">' + ui.button("back", attributes("back"), "lm-btn-ghost wf-back") +
       '<div class="wf-studio-title"><h1 class="lm-title">' + escape(workspace.draft.name || ui.t("untitled")) + '</h1>' +
       (changed ? ui.badge("unsaved") : "") +
-      '<label class="lm-check"><input type="checkbox" data-enabled' + (workspace.draft.enabled ? " checked" : "") + disabled(!editing) +
+      '<label class="lm-check"><input type="checkbox" role="switch" class="lm-toggle" data-enabled' + (workspace.draft.enabled ? " checked" : "") + disabled(!editing) +
       "><span>" + ui.t("enabled") + "</span></label></div></div>" +
       '<div class="wf-toolbar-bottom"><div class="lm-segmented" role="group" aria-label="' + ui.t("title") + '">' +
       ui.button("canvas", attributes("edit") + ' aria-pressed="' + editing + '"') +
@@ -221,6 +222,14 @@ export function mount(container, sdk) {
     });
     container.append(element);
     modal = element;
+    if(title==="delete"){
+      const submit=element.querySelector('button[type="submit"]');
+      submit.classList.replace("lm-btn-primary","lm-btn-destructive");
+      const cancel=document.createElement("button");
+      cancel.type="button";cancel.autofocus=true;cancel.className="lm-btn";
+      cancel.textContent=sdk.locale==="en"?"Cancel":"取消";cancel.onclick=()=>element.close();
+      submit.before(cancel);
+    }
     element.showModal();
     return element;
   }

@@ -229,7 +229,7 @@ export function mountPage(root, ctx) {
   let busy;
   let statusFilter = "all";
   let source = "all";
-  let search = "";
+  let search = new URLSearchParams(globalThis.location?.search).get("container")??"";
   let dialogView;
   let releaseDialog;
   let tab = "containers";
@@ -252,6 +252,8 @@ export function mountPage(root, ctx) {
   ) => {
     const item = node("button", t(label), primary ? "lm-btn lm-btn-primary" : "lm-btn lm-btn-sm");
     item.type = "button";
+    if(label==="cancel")item.autofocus=true;
+    if(label==="confirm")item.className="lm-btn lm-btn-destructive";
     item.disabled = disabled;
     if (title) item.title = title;
     if (glyph) item.prepend(icon(glyph));

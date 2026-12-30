@@ -1,4 +1,4 @@
-import { usePluginStyles } from "./generated-styles.js";
+import { usePluginStyles, confirmDestructive, emptyState, pageHeader } from "./generated-styles.js";
 const copy = {
   resend: ["仅补发失败通知", "Resend failed delivery only"], resent: ["已补发", "Resent"],
   resend_unavailable: ["未能补发，请检查投递记录和渠道状态。", "Unable to resend. Check delivery records and channels."],
@@ -101,13 +101,11 @@ export function mount(container, sdk) {
   function render() {
     if (sdk.signal.aborted || dialog?.open) return;
     const open = new Set([...root.querySelectorAll("details[open]")].map(node => node.closest("[data-job]").dataset.job));
-    root.innerHTML = `<header class="lm-page-head"><h1 class="lm-title">${label("title")}</h1><div class="lm-actions">
-      <button class="lm-btn" data-command="reload">${label("reload")}</button>
-      <button class="lm-btn lm-btn-primary" data-command="add">${label("add")}</button>
-      </div></header>
+    const add='<button class="lm-btn lm-btn-primary" data-command="add">'+label("add")+'</button>';
+    root.innerHTML = pageHeader(label("title"),'<button class="lm-btn" data-command="reload">'+label("reload")+'</button>'+add)+`
       ${error ? `<p class="lm-banner is-error" role="alert">${label(error)}</p>` : ""}
       ${jobs?.length ? `<div class="lm-grid-auto scheduler-jobs">${jobs.map(jobRow).join("")}</div>` :
-        `<p class="lm-empty">${label(jobs ? "empty" : "load")}</p>`}`;
+        emptyState(label(jobs ? "empty" : "load"),jobs?add:"")}`;
     for (const element of root.querySelectorAll("details")) element.open = open.has(element.closest("[data-job]").dataset.job);
   }
   async function refresh() {
@@ -140,7 +138,7 @@ export function mount(container, sdk) {
         <div class="lm-actions"><button class="lm-btn lm-btn-sm" type="button" data-preview>${label("preview")}</button><output aria-live="polite"></output></div>
         <label class="lm-field"><span class="lm-label">${label("input")}</span><textarea class="lm-textarea" name="input" rows="5" required>${escape(JSON.stringify(job?.input ?? {}, null, 2))}</textarea></label>
         <ul class="lm-help" data-parameters hidden></ul><div><button class="lm-btn lm-btn-sm" type="button" data-template hidden>${label("template")}</button></div>
-        <label class="lm-check"><input type="checkbox" name="enabled"${job?.enabled === false ? "" : " checked"}>${label("enabled")}</label>
+        <label class="lm-check"><input type="checkbox" class="lm-toggle" role="switch" name="enabled"${job?.enabled === false ? "" : " checked"}>${label("enabled")}</label>
         <p class="lm-banner is-error" role="alert" hidden></p>
       </div><div class="lm-dialog-foot"><button class="lm-btn" type="button" data-cancel>${label("cancel")}</button><button class="lm-btn lm-btn-primary" type="submit">${label("save")}</button></div>
     </form>`;
@@ -225,7 +223,13 @@ export function mount(container, sdk) {
     if (!button || pending) return;
     const action = button.dataset.command;
     const job = jobs?.find(row => row.id === button.closest("[data-job]")?.dataset.job);
-    if (action === "remove" && !window.confirm(t("deletePrompt"))) return;
+    if(action==="remove"){
+      if(!job)return;
+      pending=true;
+      const confirmed=await confirmDestructive(root,{title:t("remove"),subject:job.name,details:t("deletePrompt"),cancel:t("cancel"),signal:sdk.signal});
+      pending=false;
+      if(!confirmed||!button.isConnected)return;
+    }
     pending = true;
     button.disabled = true;
     error = "";
