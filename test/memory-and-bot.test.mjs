@@ -719,3 +719,71 @@ test("web shell requires the initiating admin, session and exact one-time previe
   }
   assert.deepEqual(decisions, ["ordinary", true, false, false]);
 });
+
+test("codexFullAccess runs danger-full-access without command approvals only for paired Weixin and admin web shell", async t => {
+  const f = await fixture(t);
+  f.ctx.config = { weixinCodexShell: true, codexFullAccess: true, shellContext: "Use SSH host my-store." };
+  const owner = { channelId: "weixin:one", platform: "weixin", senderId: "owner",
+    conversationId: "owner", isDefaultConversation: true };
+  f.services.set("weixin-approvals", { canAuthorize: p => p.isDefaultConversation &&
+    p.conversationId === "owner" && p.senderId === "owner" && p.channelId === "weixin:one" });
+  const requests = [], replies = [];
+  f.ctx.channels.send = async (_, msg) => { replies.push(msg.text); return { ok: true }; };
+  const engine = { id: "codex", pluginId: "ai-engines", status: "ready" };
+  f.ctx.engines = { list: () => [engine], get: id => id === "codex" ? engine : undefined,
+    async run(_, req) {
+      requests.push(req);
+      return { ok: true, text: "done", nativeSessionId: "full-access-thread" };
+    } };
+  installBot(f.ctx);
+  await f.call("PUT/settings", { enabledChannels: [owner.channelId], allowedSenders: ["owner", "other"] });
+  assert.equal((await f.call("GET/sessions")).body.defaults.codexFullAccess, true);
+
+  const handler = f.handlers.get("channel.message.received");
+  let number = 0;
+  const post = (text, extras = {}, source = "channels") => handler({ source,
+    payload: { ...owner, messageId: String(++number), text, ...extras } });
+  const waitFor = async check => {
+    for (let i = 0; i < 100 && !check(); i++) await pause(5);
+    assert.ok(check());
+  };
+
+  post("spoof", {}, "workflows");
+  post("check 115");
+  await waitFor(() => replies.length === 1);
+  assert.equal(requests[0].sandbox, "danger-full-access");
+  assert.equal(requests[0].onCommandApproval, undefined);
+  assert.match(requests[0].prompt, /Full shell access is enabled/);
+  assert.match(requests[0].prompt, /Use SSH host my-store/);
+  assert.doesNotMatch(requests[0].prompt, /require_escalated/);
+
+  post("follow up");
+  await waitFor(() => replies.length === 2);
+  assert.equal(requests[1].nativeSessionId, "full-access-thread");
+  assert.equal(requests[1].sandbox, "danger-full-access");
+  assert.equal(requests[1].onCommandApproval, undefined);
+
+  post("other user", { senderId: "other", conversationId: "other", isDefaultConversation: false });
+  await waitFor(() => requests.length === 3);
+  assert.equal(requests[2].sandbox, "read-only");
+  assert.equal(requests[2].onCommandApproval, undefined);
+  assert.doesNotMatch(requests[2].prompt, /Full shell access/);
+
+  await f.action("send_message", { text: "workflow turn" });
+  assert.equal(requests[3].sandbox, "read-only");
+  assert.equal(requests[3].onCommandApproval, undefined);
+
+  const { id } = (await f.call("POST/sessions", {})).body;
+  const admin = { role: "human_admin", actor: "human:owner" };
+  const agent = { role: "agent", actor: admin.actor };
+  assert.equal((await f.routes.get("POST/sessions/:id/messages")({
+    actor: agent, params: { id }, body: { text: "shell", shell: true },
+  })).status, 403);
+  await f.routes.get("POST/sessions/:id/messages")({ actor: admin, params: { id }, body: { text: "plain" } });
+  assert.equal(requests[4].sandbox, "read-only");
+  assert.equal(requests[4].onCommandApproval, undefined);
+  await f.routes.get("POST/sessions/:id/messages")({ actor: admin, params: { id }, body: { text: "direct", shell: true } });
+  assert.equal(requests[5].sandbox, "danger-full-access");
+  assert.equal(requests[5].onCommandApproval, undefined);
+  assert.match(requests[5].prompt, /Full shell access is enabled/);
+});

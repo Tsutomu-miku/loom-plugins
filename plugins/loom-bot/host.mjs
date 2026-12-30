@@ -220,7 +220,7 @@ export function installBot(ctx) {
     const config = settings();
     const { sessions, nextSessionOffset } = chat().list(index(offset, 0));
     return { sessions: sessions.map(session => publicSession(session, config)), nextSessionOffset,
-      defaults: { engine: config.engine, model: config.model } };
+      defaults: { engine: config.engine, model: config.model, codexFullAccess: ctx.config?.codexFullAccess === true } };
   }
   function approvalSnapshot(messages) {
     const runIds = [...new Set(messages.flatMap(message => pendingApprovals(message.tools).map(tool => tool.runId)))];
@@ -368,7 +368,7 @@ export function installBot(ctx) {
     }
   }
 
-  async function promptFor(session, user, config, bridge, nativeShell) {
+  async function promptFor(session, user, config, bridge, nativeShell, fullAccess = false) {
     let index = "";
     if (bridge && !session.native_id) {
       try {
@@ -382,7 +382,9 @@ export function installBot(ctx) {
       config.soul || defaultSoul(session.locale ?? config.locale),
       ...(nativeShell ? [
         "You have a native Codex shell in this conversation. Use it directly for diagnostics and operations. Use Loom MCP for scheduled jobs, notifications and other useful actions. Host Ops runs in a separate container.",
-        "Start with local read-only checks. For SSH, network or writes request require_escalated with one clear command or related script. Loom asks the owner in this chat. Respect denials. Never print credentials, private keys or tokens. Verify changes.",
+        fullAccess
+          ? "Full shell access is enabled for the owner in this conversation. Run local commands, SSH, network checks and file edits directly without requesting command escalation. Never print credentials, private keys or tokens. Back up before destructive changes and verify results."
+          : "Start with local read-only checks. For SSH, network or writes request require_escalated with one clear command or related script. Loom asks the owner in this chat. Respect denials. Never print credentials, private keys or tokens. Verify changes.",
         ctx.config?.shellContext || "",
       ] : []),
       "Use <available-actions> to find Loom MCP actions. For a read action with no required inputs or with known required inputs, use invoke_action directly. Group several reads in one batch_invoke. Use describe_actions for unfamiliar or complex arguments and catalog_list with compact:true and a keyword for actions missing from the index. Entries marked (describe) require a contract check.",
@@ -495,13 +497,14 @@ export function installBot(ctx) {
             const webTurn = localCodex && session.source === "web" && webActor;
             const nativeShell = webTurn || (localCodex && session.source === "channel" &&
               session.sender_id === inbound?.senderId && paired?.());
-            const context = await promptFor(session, user, config, bridge, nativeShell);
+            const fullAccess = nativeShell && ctx.config?.codexFullAccess === true;
+            const context = await promptFor(session, user, config, bridge, nativeShell, fullAccess);
             memoryHash = context.hash;
             outcome = await ctx.engines.run(registered.id, {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
               prompt: context.prompt, model: model || undefined, mcpBridge: bridge,
-              sandbox: "read-only", signal,
-              ...(nativeShell && { onCommandApproval: (request, active) => {
+              sandbox: fullAccess ? "danger-full-access" : "read-only", signal,
+              ...(nativeShell && !fullAccess && { onCommandApproval: (request, active) => {
                 const lifetime = AbortSignal.any([signal, active]);
                 return webTurn ? web.ask(id, webActor, request, lifetime, activity)
                   : shell.ask(inbound, request, lifetime, activity, paired);
