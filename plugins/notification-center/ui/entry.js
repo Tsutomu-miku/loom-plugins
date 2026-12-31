@@ -1,3 +1,4 @@
+import {patch} from "./generated-patch.js";
 import {emptyState} from "./generated-styles.js";
 import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { mountWebhooks } from "./webhooks.js";
@@ -119,7 +120,7 @@ export function mountBell(container,sdk) {
     renderCount();
     panel.hidden=!expanded;
     if (!expanded) return;
-    panel.innerHTML=`<div class="lm-card-head"><h2>${escape(t("bell"))}</h2>
+    patch(panel,`<div class="lm-card-head"><h2>${escape(t("bell"))}</h2>
       ${data?badge(t("action")+" · "+(data.needsAction??0),data.critical?"is-danger":data.needsAction?"is-warn":""):""}
       ${data?.count?button(t("readAll"),"data-read-all","lm-btn-ghost lm-btn-sm"):""}</div>
       ${data?.items?.map(item=>`<article class="lm-row"><div class="lm-row-main">
@@ -127,7 +128,7 @@ export function mountBell(container,sdk) {
       <div class="lm-help">${escape(t(item.category))} · ${escape(stamp(sdk,item.createdAt))}</div></div>
       ${button(t("read"),`data-read="${escape(item.id)}"`,"lm-btn-ghost lm-btn-sm")}</article>`).join("")
       ||`<p class="lm-empty">${escape(t(failed?"failure":data?"noUnread":"load"))}</p>`}
-      <div class="nc-bell-footer">${button(t("allNotices"),"data-all","lm-btn-ghost lm-btn-sm")}</div>`;
+      <div class="nc-bell-footer">${button(t("allNotices"),"data-all","lm-btn-ghost lm-btn-sm")}</div>`);
   }
   async function refresh() {
     if (busy || sdk.signal.aborted) return;
@@ -201,8 +202,14 @@ export function mountPage(container,sdk) {
   const options=(values,value,empty="")=>values.map(key=>`<option value="${escape(key)}" ${key===value?"selected":""}>${escape(t(key==="*"?"all":key||empty))}</option>`).join("");
   const select=(key,name,values,value,empty)=>`<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>
     <select class="lm-select" name="${name}" aria-label="${escape(t(key))}">${options(values,value,empty)}</select></label>`;
-  const check=(key,value,attrs="")=>`<label class="${attrs.includes("data-channel")?"lm-check":"lm-switch"}"><input type="checkbox" ${attrs.includes("data-channel")?"":'role="switch" class="lm-toggle"'} ${attrs} ${value?"checked":""}>${escape(t(key))}</label>`;
+  const check=(key,value,attrs="")=>`<label class="${attrs.includes("data-channel")?"lm-check":"lm-switch lm-setting-row"}"><input type="checkbox" ${attrs.includes("data-channel")?"":'role="switch" class="lm-toggle"'} ${attrs} ${value?"checked":""}>${escape(t(key))}</label>`;
 
+  let selected, detail=false;
+  function preview(item) {
+    return `<button type="button" class="nc-preview" data-pick="${escape(item.id)}" aria-pressed="${selected===item.id}">
+      <span><i data-unread="${item.status==="unread"}"></i>${escape(item.source||t(item.category))}<time>${escape(stamp(sdk,item.createdAt))}</time></span>
+      <strong>${escape(item.title)}</strong><small>${escape(item.body||t(item.level))}</small></button>`;
+  }
   function itemRow(item) {
     const canInvestigate = (item.context || item.level === "warn" || item.level === "error") &&
       document.querySelector('.nav-row[href="/p/loom-bot"]');
@@ -230,7 +237,11 @@ export function mountPage(container,sdk) {
       </div></article>`;
   }
   function inboxMarkup() {
-    return `<section class="lm-card"><div class="nc-filters">
+    const items=inbox?.groups.flatMap(g=>g.items)??[];
+    const item=items.find(i=>i.id===selected)??items.find(i=>i.triage!=="noise")??items[0];
+    if(item?.id!==selected)detail=false;
+    selected=item?.id;
+    return `<section class="nc-inbox"><div class="nc-filters">
       <div class="lm-segmented" role="group" aria-label="${escape(t("inbox"))}">
        ${["unread","all","archived"].map(view=>button(t(view)+(view==="unread"?` (${inbox?.unread??0})`:""),
         `data-state="${view}" aria-pressed="${view===state}"`,"nc-filter-segment")).join("")}
@@ -238,22 +249,22 @@ export function mountPage(container,sdk) {
       ${select("category","category",["",...(inbox?.categories??[])],category,"all")}
       ${select("level","level",["",...levels],level,"all")}
       </div>
-      ${inbox?.groups.length?["action","fyi","noise"].map(triageMarkup).join(""):
+      <div class="nc-split ${detail?"is-detail":""}"><div class="lm-card nc-feed">${inbox?.groups.length?["action","fyi","noise"].map(triageMarkup).join(""):
         emptyState({title:t(loading?"load":"empty"),action:button(t("all"),'data-state="all"',"lm-btn-sm")})}
       <div class="lm-actions">
       ${offsets.length>1?button(t("previousPage"),"data-page-back","lm-btn-sm"):""}
       ${inbox?.nextOffset!=null?button(t("nextPage"),"data-page-next","lm-btn-sm"):""}
-      </div></section>`;
+      </div></div><div class="lm-card nc-detail" data-key="${escape(item?.id??"empty")}">${item?button(sdk.locale==="en"?"Back":"返回列表","data-back","lm-btn-ghost")+itemRow(item):""}</div></div></section>`;
   }
   function triageMarkup(triage) {
     const groups=inbox.groups.filter(group=>(group.newest.triage??"fyi")===triage);
     if(triage==="noise"&&!groups.length)return "";
     const total=groups.reduce((sum,group)=>sum+group.items.length,0);
-    const rows=groups.map(group=>group.items.length===1?itemRow(group.newest):
+    const rows=groups.map(group=>group.items.length===1?preview(group.newest):
         `<details class="nc-group" data-group="${escape(group.id)}" ${expanded.has(group.id)?"open":""}>
          <summary><strong>${escape(group.newest.title)}</strong>${badge("×"+group.items.length,"is-info")}
          <span class="lm-help">${escape(t(group.newest.category))} · ${escape(stamp(sdk,group.newest.createdAt))}</span></summary>
-         <div>${group.items.map(itemRow).join("")}</div></details>`).join("");
+         <div>${group.items.map(preview).join("")}</div></details>`).join("");
     if(triage==="noise")return `<details class="nc-triage nc-triage-noise" data-muted ${showMuted?"open":""}>
       <summary class="nc-triage-heading"><strong>${escape(t("noise"))}</strong>${badge(t("folded")+" "+total)}</summary>
       <div>${rows}</div></details>`;
@@ -337,13 +348,13 @@ export function mountPage(container,sdk) {
     renderedTab=tab;
     disposeHooks?.();
     disposeHooks=undefined;
-    root.innerHTML=`<header class="lm-page-head"><h1 class="lm-title">${escape(t("title"))}</h1>
+    patch(root,`<header class="lm-page-head"><h1 class="lm-title">${escape(t("title"))}</h1>
       ${tab==="inbox"?`<div class="lm-actions">${button(t("readAll"),`data-read-all ${inbox?.unread?"":"disabled"}`)}
         ${button(t("test"),"data-test","lm-btn-primary")}</div>`:""}</header>
       <nav class="lm-tabs nc-tabs" aria-label="${escape(t("title"))}">${["inbox","rules","hooks"].map(key=>
         `<button type="button" class="lm-tab" data-tab="${key}" aria-pressed="${key===tab}">${escape(key==="hooks"?(sdk.locale==="en"?"Inbound webhooks":"外部入站"):t(key))}</button>`).join("")}</nav>
       ${error?`<p role="alert" class="lm-banner is-error">${escape(t(error))} ${button(t("retry"),"data-retry","lm-btn-sm")}</p>`:""}
-      <div class="nc-view">${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}</div>`;
+      <div class="nc-view">${tab==="inbox"?inboxMarkup():tab==="rules"?prefsMarkup():"<div data-hooks></div>"}</div>`);
     keepTabPanel(previousView,root.querySelector(".nc-view"),enter);
     if(tab==="hooks")disposeHooks=mountWebhooks(root.querySelector("[data-hooks]"),sdk,signalChanged);
     const muted=root.querySelector("[data-muted]");
@@ -382,7 +393,7 @@ export function mountPage(container,sdk) {
         if(unchanged&&!force&&!error)return;
       }
       error="";
-      if(force || (!root.contains(document.activeElement)&&!root.querySelector("details[open]")))render();
+      if(force || tab==="inbox" || (!root.contains(document.activeElement)&&!root.querySelector("details[open]")))render();
     } catch {if(current===requestVersion&&!sdk.signal.aborted){ error="failure";render(); }}
     finally {if(current===requestVersion)loading=false;}
   }
@@ -415,6 +426,16 @@ export function mountPage(container,sdk) {
     const node=event.target.closest("button");
     if(!node||node.type==="submit")return;
     const action=node.dataset;
+    if(action.pick || "back" in action){
+      detail=!!action.pick;
+      selected=action.pick||selected;
+      render();
+      const current=[...root.querySelectorAll("[data-pick]")].find(el=>el.dataset.pick===selected);
+      const back=root.querySelector("[data-back]");
+      if(detail&&back?.offsetWidth) {back.focus();back.scrollIntoView({block:"center"});}
+      else current?.focus({preventScroll:true});
+      return;
+    }
     if(action.tab){
       if(tab===action.tab)return;
       requestVersion++;loading=false;tab=action.tab;error="";render();void refresh({force:true});

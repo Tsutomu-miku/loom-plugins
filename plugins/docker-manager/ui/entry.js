@@ -707,7 +707,7 @@ export function mountPage(root, ctx) {
     select.value = value;
     select.onchange = () => {
       onChange(select.value);
-      render();
+      updateGroups(page.querySelector("#dm-panel"));
     };
     return select;
   }
@@ -726,7 +726,8 @@ export function mountPage(root, ctx) {
     box.onchange = () => {
       if (box.checked) chosen.add(row.targetKey);
       else chosen.delete(row.targetKey);
-      render();
+      const batch=page.querySelector("[data-batch]");
+      if(batch){const count=availableRows().length;batch.disabled=!count||Boolean(busy);batch.textContent=t("batch")+" ("+count+")";}
     };
     const pickLabel = node("label", undefined, "lm-check");
     pickLabel.append(box);
@@ -867,13 +868,13 @@ export function mountPage(root, ctx) {
     const cursor = activeSearch ? document.activeElement.selectionStart : null;
     const head = node("header", undefined, "lm-page-head");
     const toolbar = node("div", undefined, "dm-nav-row");
-    const navigation = node("div", undefined, "lm-tabs dm-tabs");
+    const navigation = node("div", undefined, "lm-segmented dm-tabs");
     navigation.setAttribute("role", "tablist");
     navigation.setAttribute("aria-label", t("title"));
     const keys = Object.keys(tabs);
     for (const [key, glyph] of Object.entries(tabs)) {
       const option = button(key, () => switchTab(key, true), { glyph });
-      option.className="lm-tab";option.id = "dm-tab-" + key;
+      option.className="dm-tab";option.id = "dm-tab-" + key;
       option.tabIndex = key === tab ? 0 : -1;
       option.setAttribute("role", "tab");
       option.setAttribute("aria-selected", String(key === tab));
@@ -889,9 +890,10 @@ export function mountPage(root, ctx) {
     }
     const controls = node("div", undefined, "lm-actions dm-tools");
     const bulk = availableRows();
-    const batch = button("batch", () => confirmChange("apply_update", bulk), {
+    const batch = button("batch", () => confirmChange("apply_update", availableRows()), {
       disabled: !bulk.length || Boolean(busy),
     });
+    batch.dataset.batch="";
     batch.textContent += " (" + bulk.length + ")";
     controls.append(
       button("connection", openConnection, { disabled: Boolean(busy), glyph: "settings" }),
@@ -911,8 +913,14 @@ export function mountPage(root, ctx) {
     replacement.setAttribute("role", "tabpanel");
     replacement.setAttribute("aria-labelledby", "dm-tab-" + tab);
     const focusTab = page.contains(document.activeElement) && document.activeElement.getAttribute("role") === "tab";
-    page.replaceChildren(head, metrics({ t, node, rows, images: assets.get("images"), prefs,
-      actionable: row => checked(row)?.status === "update_available", protectedTarget }), toolbar, replacement);
+    const strip=metrics({ t, node, rows, images: assets.get("images"), prefs,
+      actionable: row => checked(row)?.status === "update_available", protectedTarget });
+    if(previousPanel){
+      page.querySelector("header.lm-page-head").replaceWith(head);
+      page.querySelector(".dm-kpis").replaceWith(strip);
+      page.querySelector(".dm-nav-row").replaceWith(toolbar);
+      previousPanel.replaceWith(replacement);
+    }else page.append(head,strip,toolbar,replacement);
     const panel = keepTabPanel(previousPanel, replacement, enter);
     if (focusTab) page.querySelector("#dm-tab-" + tab)?.focus({ preventScroll: true });
     if (tab !== "containers") {
@@ -929,7 +937,7 @@ export function mountPage(root, ctx) {
     input.value = search;
     input.oninput = () => {
       search = input.value;
-      render();
+      updateGroups(panel);
     };
     filters.append(
       input,
@@ -964,6 +972,10 @@ export function mountPage(root, ctx) {
         /* search control */
       }
     }
+    updateGroups(panel);
+  }
+  function updateGroups(panel){
+    for(const item of panel.querySelectorAll(".dm-group,.lm-empty-state"))item.remove();
     const visible = rows
       .filter(matches)
       .sort(
