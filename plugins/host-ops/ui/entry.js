@@ -1,3 +1,4 @@
+import { patch } from "./generated-patch.js";
 import { usePluginStyles, pageHead } from "./generated-styles.js";
 const labels={
   title:["主机运维","Host operations"], enabled:["启用主机 Shell","Enable host shell"],
@@ -41,10 +42,10 @@ export function mount(container,sdk){
     if(root.querySelector("details"))advancedOpen ||= root.querySelector("details").open;
     const current=status?.state??(settings?.shellEnabled?"idle":"disabled");
     const home=[status?.hostname,status?.system].filter(Boolean);
-    root.innerHTML=`${pageHead({title:t("title"),embedded:sdk.embedded})}
+    patch(root,`${pageHead({title:t("title"),embedded:sdk.embedded})}
       ${feedback?`<p class="lm-banner ${feedback==="saved"?"is-ok":"is-error"}" role="status">${t(feedback)}</p>`:""}
       ${settings?`<form>
-        <section class="lm-card ho-intro"><div class="ho-heading"><label class="lm-switch ho-toggle">
+        <section class="lm-card ho-intro"><div class="ho-heading lm-setting-row"><label class="lm-switch ho-toggle">
           <input name="shellEnabled" type="checkbox" class="lm-toggle" role="switch" ${settings.shellEnabled?"checked":""}> ${t("enabled")}</label>
           ${badge(current,current==="ready"?"is-ok":current==="error"?"is-danger":"")}
         </div>${home.length?`<p class="ho-status">${home.map(html).join(" · ")}</p>`:""}
@@ -54,7 +55,7 @@ export function mount(container,sdk){
           <button type="button" class="lm-btn lm-btn-sm" data-add>${t("add")}</button></div>
           ${settings.directories.length?settings.directories.map((row,index)=>{
             const checked=status?.directories?.find(item=>item.path===row.path);
-            return `<div class="ho-dir" data-index="${index}">
+            return `<div class="ho-dir lm-setting-row" data-index="${index}">
               ${field("label",row.label,'maxlength="80"')}${field("path",row.path,"required")}
               <button type="button" class="lm-btn lm-btn-sm" data-remove>${t("remove")}</button>
               ${checked?`<div class="ho-dir-status">${badge(checked.ready?"readable":"unreadable",checked.ready?"is-ok":"is-danger")}</div>`:""}
@@ -81,7 +82,7 @@ export function mount(container,sdk){
         </details>
         <div class="lm-actions ho-save"><button class="lm-btn lm-btn-primary" type="submit" ${busy?"disabled":""}>${t("save")}</button>
           ${busy?`<span role="status" class="lm-help">${t("loading")}</span>`:""}</div>
-      </form>`:`<p role="status" class="lm-help">${t(busy?"loading":"failure")}</p>`}`;
+      </form>`:`<p role="status" class="lm-help">${t(busy?"loading":"failure")}</p>`}`);
     const details=root.querySelector("details");
     if(details)details.ontoggle=()=>{advancedOpen=details.open;};
   }

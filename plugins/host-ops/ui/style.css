@@ -27,4 +27,13 @@
 .ho-intro .lm-actions { margin: 0; }
 .ho-advanced > summary { cursor: pointer; font-weight: 600; }
 .ho-actions p { margin-top: 4px; }
+
+.ho-page form{gap:20px}
+.ho-page .ho-intro {padding:22px;background:linear-gradient(105deg,var(--brand-soft),transparent 64%),var(--bg-elevated)}
+.ho-page .ho-heading.lm-setting-row {padding:0}
+.ho-page .ho-dir.lm-setting-row {display:grid;gap:14px;padding:16px 4px;border:0}
+.ho-page .ho-actions {gap:16px;line-height:1.65}
+.ho-advanced summary {cursor:pointer;font-weight:600}
+.ho-fields,.ho-excluded {margin-top:20px;gap:16px}
+.ho-toggle {font-size:var(--text-reading)}
 }

@@ -55,4 +55,13 @@
 .con-query-metadata dd { margin: 0; overflow-wrap: anywhere; }
 .con-parameters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
 .con-parameters code { padding: 1px 4px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); }
+
+.con-connections {gap:18px}
+.con-connections .con-card {padding:20px;gap:15px;border:0;border-radius:var(--radius-dialog)}
+.con-symbol {display:grid;place-items:center;color:var(--brand-fg);background:var(--brand-soft);font-size:var(--text-reading);font-weight:650;border-radius:var(--radius-card);width:36px;height:36px;flex:none}
+.con-card:nth-child(even) .con-symbol {background:var(--status-info-bg);color:var(--status-info-fg)}
+.con-card .con-status {padding:0;justify-content:start;gap:10px}
+.con-card-actions {border-top:1px solid var(--hairline);padding-top:15px;gap:8px}
+.lm-dialog .lm-field {gap:7px;margin-block:8px}
+.con-tags .lm-badge {border:none}
 }

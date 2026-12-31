@@ -196,6 +196,19 @@ async run(req){
     await api("scheduler/jobs/" + job.id + "/run", {});
     await page.goto(origin + "/p/scheduler");
     await page.locator('[data-command="resend"]').first().waitFor();
+    // Toggling a job must not close its history or replace the focused card.
+    const card = page.locator(".scheduler-job").first();
+    await card.locator("summary").click();
+    const history = await card.locator("details[open]").elementHandle();
+    for (const enabled of [true, false]) {
+      const toggle = card.locator('[data-command="toggle"]');
+      await toggle.click();
+      await card.locator('[data-command="toggle"]:enabled').waitFor();
+      assert.equal((await api("scheduler/jobs")).jobs[0].enabled, enabled);
+      assert.equal(await toggle.isChecked(), enabled);
+      assert.ok(await history.evaluate(node => node.isConnected && node.open));
+    }
+    console.log("scheduler toggle and open history pass");
     const before = (await api("scheduler/jobs")).jobs[0].attempts[0];
 
     assert.equal(before.status, "succeeded");

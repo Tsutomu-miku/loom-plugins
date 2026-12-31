@@ -106,14 +106,13 @@ export function mountPage(container, ctx) {
           : `${data.summary.count} 笔订阅`,
       ),
     );
-    for (const total of data.summary.totals)
-      metrics.append(
-        element(
-          "span",
-          `${total.currency} ${format(total.monthly, locale)} / ${locale === "en" ? "mo" : "月"} · ${format(total.annual, locale)} / ${locale === "en" ? "yr" : "年"}`,
-          "mono",
-        ),
-      );
+    for (const period of ["monthly", "annual"]) {
+      const block = element("div", message(period === "monthly" ? "每月" : "每年"), "bill-metric");
+      for (const total of data.summary.totals)
+        block.append(element("strong", total.currency + " " + format(total[period], locale)));
+      if (!data.summary.totals.length) block.append(element("strong", "—"));
+      metrics.append(block);
+    }
     metrics.append(
       element(
         "span",
@@ -127,7 +126,18 @@ export function mountPage(container, ctx) {
       ),
     );
     list.replaceChildren();
-    for (const item of data.items) {
+    const today = Date.parse(new Date().toISOString().slice(0,10));
+    const upcoming = new Set(data.summary.upcoming.map(item => item.id));
+    let group;
+    for (const item of [...data.items].sort((a,b) => a.interval.localeCompare(b.interval) || a.next_charge.localeCompare(b.next_charge))) {
+      if (group !== item.interval) {
+        group = item.interval;
+        const heading = element("tr", "", "bill-group");
+        const cell = element("th", message(group === "monthly" ? "每月" : "每年"));
+        cell.colSpan = 5;
+        heading.append(cell);
+        list.append(heading);
+      }
       const row = element("tr");
       const remove = element("button", message("删除"), "lm-btn lm-btn-sm lm-btn-danger");
       remove.type = "button";
@@ -146,6 +156,9 @@ export function mountPage(container, ctx) {
         element("td", item.next_charge, "mono"),
         action,
       );
+      const days = (Date.parse(item.next_charge) - today) / 86400000;
+      if (Number.isInteger(days) && days >= 0)
+        row.cells[3].append(element("span", locale === "en" ? "In " + days + "d" : days + " 天后", "lm-badge" + (upcoming.has(item.id) ? " is-warn" : "")));
       list.append(row);
     }
     if (!data.items.length) {

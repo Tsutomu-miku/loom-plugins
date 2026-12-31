@@ -1,3 +1,4 @@
+import { patch } from "./generated-patch.js";
 import { usePluginStyles, confirmDestructive, emptyState, pageHeader } from "./generated-styles.js";
 const copy = {
   resend: ["仅补发失败通知", "Resend failed delivery only"], resent: ["已补发", "Resent"],
@@ -41,6 +42,18 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
 }[char]));
 const busy = new Set(["submitting", "pending_approval", "queued", "running"]);
 
+// Only describe common expressions exactly. Preserve all other schedules verbatim.
+export function describeSchedule(cron, locale) {
+  const parts = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-7])$/.exec(cron.trim());
+  if (!parts) return cron;
+  const en = locale === "en";
+  const day = parts[3];
+  const week = en ? ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"] : ["周日","周一","周二","周三","周四","周五","周六"];
+  const days = day === "*" ? (en ? "Daily" : "每天") :
+    day === "1-5" ? (en ? "Weekdays" : "工作日") : week[Number(day) % 7];
+  return days + " " + parts[2].padStart(2,"0") + ":" + parts[1].padStart(2,"0");
+}
+
 export function canAutoRefresh({ dialogOpen, hidden, pending, editingField }) {
   return !dialogOpen && !hidden && !pending && !editingField;
 }
@@ -75,21 +88,20 @@ export function mount(container, sdk) {
   function jobRow(job) {
     const locked = busy.has(job.attempts[0]?.status);
     return `<section class="lm-card scheduler-job" data-job="${job.id}">
-      <header class="lm-card-head"><h2>${escape(job.name)}</h2><span class="lm-badge ${job.enabled ? "is-ok" : ""}">${label(job.enabled ? "on" : "paused")}</span></header>
+      <header class="lm-card-head"><h2>${escape(job.name)}</h2><label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" data-command="toggle" aria-label="${label(job.enabled ? "pause" : "resume")} · ${escape(job.name)}" ${job.enabled ? "checked" : ""}></label></header>
       <div class="lm-actions"><span class="lm-tag">${escape(job.action)}</span><span class="lm-tag">${escape(job.nodeId)}</span><span class="lm-tag">${label(job.risk)}</span></div>
-      <div class="scheduler-times"><code>${escape(job.cron)}</code> · ${escape(job.timezone)}<br>
+      <div class="scheduler-times"><strong title="${escape(job.cron)}">${escape(describeSchedule(job.cron, sdk.locale))}</strong> · ${escape(job.timezone)}<br>
         ${label("next")} <time>${escape(format(job.nextAt, job.timezone))}</time>
         ${job.skippedAt ? `<br>${label("skipped")} <time>${escape(format(job.skippedAt, job.timezone))}</time>` : ""}</div>
       <div class="lm-actions">
         <button class="lm-btn lm-btn-primary" data-command="run" ${locked ? "disabled" : ""}>${label("run")}</button>
-        <button class="lm-btn" data-command="toggle">${label(job.enabled ? "pause" : "resume")}</button>
         <button class="lm-btn" data-command="edit" ${locked ? "disabled" : ""}>${label("edit")}</button>
         <button class="lm-btn lm-btn-danger" data-command="remove" ${locked ? "disabled" : ""}>${label("remove")}</button>
         ${job.attempts[0]?.status === "pending_approval" ?
           `<a class="lm-btn" href="/approvals">${label("approvalQueue")}</a><button class="lm-btn" data-command="cancelApproval">${label("cancelApproval")}</button>` : ""}
       </div>
       ${outcome(job.attempts[0])}
-      <details><summary>${label("history")}${job.attempts.length ? " · " + label(job.attempts[0].workflow?.status ?? job.attempts[0].status) : ""}</summary>
+      <details><summary>${label("history")}${job.attempts.length ? ' <span class="lm-badge">' + label(job.attempts[0].workflow?.status ?? job.attempts[0].status) + "</span>" : ""}</summary>
         ${job.attempts.map(attempt => `<div class="lm-row">
           <div class="lm-row-main"><time>${escape(format(attempt.scheduledAt ?? attempt.startedAt, job.timezone))}</time> · ${label(attempt.source)}${attempt === job.attempts[0] ? "" : outcome(attempt)}
            ${attempt.error ? `<p class="lm-help">${label(attempt.error)}</p>` : ""}</div>
@@ -102,10 +114,10 @@ export function mount(container, sdk) {
     if (sdk.signal.aborted || dialog?.open) return;
     const open = new Set([...root.querySelectorAll("details[open]")].map(node => node.closest("[data-job]").dataset.job));
     const add='<button class="lm-btn lm-btn-primary" data-command="add">'+label("add")+'</button>';
-    root.innerHTML = pageHeader(label("title"),'<button class="lm-btn" data-command="reload">'+label("reload")+'</button>'+add)+`
+    patch(root, pageHeader(label("title"),'<button class="lm-btn" data-command="reload">'+label("reload")+'</button>'+add)+`
       ${error ? `<p class="lm-banner is-error" role="alert">${label(error)}</p>` : ""}
       ${jobs?.length ? `<div class="lm-grid-auto scheduler-jobs">${jobs.map(jobRow).join("")}</div>` :
-        emptyState(label(jobs ? "empty" : "load"),jobs?add:"")}`;
+        emptyState(label(jobs ? "empty" : "load"),jobs?add:"")}`);
     for (const element of root.querySelectorAll("details")) element.open = open.has(element.closest("[data-job]").dataset.job);
   }
   async function refresh(background = false) {
@@ -240,7 +252,8 @@ export function mount(container, sdk) {
   }
   root.onclick = async event => {
     const button = event.target.closest("[data-command]");
-    if (!button || pending) return;
+    if (!button) return;
+    if (pending) { event.preventDefault(); return; }
     const action = button.dataset.command;
     const job = jobs?.find(row => row.id === button.closest("[data-job]")?.dataset.job);
     if(action==="remove"){
@@ -264,7 +277,7 @@ export function mount(container, sdk) {
         if (action === "cancelApproval") await api("jobs/" + job.id + "/cancel-approval", "POST");
         await refresh();
       }
-    } catch (err) { error = failure(err); render(); }
+    } catch (err) { if (action === "toggle") button.checked = job.enabled; error = failure(err); render(); }
     finally { pending = false; button.disabled = false; }
   };
   const unlisten = sdk.onLocaleChange(render);

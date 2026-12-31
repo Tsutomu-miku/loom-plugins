@@ -3,7 +3,7 @@ import test from "node:test";
 import { setImmediate as wait } from "node:timers/promises";
 import { createScheduler, apply } from "../src/scheduler/host.mjs";
 import { occurrences } from "../src/scheduler/cron.mjs";
-import { canAutoRefresh } from "../plugins/scheduler/ui/entry.js";
+import { canAutoRefresh, describeSchedule } from "../plugins/scheduler/ui/entry.js";
 
 const initial = Date.parse("2026-12-01T00:00:15Z");
 const runId = "run_01234567-0123-0123-0123-0123456789ab";
@@ -191,4 +191,11 @@ test("workflow launch and eventual outcome remain distinct and retries bind to t
   assert.deepEqual(await retry(launched.id), [launched.id, "notice"]);
   f.ctx.getService = () => undefined;
   assert.equal(read().workflow.status, "unconfirmed");
+});
+
+test("schedule labels keep wall time, both Sunday aliases and complex expressions", () => {
+  assert.equal(describeSchedule("5 8 * * *", "zh-CN"), "每天 08:05");
+  assert.equal(describeSchedule("0 9 * * 1-5", "en"), "Weekdays 09:00");
+  for (const day of [0, 7]) assert.equal(describeSchedule("0 0 * * " + day, "zh-CN"), "周日 00:00");
+  assert.equal(describeSchedule("*/15 * * * *", "zh-CN"), "*/15 * * * *");
 });

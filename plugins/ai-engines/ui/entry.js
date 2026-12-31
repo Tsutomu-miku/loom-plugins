@@ -1,3 +1,4 @@
+import { patch } from "./generated-patch.js";
 import {usePluginStyles, pageHead, confirmDialog, emptyState} from "./generated-styles.js";
 const escape = value => String(value ?? "").replace(/[&<>"']/g, char => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -18,7 +19,7 @@ export function mount(container, sdk) {
         tools = next;
         const panel = container.querySelector("[data-tools]");
         if (!panel || sdk.signal.aborted) return;
-        panel.innerHTML = toolchain();
+        patch(panel, toolchain());
         bindTools();
       }
     } catch { /* Retry when the page is next refreshed. */ }
@@ -57,9 +58,10 @@ export function mount(container, sdk) {
       (toolBusy ? '<p class="lm-banner is-info" role="status">' + words("正在处理工具版本…", "Processing tool versions…") + '</p>' : "") +
       (toolMessage ? '<p class="lm-banner is-' + (toolError ? "error" : "info") + '" role="status">' + escape(toolMessage) +
         (pendingApproval ? ' <a href="/approvals">' + words("打开审批队列", "Open approvals") + '</a>' : "") + '</p>' : "") +
-      '<div class="lm-list">' + tools.map(row => '<div class="lm-row"><div class="lm-row-main"><strong>' +
+      '<div class="lm-list">' + tools.map(row => '<div class="lm-row lm-setting-row"><div class="lm-row-main"><strong>' +
         escape(row.name) + '</strong><p class="lm-help">' + words("当前 ", "Installed ") +
-        escape(row.installed ?? "—") + ' · ' + words("上游 ", "Upstream ") + escape(row.latest ?? "—") +
+        escape(row.installed ?? "—") + ' · ' + words("最新 ", "Latest ") + escape(row.latest ?? "—") +
+        (row.canRollback ? ' <span class="lm-badge">' + words("可回滚", "Rollback available") + "</span>" : "") +
         (row.error ? ' · ' + words("检查失败", "Check failed") : "") + '</p>' +
         (row.command ? '<code title="' + escape(row.resolvedPath ?? row.command) + '">' + escape(row.command).replaceAll("/", "/<wbr>") + '</code>' : '') + '</div><div class="lm-actions">' +
         (row.updateAvailable ? '<button class="lm-btn lm-btn-sm lm-btn-primary" data-tool="' + escape(row.id) +
@@ -83,7 +85,7 @@ export function mount(container, sdk) {
   }
   function render() {
     if (sdk.signal.aborted) return;
-    container.innerHTML = '<section class="lm-page">' +
+    patch(container, '<section class="lm-page">' +
       pageHead({ title: words("AI 引擎", "AI Engines"), embedded: sdk.embedded,
         subtitle: words("从本机引擎读取模型和推理档位。", "Models and reasoning options from local engines."),
         actions: '<button class="lm-btn" data-refresh' + (loading ? " disabled" : "") + '>' + words("刷新模型目录", "Refresh model catalog") + '</button>' }) +
@@ -96,16 +98,16 @@ export function mount(container, sdk) {
       }) : "") + '<div class="lm-grid-2">' + engines.map(engine => {
         const status = engine.status === "ready" && !failure.has(engine.id);
         const version = tools.find(row => row.id === engine.id)?.installed ?? engine.version;
-        return '<section class="lm-card"><header class="lm-card-head"><h2>' + escape(engine.name) + '</h2><div class="lm-actions">' +
+        return '<section class="lm-card ae-engine" data-key="' + escape(engine.id) + '"><header class="lm-card-head"><h2><span aria-hidden="true">' + escape(engine.name.slice(0,1)) + '</span>' + escape(engine.name) + '</h2><div class="lm-actions">' +
           (version ? '<span class="lm-tag">' + escape(version) + '</span>' : "") +
           '<span class="lm-badge ' + (status ? "is-ok" : "is-warn") + '">' + (status ? words("已就绪", "Ready") : engine.status === "unconfigured" ? words("缺少凭据", "Credentials required") : words("不可用", "Unavailable")) + '</span></div></header>' +
           (failure.has(engine.id) ? '<p class="lm-banner is-error">' + words("无法读取模型。", "Could not read models.") + '</p>' : "") +
-          '<div class="lm-list">' + (catalog.get(engine.id) ?? []).map(model => '<div class="lm-row"><div class="lm-row-main"><strong>' + escape(model.name) + '</strong><p class="lm-help">' +
+          '<div class="lm-list">' + (catalog.get(engine.id) ?? []).map(model => '<div class="lm-row lm-setting-row"><div class="lm-row-main"><strong>' + escape(model.name) + '</strong><p class="lm-help">' +
             escape(model.id) + '</p></div><div class="lm-actions">' +
             (model.isDefault ? '<span class="lm-badge is-info">' + words("默认", "Default") + '</span>' : "") +
             (model.efforts ?? []).map(effort => '<span class="lm-badge">' + escape(effort.name) + '</span>').join("") + '</div></div>').join("") +
           '</div></section>';
-      }).join("") + '</div></section>';
+      }).join("") + '</div></section>');
     for (const button of container.querySelectorAll("[data-refresh]")) button.onclick = () => { void readTools(); void refresh(true); };
     bindTools();
   }

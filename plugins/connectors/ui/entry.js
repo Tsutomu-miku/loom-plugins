@@ -1,3 +1,4 @@
+import { patch } from "./generated-patch.js";
 import { usePluginStyles, pageHead, emptyState } from "./generated-styles.js";
 import { connectorEditor, display, esc, writeModeLabel } from "./editor.js";
 import { canMutate, capabilityPanel, previewDraft, queryDraft, writeDraft } from "./workbench.js";
@@ -65,9 +66,9 @@ export function mountPage(container, sdk) {
       row.lastCheck.latencyMs ? row.lastCheck.latencyMs + " ms" : ""].filter(Boolean).join(" · ") :
       row.lastCheck && err(row.lastCheck.error);
     const url = row.webUrl || row.baseUrl;
-    return '<article class="lm-card con-card" data-connection="' + esc(row.id) + '"><header class="lm-card-head">' +
-      '<div class="con-card-heading">' + dot(state[0]) + '<h2>' + esc(row.name) + "</h2></div>" +
-      badge(display(t, row.driver)) + '</header><div class="con-status"><strong class="is-' + state[0] + '">' +
+    return '<article class="lm-card con-card" data-key="' + esc(row.id) + '" data-connection="' + esc(row.id) + '"><header class="lm-card-head">' +
+      '<div class="con-card-heading"><span class="con-symbol" aria-hidden="true">' + esc(row.name.slice(0,1).toUpperCase()) + '</span>' + dot(state[0]) + '<h2>' + esc(row.name) + "</h2></div>" +
+      badge(display(t, row.driver)) + '</header><div class="con-status lm-setting-row"><strong class="lm-badge is-' + state[0] + '">' +
       esc(state[1]) + '</strong><span class="lm-subtitle">' + esc(detail) + '</span></div><div class="con-tags">' +
       (row.enabled && row.showInDashboard ? badge(t("显示到看板", "On dashboard")) : "") +
       badge(writeModeLabel(t, row.writeMode)) +
@@ -99,7 +100,7 @@ export function mountPage(container, sdk) {
 
   function render() {
     if (sdk.signal.aborted || modal?.open) return;
-    root.innerHTML = pageHead({
+    patch(root, pageHead({
       title: t("外部连接器", "Connectors"), embedded: sdk.embedded,
       subtitle: t("在 Loom 查看工具状态、调用常用能力，或打开原版界面。", "Check service status, run common actions, or open the original UI."),
       actions: button(t("+ 添加连接器", "+ Add connector"), "add", "lm-btn-primary"),
@@ -110,7 +111,7 @@ export function mountPage(container, sdk) {
         '" aria-controls="con-panel" aria-selected="' + (tab === i) + '" tabindex="' + (tab === i ? 0 : -1) + '">' + esc(label) + "</button>").join("") +
       "</div>" + (feedback ? '<p class="lm-banner is-' + feedback[0] + '" role="status">' + esc(feedback[1]) + "</p>" : "") +
       '<div class="con-panel" role="tabpanel" id="con-panel" aria-labelledby="con-tab-' + tab + '">' +
-      (tab === 0 ? connected() : capabilityPanel(t, rows, selected, workbench, err)) + "</div>";
+      (tab === 0 ? connected() : capabilityPanel(t, rows, selected, workbench, err)) + "</div>");
   }
   async function refresh() {
     try {

@@ -1,3 +1,4 @@
+import { patch } from "./generated-patch.js";
 import { usePluginStyles, pageHead } from "./generated-styles.js";
 const words = {
   title: ["邮箱上下文", "Mail context"], messages: ["同步邮件", "Synced mail"], accounts: ["邮箱配置", "Accounts"],
@@ -70,7 +71,7 @@ export function mount(container, sdk) {
       '<div class="lm-actions"><button class="lm-btn lm-btn-primary">' + t("search") + '</button>' +
       (selected ? button(selected.busy ? "syncBusy" : "sync", 'data-sync="' + escape(selected.id) + '"', "lm-btn-ghost") : "") +
       '</div></form><section class="lm-card lm-list" data-mail-items>' +
-      (rows.length ? rows.map(row => '<details class="mail-message"><summary><div><strong>' + escape(row.title) + '</strong><small>' +
+      (rows.length ? rows.map(row => '<details class="mail-message" data-key="' + escape(row.id) + '"><summary><div><strong>' + escape(row.title) + '</strong><small>' +
         escape(row.sender) + '</small></div><div class="lm-actions">' + row.tags.map(tag => '<span class="lm-badge">' + escape(t(tag)) + '</span>').join("") +
         '<time>' + escape(stamp(row.occurredAt, sdk.locale)) + '</time></div></summary><p>' + escape(row.content || "—") + '</p></details>').join("")
         : '<p class="lm-empty">' + t("noMessages") + "</p>") +
@@ -82,7 +83,7 @@ export function mount(container, sdk) {
       '</div><p class="lm-help">' + t("readOnly") + '</p><div class="lm-list">' +
       (accounts.length ? accounts.map(account => {
         const id = escape(account.id);
-        return '<div class="lm-row mail-account"><div class="lm-row-main"><strong>' + escape(account.label) +
+        return '<div class="lm-row lm-setting-row mail-account"><div class="lm-row-main"><strong>' + escape(account.label) +
           '</strong><p class="lm-help">' + escape(account.host + ":" + account.port + " · " + account.folder) + '</p><div class="lm-actions"><span class="lm-badge ' +
           (account.enabled ? "is-ok" : "") + '">' + t(account.enabled ? "enabled" : "disabled") + '</span><small class="lm-help">' +
           escape(stamp(account.lastSyncAt, sdk.locale) || t("waiting")) + (account.status && account.status !== "mail_synced" ? " · " + escape(t(account.status)) : "") + '</small></div></div>' +
@@ -168,11 +169,11 @@ export function mount(container, sdk) {
   }
   function render() {
     if (sdk.signal.aborted || activeDialog?.open) return;
-    container.innerHTML = '<section class="lm-page mail-source-page">' + pageHead({title:t("title"),embedded:sdk.embedded}) + '<div class="lm-tabs">' + ["messages", "accounts"].map(key => '<button class="lm-tab" type="button" data-tab="' +
+    patch(container, '<section class="lm-page mail-source-page">' + pageHead({title:t("title"),embedded:sdk.embedded}) + '<div class="lm-tabs">' + ["messages", "accounts"].map(key => '<button class="lm-tab" type="button" data-tab="' +
         key + '" aria-pressed="' + (key === tab) + '">' + t(key) + "</button>").join("") + '</div>' +
       (!archiveAvailable ? '<p class="lm-banner is-info">' + t("archiveUnavailable") + '</p>' : "") +
       (message ? '<p role="status" class="lm-banner is-' + (message.error ? "error" : "ok") + '">' + escape(message.text) + "</p>" : "") +
-      (tab === "messages" ? mailPanel() : accountsPanel()) + '</section>';
+      (tab === "messages" ? mailPanel() : accountsPanel()) + '</section>');
     for (const button of container.querySelectorAll("[data-tab],[data-tab-to]")) button.onclick = () => {
       tab = button.dataset.tab ?? button.dataset.tabTo;
       message = undefined;
@@ -188,8 +189,10 @@ export function mount(container, sdk) {
       search.onsubmit = event => { event.preventDefault(); readFilters(); };
       search.elements.namedItem("accountId").onchange = readFilters;
     }
-    container.querySelector("[data-add]")?.addEventListener("click", () => edit());
-    container.querySelector("[data-more-messages]")?.addEventListener("click", async event => {
+    const add = container.querySelector("[data-add]");
+    if (add) add.onclick = () => edit();
+    const more = container.querySelector("[data-more-messages]");
+    if (more) more.onclick = async event => {
       event.currentTarget.disabled = true;
       const request = revision, offset = nextOffset;
       try {
@@ -199,9 +202,10 @@ export function mount(container, sdk) {
         nextOffset = page.nextOffset;
         render();
       } catch (error) { banner(explain(error), true); }
-    });
-    container.querySelector("[data-sync]")?.addEventListener("click", event =>
-      run(() => call(accountPath(event.currentTarget.dataset.sync) + "/sync", "POST", {}), "mail_synced"));
+    };
+    const sync = container.querySelector("[data-sync]");
+    if (sync) sync.onclick = () =>
+      run(() => call(accountPath(sync.dataset.sync) + "/sync", "POST", {}), "mail_synced");
     for (const row of accounts) for (const action of ["edit", "toggle", "test", "clear"]) {
       const node = container.querySelector('[data-' + action + '="' + row.id + '"]');
       if (!node) continue;
