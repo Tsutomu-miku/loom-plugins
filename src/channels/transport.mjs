@@ -1,3 +1,4 @@
+import { chatId, openId, connectFeishu } from "./feishu.mjs";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 
 export class DeliveryError extends Error {}
@@ -81,7 +82,27 @@ function destination(conversation, defaultType, defaultId) {
   return [parsed[1], parsed[2]];
 }
 
-export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
+export function createTransport({ fetcher = fetch, Socket = WebSocket, loadFeishu = () => import("@larksuiteoapi/node-sdk") } = {}) {
+  const feishuBase = "https://open.feishu.cn/open-apis";
+  async function feishuRequest(config, signal, path, body) {
+    const auth = await post(fetcher, feishuBase + "/auth/v3/tenant_access_token/internal",
+      { app_id: config.appId, app_secret: config.appSecret }, { signal, timeout: 8000 });
+    if (auth?.code !== 0 || !auth.tenant_access_token) throw new DeliveryError("feishu_auth_failed");
+    const options = { signal, headers: { Authorization: "Bearer " + auth.tenant_access_token } };
+    const result = body ? await post(fetcher, feishuBase + path, body, options)
+      : await read(fetcher, feishuBase + path, options);
+    if (result?.code !== 0) throw new DeliveryError("feishu_rejected");
+    return result;
+  }
+  async function listenFeishu(config, receive, signal, ready, reconnecting) {
+    const info = await feishuRequest(config, signal, "/bot/v3/info");
+    if (!openId.test(info.bot?.open_id)) throw new DeliveryError("feishu_bot_unavailable");
+    try {
+      await connectFeishu(config, info.bot.open_id, receive, signal, ready, reconnecting, loadFeishu);
+    } catch {
+      throw new DeliveryError("feishu_connection_failed");
+    }
+  }
   const base_info = { channel_version: "2.4.10", bot_agent: "Loom" };
   const ilinkHeaders = (token) => ({
     AuthorizationType: "ilink_bot_token",
@@ -218,6 +239,7 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       const inbound = received.messages.findLast(message => message.from_user_id === target.userId && message.context_token);
       return { cursor: received.cursor, context: inbound?.context_token };
     },
+    listenFeishu,
     listenQq,
     bindQq: (config, challenge, signal) => listenQq(config, undefined, signal, undefined, { challenge }),
     async weixinTypingTicket(config, { conversationId, contextToken }, signal) {
@@ -290,6 +312,15 @@ export function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
             { ...opts, headers: c.token ? { Authorization: "Bearer " + c.token } : {} }),
           value => value.retcode === 0);
           return sent.data?.message_id ? String(sent.data.message_id) : undefined;
+        }
+        case "feishu-bot": {
+          const [kind, id] = destination(message.conversationId, chatId.test(c.target) ? "group" : "user", c.target);
+          const group = kind === "group";
+          if (!(group ? chatId : openId).test(id)) throw new DeliveryError("invalid_target");
+          const result = await feishuRequest(c, signal, "/im/v1/messages?receive_id_type=" + (group ? "chat_id" : "open_id"),
+            { receive_id: id, msg_type: "text", content: JSON.stringify({ text }) });
+          if (!result.data?.message_id) throw new DeliveryError("feishu_rejected");
+          return result.data.message_id;
         }
         case "feishu-webhook": {
           const timestamp = String(Math.floor(Date.now() / 1000));

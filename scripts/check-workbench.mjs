@@ -80,6 +80,26 @@ async run(req){
     (token) => sessionStorage.setItem("nas-hub:token", token),
     token,
   );
+  // Persist a send-only fixture, never contact Feishu.
+  await page.goto(origin + "/p/channels");
+  await page.getByRole("button", {name:/^(飞书|Feishu)$/}).click();
+  await page.locator(".loom-notify [data-add]").first().click();
+  const channelForm = page.locator("#ntf-editor");
+  await channelForm.locator('[name="name"]').fill("Feishu fixture");
+  await channelForm.locator('[name="appId"]').fill("cli_0123456789abcdef");
+  await channelForm.locator('[name="appSecret"]').fill("fixture-private");
+  await channelForm.locator('[name="target"]').fill("ou_example");
+  await channelForm.locator('[name="receive"]').uncheck();
+  await page.locator('[form="ntf-editor"]').click();
+  await page.getByText("Feishu fixture", {exact:true}).waitFor();
+  await page.locator(".loom-notify [data-edit]").first().click();
+  assert.equal(await channelForm.locator('[name="appSecret"]').inputValue(),"");
+  await page.keyboard.press("Escape");
+  const saved = await (await fetch(origin + "/api/v1/p/channels/feishu/settings", {headers})).json();
+  assert.ok(!JSON.stringify(saved).includes("fixture-private"));
+  assert.equal(saved.channels[0].receive,false);
+  assert.equal(saved.channels[0].ready,true);
+  console.log("Feishu channel form pass");
   await page.goto(origin + "/overview");
   const shortcut = page.locator(".overview-ask button[type=button]").first();
   const draft = await shortcut.innerText();

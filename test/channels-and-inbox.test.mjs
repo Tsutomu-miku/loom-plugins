@@ -399,3 +399,61 @@ test("channel history isolates replies, preserves rejects, ages the selected tok
   await provider.call("POST/weixin/:id/unbind", {}, {id: "fixture"});
   assert.deepEqual(await history(), []);
 });
+
+test("Feishu uses the registered SDK dispatcher, pairs only by DM and stops on disable", async t => {
+  const world = fixture(), provider = world.plugin("channels");
+  t.after(() => provider.close());
+  const connected = Promise.withResolvers();
+  let closed = false;
+  const { EventDispatcher } = await import("../plugins/channels/generated-feishu.mjs");
+  class Socket {
+    constructor(options) { this.options = options; }
+    async start({eventDispatcher}) { this.options.onReady(); connected.resolve(eventDispatcher); }
+    close() { closed = true; }
+  }
+  installChannels(provider.ctx, createTransport({
+    loadFeishu: async () => ({ EventDispatcher, WSClient: Socket }),
+    fetcher: async url => Response.json(url.endsWith("/info") ? { code:0, bot:{ open_id:"ou_bot" } } :
+      { code:0, tenant_access_token:"fake-token" }),
+  }));
+  provider.start();
+  const body = { name:"Office", type:"feishu-bot", enabled:true, receive:true,
+    config:{appId:"cli_0123456789abcdef",appSecret:"private-secret"} };
+  const account = (await provider.call("POST/feishu/channels", body)).body;
+  assert.match(account.channelId, /^feishu:/);
+  assert.equal(account.ready,false);
+  assert.ok(!JSON.stringify(account).includes("private-secret"));
+  assert.equal((await provider.call("POST/feishu/channels", body)).body.error,"duplicate_feishu_listener");
+  const {id} = account;
+  const dispatcher = await connected.promise;
+  const emit = (text, messageId, group = false, mention = "ou_bot", sender = "user") =>
+    dispatcher.invoke({schema:"2.0",header:{event_type:"im.message.receive_v1"},
+      event:{sender:{sender_type:sender,sender_id:{open_id:"ou_reader"}},message:{
+        message_id:messageId,message_type:"text",chat_id:"oc_team",chat_type:group?"group":"p2p",
+        content:JSON.stringify({text:group?"@_user_1 "+text:text}),
+        mentions:[{key:"@_user_1",id:{open_id:mention}}]}}},
+    {needCheck:false});
+  const settings = async () => (await provider.call("GET/feishu/settings")).body.channels[0];
+  const old = (await provider.call("POST/feishu/channels/:id/pair",{}, {id})).body;
+  await provider.call("DELETE/feishu/channels/:id/pair/:challenge",undefined,{id,challenge:old.challengeId});
+  await emit(old.code,"om_cancelled");
+  assert.equal((await settings()).ready,false);
+  const { code } = (await provider.call("POST/feishu/channels/:id/pair",{}, {id})).body;
+  assert.match(code,/^LOOM-/);
+  await emit(code,"om_1",true);
+  assert.equal((await settings()).ready,false);
+  await emit(code,"om_2");
+  assert.equal((await settings()).config.target,"ou_reader");
+  await emit("test","om_3");
+  await emit("test","om_3");
+  await emit("ignored","om_4",true,"ou_other");
+  await emit("loop","om_5",false,"ou_bot","app");
+  await emit("group","om_6",true);
+  assert.deepEqual(world.events.map(row=>[row.conversationId,row.text,row.isDefaultConversation]),
+    [["user:ou_reader","test",true],["group:oc_team","group",false]]);
+  await provider.call("PATCH/feishu/channels/:id/receive",{receive:false},{id});
+  assert.equal(closed,true);
+  await emit("late","om_7");
+  assert.equal(world.events.length,2);
+  assert.equal((await provider.call("GET/webhook/settings")).body.channels.length,0);
+});

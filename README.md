@@ -29,7 +29,7 @@ https://github.com/Tsutomu-miku/loom-plugins
 | **主机看板** | `plugins/nas-dashboard` | 实时 CPU / 多段内存 / 物理磁盘与 RAID 阵列拓扑、逐盘 I/O、24 小时趋势、服务探活与跨设备插件摘要聚合 |
 | **Docker 更新管理** | `plugins/docker-manager` | 统一检查 Compose 与独立容器镜像更新、代理拉取升级与旧版安全回滚（配合独立受控代理容器） |
 | **外部服务连接器** | `plugins/connectors` | 统一连接 qBittorrent、Jellyfin、Mihomo、MoviePilot 与通用声明式 HTTP；提供全量受控只读查询与三档受控写通道，自动同步到看板与 MCP |
-| **通信渠道** | `plugins/channels` | 微信 iLink、QQ Bot / OneBot 与 Webhook 统一双向收发注册表（`ctx.channels` + `channel.message.received`） |
+| **通信渠道** | `plugins/channels` | 微信 iLink、飞书应用机器人、QQ Bot / OneBot 与 Webhook 统一双向收发注册表（`ctx.channels` + `channel.message.received`） |
 | **通知中心** | `plugins/notification-center` | 网页收件箱、顶栏铃铛、分类聚合、去重与外部渠道投递规则 |
 | **定时任务** | `plugins/scheduler` | 按 Cron 和时区运行现有 Loom 动作，支持暂停、立即运行、运行记录及原有审批 |
 | **AI 执行引擎** | `plugins/ai-engines` | 统一接入主机上的 AI CLI 引擎（如 Codex / DSH），支持动态拉取模型目录、推理档位与隔离运行 |
@@ -43,7 +43,7 @@ https://github.com/Tsutomu-miku/loom-plugins
 
 ```mermaid
 flowchart LR
-  Channels["channels\n(微信 / QQ / Webhook)"] <--> Bot["loom-bot\n(连续对话 & 渠道接管)"]
+  Channels["channels\n(微信 / 飞书 / QQ / Webhook)"] <--> Bot["loom-bot\n(连续对话 & 渠道接管)"]
   Channels <-- "投递" --> Notif["notification-center\n(收件箱 & 路由)"]
   Engines["ai-engines\n(Codex / DSH)"] --> Bot
   Memory["memory\n(长期记忆 & 检索)"] <--> Bot
@@ -60,6 +60,8 @@ flowchart LR
 
 - **通信渠道（`channels`）**：
   - 微信 iLink 扫码配对后，发送一条聊天消息即可激活会话上下文；开启入站接收后可由 `loom-bot` 直接接管对话。
+  - 飞书 → 应用机器人：自建应用启用机器人，开通 `im:message:send_as_bot`、单聊读取 `im:message.p2p_msg:readonly` 及按需的群聊 @ 读取 `im:message.group_at_msg:readonly`。在 Loom 填 App ID / App Secret 并开启入站，飞书事件订阅选择长连接、添加 `im.message.receive_v1` 后发布应用。仅收私聊文本及群内 @ 本机器人的文本。一个应用只运行一个监听端。
+  - 默认接收人可填写 `ou_…`（用户）或 `oc_…`（群），也可开启入站后留空，点击私聊配对并在 90 秒内发送配对码。配对不自动授权 Bot，需在 Loom Bot 安全设置中勾选渠道并指定允许的发送者或默认联系人。只发群通知可用飞书群 Webhook，与原 Webhook 入口共享配置。
   - QQ 官方 Bot 主动投递受平台权限与配额约束；OneBot 事件上报需配置一致的独立签名密钥，上报路径可在账号配置页查看。
   - 参考协议：[微信 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/main/docs/protocol_zh_CN.md) · [QQ 通道](https://github.com/openclaw/openclaw/blob/main/docs/channels/qqbot.md) · [OneBot 签名规范](https://github.com/botuniverse/onebot-11/blob/master/communication/http-post.md)
 - **AI 引擎与 Bot（`ai-engines` / `loom-bot`）**：

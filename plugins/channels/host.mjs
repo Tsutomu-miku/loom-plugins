@@ -1,3 +1,73 @@
+// src/channels/feishu.mjs
+var openId = /^ou_[a-zA-Z0-9_-]{1,110}$/;
+var chatId = /^oc_[a-zA-Z0-9_-]{1,110}$/;
+function parseFeishuEvent(event, botId) {
+  const sender = event?.sender;
+  const id = sender?.sender_id?.open_id;
+  const msg = event?.message;
+  if (sender?.sender_type !== "user" || typeof id !== "string" || !openId.test(id) || id === botId || msg?.message_type !== "text" || typeof msg.message_id !== "string" || !msg.message_id) return;
+  let text;
+  try {
+    text = JSON.parse(msg.content)?.text;
+  } catch {
+    return;
+  }
+  if (typeof text !== "string") return;
+  const group = msg.chat_type === "group";
+  if (group) {
+    if (!chatId.test(msg.chat_id) || !Array.isArray(msg.mentions)) return;
+    const mention = msg.mentions.find((item) => item?.id?.open_id === botId && item.key);
+    if (!mention) return;
+    text = text.replaceAll(mention.key, "");
+  } else if (msg.chat_type !== "p2p") return;
+  if (!text.trim()) return;
+  return {
+    type: group ? "group" : "user",
+    openid: group ? msg.chat_id : id,
+    sender: id,
+    messageId: msg.message_id,
+    text: text.trim(),
+    timestamp: Number(msg.create_time) || Date.now()
+  };
+}
+var logger = { error() {
+}, warn() {
+}, info() {
+}, debug() {
+}, trace() {
+} };
+async function connectFeishu(config, botId, receive, signal, ready, reconnecting, loadSdk) {
+  const { WSClient, EventDispatcher } = await loadSdk();
+  signal.throwIfAborted();
+  const dispatcher = new EventDispatcher({ logger }).register({
+    "im.message.receive_v1": async (event) => {
+      if (signal.aborted) return;
+      const message = parseFeishuEvent(event, botId);
+      if (message) await receive(message);
+    }
+  });
+  const session = Promise.withResolvers();
+  const client = new WSClient({
+    appId: config.appId,
+    appSecret: config.appSecret,
+    logger,
+    handshakeTimeoutMs: 15e3,
+    onReady: ready,
+    onReconnected: ready,
+    onReconnecting: reconnecting,
+    onError: () => session.reject(new Error("feishu_connection_failed"))
+  });
+  const stop = () => session.resolve();
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    client.start({ eventDispatcher: dispatcher }).catch(session.reject);
+    await session.promise;
+  } finally {
+    signal.removeEventListener("abort", stop);
+    client.close({ force: true });
+  }
+}
+
 // src/channels/channel-host.mjs
 import { randomBytes as randomBytes2, randomUUID as randomUUID2 } from "node:crypto";
 import { setTimeout as delay2 } from "node:timers/promises";
@@ -81,7 +151,30 @@ function destination(conversation, defaultType, defaultId) {
   if (!parsed) throw new DeliveryError("invalid_target");
   return [parsed[1], parsed[2]];
 }
-function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
+function createTransport({ fetcher = fetch, Socket = WebSocket, loadFeishu = () => import("./generated-feishu.mjs") } = {}) {
+  const feishuBase = "https://open.feishu.cn/open-apis";
+  async function feishuRequest(config, signal, path, body) {
+    const auth = await post(
+      fetcher,
+      feishuBase + "/auth/v3/tenant_access_token/internal",
+      { app_id: config.appId, app_secret: config.appSecret },
+      { signal, timeout: 8e3 }
+    );
+    if (auth?.code !== 0 || !auth.tenant_access_token) throw new DeliveryError("feishu_auth_failed");
+    const options = { signal, headers: { Authorization: "Bearer " + auth.tenant_access_token } };
+    const result = body ? await post(fetcher, feishuBase + path, body, options) : await read(fetcher, feishuBase + path, options);
+    if (result?.code !== 0) throw new DeliveryError("feishu_rejected");
+    return result;
+  }
+  async function listenFeishu(config, receive, signal, ready, reconnecting) {
+    const info = await feishuRequest(config, signal, "/bot/v3/info");
+    if (!openId.test(info.bot?.open_id)) throw new DeliveryError("feishu_bot_unavailable");
+    try {
+      await connectFeishu(config, info.bot.open_id, receive, signal, ready, reconnecting, loadFeishu);
+    } catch {
+      throw new DeliveryError("feishu_connection_failed");
+    }
+  }
   const base_info = { channel_version: "2.4.10", bot_agent: "Loom" };
   const ilinkHeaders = (token) => ({
     AuthorizationType: "ilink_bot_token",
@@ -241,6 +334,7 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
       const inbound = received.messages.findLast((message) => message.from_user_id === target.userId && message.context_token);
       return { cursor: received.cursor, context: inbound?.context_token };
     },
+    listenFeishu,
     listenQq,
     bindQq: (config, challenge, signal) => listenQq(config, void 0, signal, void 0, { challenge }),
     async weixinTypingTicket(config, { conversationId, contextToken }, signal) {
@@ -347,6 +441,19 @@ function createTransport({ fetcher = fetch, Socket = WebSocket } = {}) {
             (value) => value.retcode === 0
           );
           return sent.data?.message_id ? String(sent.data.message_id) : void 0;
+        }
+        case "feishu-bot": {
+          const [kind, id] = destination(message.conversationId, chatId.test(c.target) ? "group" : "user", c.target);
+          const group = kind === "group";
+          if (!(group ? chatId : openId).test(id)) throw new DeliveryError("invalid_target");
+          const result = await feishuRequest(
+            c,
+            signal,
+            "/im/v1/messages?receive_id_type=" + (group ? "chat_id" : "open_id"),
+            { receive_id: id, msg_type: "text", content: JSON.stringify({ text }) }
+          );
+          if (!result.data?.message_id) throw new DeliveryError("feishu_rejected");
+          return result.data.message_id;
         }
         case "feishu-webhook": {
           const timestamp2 = String(Math.floor(Date.now() / 1e3));
@@ -460,11 +567,13 @@ function weixinInboundText(items) {
 // src/channels/channel-host.mjs
 var providers = {
   weixin: ["weixin-ilink"],
+  feishu: ["feishu-bot"],
   qq: ["qq-bot", "qq-onebot"],
   webhook: ["wxpusher", "pushplus", "serverchan", "wecom-app", "feishu-webhook", "generic-webhook"]
 };
 var fields = {
   "weixin-ilink": {},
+  "feishu-bot": { appId: true, appSecret: true, target: false },
   "qq-bot": { appId: true, appSecret: true, openid: false, targetType: false },
   "qq-onebot": { url: true, token: false, target: true, targetType: false, signingSecret: false },
   wxpusher: { token: true, target: true },
@@ -507,6 +616,11 @@ function cleanConfig(type, input, current) {
     }
     result[key] = value;
   }
+  if (type === "feishu-bot") {
+    if (!/^cli_[a-fA-F0-9]{16}$/.test(result.appId)) throw new DeliveryError("invalid_feishu_app");
+    if (result.target && !openId.test(result.target) && !chatId.test(result.target)) throw new DeliveryError("invalid_target");
+    if (current.appId && current.appId !== result.appId) throw new DeliveryError("feishu_new_app_required");
+  }
   if (result.targetType && !["user", "group"].includes(result.targetType)) throw new DeliveryError("invalid_target");
   if (result.openid && !/^[a-zA-Z0-9_-]{1,128}$/.test(result.openid)) throw new DeliveryError("invalid_target");
   if (type === "qq-onebot" && !/^[1-9]\d{0,14}$/.test(result.target) || type === "wecom-app" && !/^\d{1,12}$/.test(result.agentId)) throw new DeliveryError("invalid_target");
@@ -534,6 +648,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   }
   function ready({ type, config }) {
     if (type === "weixin-ilink") return !!(config.token && config.context && config.userId);
+    if (type === "feishu-bot") return !!config.target;
     if (type === "qq-bot") return !!config.openid;
     return true;
   }
@@ -674,6 +789,14 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   async function receive(id, input) {
     const account = get(id);
     if (!account.enabled || !account.receive || !input.text?.trim() || global.signal.aborted) return;
+    if (account.type === "feishu-bot" && /^LOOM-[A-F0-9]{12}$/i.test(input.text)) {
+      const challenge = pairings.get(id);
+      if (!account.config.target && challenge?.expires > Date.now() && challenge.code === input.text.toUpperCase() && input.conversationId === "user:" + input.senderId && openId.test(input.senderId)) {
+        pairings.delete(id);
+        persist({ ...account, config: { ...account.config, target: input.senderId } });
+      }
+      return;
+    }
     const seen = account.seen ?? [];
     if (input.messageId && seen.includes(input.messageId)) return;
     persist({
@@ -739,9 +862,10 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     return { at: timestamp(), received: batch.messages.length, accepted, duplicates, withoutText };
   }
   function updateWorker(account) {
+    if (platform === "feishu") pairings.delete(account.id);
     workers.get(account.id)?.controller.abort();
     workers.delete(account.id);
-    if (!active || polls.has(account.id) || !account.enabled || !account.receive || account.type === "weixin-ilink" && !account.config.token || !["weixin-ilink", "qq-bot"].includes(account.type)) return;
+    if (!active || polls.has(account.id) || !account.enabled || !account.receive || account.type === "weixin-ilink" && !account.config.token || !["weixin-ilink", "qq-bot", "feishu-bot"].includes(account.type)) return;
     const worker = { controller: new AbortController(), status: "connecting" };
     workers.set(account.id, worker);
     const signal = scoped(worker.controller.signal);
@@ -770,10 +894,11 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
             backoff = 1e3;
             await delay2(400, void 0, { signal });
           } else {
-            await transport.listenQq(latest.config, async (event) => {
+            const listen = latest.type === "feishu-bot" ? transport.listenFeishu : transport.listenQq;
+            await listen(latest.config, async (event) => {
               if (signal.aborted) return;
               const pairing = pairings.get(latest.id);
-              if (pairing?.accept(event)) return;
+              if (pairing?.accept?.(event)) return;
               await receive(latest.id, {
                 senderId: String(event.sender),
                 conversationId: event.type + ":" + event.openid,
@@ -785,6 +910,8 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
               worker.status = "ready";
               worker.error = void 0;
               backoff = 1e3;
+            }, () => {
+              worker.status = "connecting";
             });
           }
         } catch (error) {
@@ -846,6 +973,12 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
     if (!object(body) || typeof body.name !== "string" || !body.name.trim() || body.name.length > 80 || typeof body.enabled !== "boolean" || !platformTypes.includes(body.type) || previous && previous.type !== body.type || body.receive !== void 0 && typeof body.receive !== "boolean") throw new DeliveryError("invalid_channel");
     const receive2 = platform !== "webhook" && (body.receive ?? previous?.receive ?? platform === "weixin");
     const config = cleanConfig(body.type, body.config ?? {}, previous?.config ?? {});
+    if (body.type === "feishu-bot") {
+      if (body.enabled && !config.target && !receive2 && !previous?.receive) throw new DeliveryError("feishu_target_required");
+      if (receive2 && body.enabled && accounts().some(
+        (other) => other.id !== previous?.id && other.enabled && other.receive && other.config.appId === config.appId
+      )) throw new DeliveryError("duplicate_feishu_listener");
+    }
     if (receive2 && body.type === "qq-onebot" && !config.signingSecret) throw new DeliveryError("signing_secret_required");
     if (receive2 && body.enabled && body.type === "qq-bot" && accounts().some(
       (account) => account.id !== previous?.id && account.enabled && account.receive && account.type === "qq-bot" && account.config.appId === config.appId
@@ -866,6 +999,7 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
   route("DELETE", "/channels/:id", ({ params }) => {
     const account = get(params.id);
     qr.delete(account.id);
+    if (platform === "feishu") pairings.delete(account.id);
     registrations.get(account.id)?.();
     registrations.delete(account.id);
     workers.get(account.id)?.controller.abort();
@@ -957,6 +1091,20 @@ function installChannelProvider(ctx, platform, transport = createTransport(), pr
       qr.delete(target.id);
       clearTyping(target.id);
       return write({ ...target, config: {}, contexts: [], seen: [], lastInbound: void 0, lastOutbound: void 0, recentOutbound: [] });
+    });
+  }
+  if (platform === "feishu") {
+    route("POST", "/channels/:id/pair", ({ params }) => {
+      const account = get(params.id, "feishu-bot");
+      if (account.config.target || workers.get(account.id)?.status !== "ready") throw new DeliveryError("feishu_not_ready");
+      const challengeId = randomUUID2();
+      const code = "LOOM-" + randomBytes2(6).toString("hex").toUpperCase();
+      pairings.set(account.id, { challengeId, code, expires: Date.now() + 9e4 });
+      return { code, challengeId };
+    });
+    route("DELETE", "/channels/:id/pair/:challenge", ({ params }) => {
+      if (pairings.get(params.id)?.challengeId === params.challenge) pairings.delete(params.id);
+      return { ok: true };
     });
   }
   if (platform === "qq") {
@@ -1152,7 +1300,7 @@ function installChannels(ctx, transport) {
     platform,
     installChannelProvider(ctx, platform, transport, "/" + platform)
   ]));
-  const channel = { type: "string", pattern: "^(weixin|qq|webhook):[a-z0-9-]+$" };
+  const channel = { type: "string", pattern: "^(weixin|qq|feishu|webhook):[a-z0-9-]+$" };
   const schema = (properties, required = []) => ({
     type: "object",
     additionalProperties: false,

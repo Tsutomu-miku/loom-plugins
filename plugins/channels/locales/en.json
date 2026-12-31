@@ -1,6 +1,6 @@
 {
   "name": "Channels",
-  "description": "Manage WeChat iLink, QQ, and Webhook channels.",
+  "description": "Manage WeChat iLink, QQ, Feishu, and Webhook channels.",
   "channels.nav": "Channels",
   "channels.page": "Channels",
   "工具与集成": "Tools and Integrations"
