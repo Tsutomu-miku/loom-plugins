@@ -1,3 +1,4 @@
+import { patch } from "./generated-patch.js";
 import { usePluginStyles } from "./generated-styles.js";
 const esc = value => String(value ?? "").replace(/[&<>"']/g, char =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -174,7 +175,7 @@ export function mountPage(container, sdk) {
       const portMode = app.ingressMode === "port";
       const destination = entry(app);
       const canOpen = app.enabled && destination && ((!portMode && accessScope !== "public") || (app.allowPublic && publicEnabled && !traffic.blocked));
-      return '<article class="rp-app"><div><strong>' + esc(app.name) + '</strong><code>' + esc(destination || ":" + app.publicPort) +
+      return '<article class="rp-app" data-key="' + esc(app.slug) + '"><div><span class="rp-mark">' + svg("globe") + '</span><strong>' + esc(app.name) + '</strong><code>' + esc(destination || ":" + app.publicPort) +
         '</code><small title="' + esc(app.targetUrl) + '">' + esc(app.targetUrl) + '</small></div><div class="rp-app-meta">' +
         '<span class="lm-badge">' + (portMode ? t("独立端口", "Dedicated port") : t("路径", "Path")) + '</span>' +
         '<span class="lm-badge">' + (app.authMode === "native" ? t("原生登录", "Native login") : t("Loom 登录", "Loom sign-in")) + '</span>' +
@@ -183,7 +184,7 @@ export function mountPage(container, sdk) {
         (app.highBandwidth ? '<span class="lm-badge is-warn">' + t("大流量", "High bandwidth") + '</span>' : "") +
         '<small>' + gb(amount) + (tested ? ' · ' + (tested.reachable ? t("可连接", "Reachable") + " " +
           (tested.httpStatus ?? "") + " · " + (tested.latencyMs ?? "—") + " ms" : t("无法连接", "Unreachable")) : "") +
-        '</small></div><div class="rp-actions">' +
+        '</small><progress aria-label="' + esc(app.name) + '" max="' + Math.max(traffic.quotaBytes || traffic.usedBytes || 0,amount,1) + '" value="' + amount + '"></progress></div><div class="rp-actions">' +
         btn(app.enabled ? t("已启用", "Enabled") : t("已停用", "Disabled"), "toggle", app.slug, 'aria-pressed="' + app.enabled + '"') +
         (canOpen ? portMode && app.authMode === "loom" ? btn(svg("link") + t("打开", "Open"), "gated", app.slug) :
           '<a class="lm-btn lm-btn-sm" href="' + esc(destination) + '" target="_blank" rel="noopener noreferrer">' +
@@ -238,13 +239,13 @@ export function mountPage(container, sdk) {
   function render() {
     if (disposed) return;
     const tabLabel = t("反代应用", "Proxy Apps"), trafficLabel = t("云端流量与提醒", "Cloud traffic and alerts");
-    root.innerHTML = '<header class="lm-page-head"><h1 class="lm-title">' + tabLabel + '</h1>' +
+    patch(root, '<header class="lm-page-head"><h1 class="lm-title">' + tabLabel + '</h1>' +
       btn(t("刷新", "Refresh"), "refresh") + '</header><div class="lm-segmented rp-tabs" role="tablist" aria-label="' + tabLabel + '">' +
       btn(svg("globe") + tabLabel, "tab", "apps", 'role="tab" aria-selected="' + (tab === "apps") + '" aria-pressed="' + (tab === "apps") + '"') +
       btn(svg("chart") + trafficLabel, "tab", "traffic", 'role="tab" aria-selected="' + (tab === "traffic") + '" aria-pressed="' + (tab === "traffic") + '"') +
       '</div>' + (status ? '<p class="lm-banner is-' + status[0] + '" role="status">' + esc(status[1]) + '</p>' : "") +
       (data ? '<div class="rp-panel" role="tabpanel">' + (tab === "apps" ? appsView() : trafficView()) + '</div>' :
-        (!status ? '<p class="secondary">' + t("正在读取反代网关…", "Loading the proxy gateway…") + '</p>' : ""));
+        (!status ? '<p class="secondary">' + t("正在读取反代网关…", "Loading the proxy gateway…") + '</p>' : "")));
   }
 
   root.addEventListener("submit", event => {

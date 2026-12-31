@@ -1,3 +1,4 @@
+import {patch} from "../ui/patch.js";
 import { usePluginStyles } from "../ui/styles.js";
 import QRCode from "qrcode";
 
@@ -319,13 +320,14 @@ function mountProvider(container, sdk, platform) {
       section.innerHTML = `${state || `<p>${escape(t("loading"))}</p>`}`;
       return;
     }
-    section.innerHTML = `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
-      ${data.channels.map(item => `<article class="lm-row" data-id="${item.id}">
+    patch(section, `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
+      ${data.channels.map(item => `<article class="lm-row lm-setting-row" data-key="${escape(item.id)}" data-id="${escape(item.id)}">
         <div class="lm-row-main"><strong>${escape(item.name)}</strong>
           <p class="lm-help">${escape(typeTitle(item.type))}
-          · ${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}
+          <span class="lm-badge ${item.enabled&&item.ready?"is-ok":""}">${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}</span>
           ${platform !== "webhook" ? " · " + escape(t(!item.receive ? "receiveOff" : item.connection === "ready" || item.type === "qq-onebot" ? "listening" : "waitingReceive")) : ""}</p>
           ${item.receiveError ? `<p class="lm-help">${escape(t(item.receiveError))}</p>` : ""}
+          <details class="ntf-diagnostics"><summary>${sdk.locale==="en"?"Connection diagnostics":"连接诊断"}</summary>
           ${item.polling?.lastSuccess ? `<p class="lm-help">${escape(t("lastPoll"))} · ${escape(new Date(item.polling.lastSuccess).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.polling?.failures ? `<p class="lm-help">${escape(t("pollFailures"))} · ${escape(item.polling.failures)}${item.polling.lastFailure?.providerCode !== undefined ? " · " + escape(item.polling.lastFailure.providerCode) : ""}</p>` : ""}
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin+item.endpoint)}</code>` : ""}
@@ -335,7 +337,7 @@ function mountProvider(container, sdk, platform) {
           ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
             const info = item.lastTyping?.[phase];
             return info?.at ? `<p class="lm-help">${escape(t(caption))} · ${escape(new Date(info.at).toLocaleString(sdk.locale))} · ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
-          }).join("")}
+          }).join("")}</details>
         </div>
         <div class="lm-actions">
           ${platform !== "webhook" ? `<label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
@@ -345,7 +347,7 @@ function mountProvider(container, sdk, platform) {
           ${button("test", `data-test ${!item.enabled || !item.ready ? "disabled" : ""}`)}
           ${button("edit", "data-edit")}${button("remove", "data-remove")}
         </div>
-      </article>`).join("") || `<p class="lm-empty">${escape(t("noChannels"))}</p>`}</section>`;
+      </article>`).join("") || `<p class="lm-empty">${escape(t("noChannels"))}</p>`}</section>`);
     section.querySelector("[data-add]").onclick = () => editChannel();
     for (const row of section.querySelectorAll("[data-id]")) {
       const item = data.channels.find(channel => channel.id === row.dataset.id);
@@ -354,6 +356,7 @@ function mountProvider(container, sdk, platform) {
         receive.disabled = true;
         try { await call("channels/" + item.id + "/receive", "PATCH", { receive: receive.checked }); await refresh(); }
         catch (failure) { receive.checked = item.receive; report(failure); }
+        finally { receive.disabled = false; }
       };
       for (const [selector, handler] of Object.entries({
         "[data-edit]": () => editChannel(item),

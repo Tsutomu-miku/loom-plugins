@@ -21,4 +21,13 @@
   .mail-config-grid,.mail-message summary { grid-template-columns: minmax(0,1fr); }
   .mail-account { flex-wrap: wrap; }
 }
+
+.mail-source-page .mail-filters {gap:16px;padding:20px;align-items:end}
+.mail-source-page .mail-message {padding:17px 8px;border-color:var(--hairline);transition:background var(--control-transition)}
+.mail-message:hover,.mail-message[open]{background:var(--bg-hover);border-radius:var(--radius-card)}
+.mail-message summary {cursor:pointer;line-height:1.65}
+.mail-message p {max-width:68ch;line-height:1.8;color:var(--text-secondary)}
+.mail-account {padding:16px 4px;border-color:var(--hairline)}
+.mail-account strong {font-size:var(--text-reading)}
+@media(max-width:767px){.mail-source-page .mail-filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.mail-filters .lm-actions {grid-column:1/-1}.mail-filters .lm-field,.mail-filters input,.mail-filters select {width:100%;min-width:0}}
 }

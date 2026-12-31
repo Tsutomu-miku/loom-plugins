@@ -13,9 +13,9 @@ var __commonJS = (cb, mod) => function __require() {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key) && key !== except)
-        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+    for (let key2 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key2) && key2 !== except)
+        __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
   }
   return to;
 };
@@ -1358,11 +1358,11 @@ var require_dijkstra = __commonJS({
        */
       PriorityQueue: {
         make: function(opts) {
-          var T = dijkstra.PriorityQueue, t = {}, key;
+          var T = dijkstra.PriorityQueue, t = {}, key2;
           opts = opts || {};
-          for (key in T) {
-            if (T.hasOwnProperty(key)) {
-              t[key] = T[key];
+          for (key2 in T) {
+            if (T.hasOwnProperty(key2)) {
+              t[key2] = T[key2];
             }
           }
           t.queue = [];
@@ -1512,18 +1512,18 @@ var require_segments = __commonJS({
         const currentNodeIds = [];
         for (let j = 0; j < nodeGroup.length; j++) {
           const node = nodeGroup[j];
-          const key = "" + i + j;
-          currentNodeIds.push(key);
-          table[key] = { node, lastCount: 0 };
-          graph[key] = {};
+          const key2 = "" + i + j;
+          currentNodeIds.push(key2);
+          table[key2] = { node, lastCount: 0 };
+          graph[key2] = {};
           for (let n = 0; n < prevNodeIds.length; n++) {
             const prevNodeId = prevNodeIds[n];
             if (table[prevNodeId] && table[prevNodeId].node.mode === node.mode) {
-              graph[prevNodeId][key] = getSegmentBitsLength(table[prevNodeId].lastCount + node.length, node.mode) - getSegmentBitsLength(table[prevNodeId].lastCount, node.mode);
+              graph[prevNodeId][key2] = getSegmentBitsLength(table[prevNodeId].lastCount + node.length, node.mode) - getSegmentBitsLength(table[prevNodeId].lastCount, node.mode);
               table[prevNodeId].lastCount += node.length;
             } else {
               if (table[prevNodeId]) table[prevNodeId].lastCount = node.length;
-              graph[prevNodeId][key] = getSegmentBitsLength(node.length, node.mode) + 4 + Mode.getCharCountIndicator(node.mode, version);
+              graph[prevNodeId][key2] = getSegmentBitsLength(node.length, node.mode) + 4 + Mode.getCharCountIndicator(node.mode, version);
             }
           }
         }
@@ -2106,6 +2106,59 @@ var require_browser = __commonJS({
   }
 });
 
+// src/ui/patch.js
+function key(node) {
+  if (node.nodeType !== 1) return node.nodeName;
+  for (const name of ["data-key", "data-workflow", "data-notice", "data-pick", "data-group", "data-open", "data-job", "data-tab", "data-command", "name", "id"]) {
+    if (node.hasAttribute(name)) return node.tagName + ":" + name + ":" + node.getAttribute(name);
+  }
+  return node.tagName + ":" + (node.classList[0] || "");
+}
+function update(current, fresh) {
+  if (current.nodeType !== 1) {
+    if (current.nodeValue !== fresh.nodeValue) current.nodeValue = fresh.nodeValue;
+    return;
+  }
+  if (current.matches("dialog[open]") || current === document.activeElement && current.matches("input,textarea,select")) return;
+  const expanded = current.matches("details[open]");
+  for (const attr of [...current.attributes]) if (!fresh.hasAttribute(attr.name) && !(attr.name === "open" && expanded)) current.removeAttribute(attr.name);
+  for (const attr of fresh.attributes) if (current.getAttribute(attr.name) !== attr.value) current.setAttribute(attr.name, attr.value);
+  if (current.matches("input,textarea") && current.type !== "file" && current.value !== fresh.value) current.value = fresh.value;
+  if (current.matches("input")) current.checked = fresh.checked;
+  const selection = current.matches("select") ? fresh.value : void 0;
+  reconcile(current, fresh);
+  if (selection !== void 0 && current.value !== selection) current.value = selection;
+}
+function reconcile(parent, fresh) {
+  const remaining = /* @__PURE__ */ new Map();
+  for (const child of parent.childNodes) {
+    const id = key(child);
+    if (!remaining.has(id)) remaining.set(id, []);
+    remaining.get(id).push(child);
+  }
+  let cursor = parent.firstChild;
+  for (const candidate of [...fresh.childNodes]) {
+    const current = remaining.get(key(candidate))?.shift();
+    if (!current) {
+      parent.insertBefore(candidate, cursor);
+      continue;
+    }
+    if (current !== cursor) parent.insertBefore(current, cursor);
+    update(current, candidate);
+    cursor = current.nextSibling;
+  }
+  while (cursor) {
+    const old = cursor;
+    cursor = old.nextSibling;
+    old.remove();
+  }
+}
+function patch(root, markup) {
+  const template = document.createElement("template");
+  template.innerHTML = markup;
+  reconcile(root, template.content);
+}
+
 // src/ui/styles.js
 function usePluginStyles(container, sdk, id, entry) {
   container.setAttribute?.("data-loom-plugin", id);
@@ -2246,15 +2299,15 @@ var optionsByPlatform = {
 function mountProvider(container, sdk, platform) {
   const typeOptions = optionsByPlatform[platform];
   let data, message = "", messageError = false;
-  const t = (key) => copy[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
+  const t = (key2) => copy[key2]?.[sdk.locale === "en" ? 1 : 0] ?? key2;
   const typeTitle = (type) => type === "weixin-ilink" && sdk.locale === "en" ? "WeChat iLink" : typeNames[type];
   const call = (path, method = "GET", body, signal) => sdk.apiResponse(platform + "/" + path, { method, body }, signal).then((response) => response.json());
-  const notice = (key, error = false) => {
-    message = key;
+  const notice = (key2, error = false) => {
+    message = key2;
     messageError = error;
   };
   const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
-  const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
+  const labelInput = (key2, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key2))}</span>${html}</label>`;
   function history(item) {
     if (!item.recentOutbound?.length) return "";
     return `<details class="lm-help"><summary>${escape(t("history"))} (${item.recentOutbound.length})</summary>
@@ -2323,10 +2376,10 @@ function mountProvider(container, sdk, platform) {
       </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
     const renderFields = () => {
-      dialog.querySelector("[data-fields]").innerHTML = fields[select.value].map((key) => {
-        if (key === "targetType") return labelInput(key, `<select class="lm-select" name="${key}"><option value="user">${escape(t("user"))}</option><option value="group" ${existing?.config[key] === "group" ? "selected" : ""}>${escape(t("group"))}</option></select>`);
-        const secret = secretFields.has(key);
-        return labelInput(key, `<input class="lm-input" autocomplete="off" name="${key}" type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key])}">`);
+      dialog.querySelector("[data-fields]").innerHTML = fields[select.value].map((key2) => {
+        if (key2 === "targetType") return labelInput(key2, `<select class="lm-select" name="${key2}"><option value="user">${escape(t("user"))}</option><option value="group" ${existing?.config[key2] === "group" ? "selected" : ""}>${escape(t("group"))}</option></select>`);
+        const secret = secretFields.has(key2);
+        return labelInput(key2, `<input class="lm-input" autocomplete="off" name="${key2}" type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key2) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key2])}">`);
       }).join("") + (select.value === "qq-bot" ? `<p class="lm-help">${escape(t("qqLimit"))}</p>` : "");
     };
     select.onchange = renderFields;
@@ -2337,9 +2390,9 @@ function mountProvider(container, sdk, platform) {
       submit.disabled = true;
       try {
         const type = select.value;
-        const config = Object.fromEntries(fields[type].flatMap((key) => {
-          const value = form.elements[key].value.trim();
-          return secretFields.has(key) && !value ? [] : [[key, value]];
+        const config = Object.fromEntries(fields[type].flatMap((key2) => {
+          const value = form.elements[key2].value.trim();
+          return secretFields.has(key2) && !value ? [] : [[key2, value]];
         }));
         await call(
           existing ? "channels/" + existing.id : "channels",
@@ -2517,13 +2570,14 @@ function mountProvider(container, sdk, platform) {
       section.innerHTML = `${state || `<p>${escape(t("loading"))}</p>`}`;
       return;
     }
-    section.innerHTML = `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
-      ${data.channels.map((item) => `<article class="lm-row" data-id="${item.id}">
+    patch(section, `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
+      ${data.channels.map((item) => `<article class="lm-row lm-setting-row" data-key="${escape(item.id)}" data-id="${escape(item.id)}">
         <div class="lm-row-main"><strong>${escape(item.name)}</strong>
           <p class="lm-help">${escape(typeTitle(item.type))}
-          \xB7 ${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}
+          <span class="lm-badge ${item.enabled && item.ready ? "is-ok" : ""}">${escape(t(item.enabled ? item.ready ? "ready" : "setup" : "disabled"))}</span>
           ${platform !== "webhook" ? " \xB7 " + escape(t(!item.receive ? "receiveOff" : item.connection === "ready" || item.type === "qq-onebot" ? "listening" : "waitingReceive")) : ""}</p>
           ${item.receiveError ? `<p class="lm-help">${escape(t(item.receiveError))}</p>` : ""}
+          <details class="ntf-diagnostics"><summary>${sdk.locale === "en" ? "Connection diagnostics" : "\u8FDE\u63A5\u8BCA\u65AD"}</summary>
           ${item.polling?.lastSuccess ? `<p class="lm-help">${escape(t("lastPoll"))} \xB7 ${escape(new Date(item.polling.lastSuccess).toLocaleString(sdk.locale))}</p>` : ""}
           ${item.polling?.failures ? `<p class="lm-help">${escape(t("pollFailures"))} \xB7 ${escape(item.polling.failures)}${item.polling.lastFailure?.providerCode !== void 0 ? " \xB7 " + escape(item.polling.lastFailure.providerCode) : ""}</p>` : ""}
           ${item.endpoint ? `<p class="lm-help">${escape(t("onebotHint"))}</p><code>${escape(location.origin + item.endpoint)}</code>` : ""}
@@ -2533,7 +2587,7 @@ function mountProvider(container, sdk, platform) {
           ${[["ticket", "typingTicket"], ["start", "typingStart"], ["stop", "typingStop"]].map(([phase, caption]) => {
       const info = item.lastTyping?.[phase];
       return info?.at ? `<p class="lm-help">${escape(t(caption))} \xB7 ${escape(new Date(info.at).toLocaleString(sdk.locale))} \xB7 ${escape(t(info.ok ? "accepted" : info.error || "failed"))}</p>` : "";
-    }).join("")}
+    }).join("")}</details>
         </div>
         <div class="lm-actions">
           ${platform !== "webhook" ? `<label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
@@ -2543,7 +2597,7 @@ function mountProvider(container, sdk, platform) {
           ${button("test", `data-test ${!item.enabled || !item.ready ? "disabled" : ""}`)}
           ${button("edit", "data-edit")}${button("remove", "data-remove")}
         </div>
-      </article>`).join("") || `<p class="lm-empty">${escape(t("noChannels"))}</p>`}</section>`;
+      </article>`).join("") || `<p class="lm-empty">${escape(t("noChannels"))}</p>`}</section>`);
     section.querySelector("[data-add]").onclick = () => editChannel();
     for (const row of section.querySelectorAll("[data-id]")) {
       const item = data.channels.find((channel) => channel.id === row.dataset.id);
@@ -2556,6 +2610,8 @@ function mountProvider(container, sdk, platform) {
         } catch (failure) {
           receive.checked = item.receive;
           report(failure);
+        } finally {
+          receive.disabled = false;
         }
       };
       for (const [selector, handler] of Object.entries({
