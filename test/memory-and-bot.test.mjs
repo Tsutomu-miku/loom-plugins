@@ -786,6 +786,7 @@ test("codexFullAccess runs danger-full-access without command approvals only for
   assert.equal(requests[5].sandbox, "danger-full-access");
   assert.equal(requests[5].onCommandApproval, undefined);
   assert.match(requests[5].prompt, /Full shell access is enabled/);
+  assert.ok(requests.every(req => req.webSearch === true));
 });
 
 test("live turn is admin-only, forwards temporary files, streams safe progress and supports history search",async t=>{

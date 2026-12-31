@@ -13,8 +13,17 @@ const sessionId = /^[a-z0-9][a-z0-9-]{5,100}$/i;
 const modelPattern = /^[a-zA-Z0-9._/-]{1,120}$/;
 const dshBridgeId = "loom-runtime-mcp";
 const workModes = new Set(["read-only", "workspace-write", "danger-full-access"]);
+const webSearchModes = new Set(["disabled", "cached", "indexed", "live"]);
 const workspaceTools = new Set(["tool-working-directory", "tool-bash", "tool-pwsh", "tool-jobs", "tool-fs", "tool-fs-search"]);
+const webTools = new Set(["tool-web"]);
 const dshServerId = id => id === "loom" ? dshBridgeId : "loom-runtime-mcp-" + Buffer.from(id).toString("hex");
+
+function resolveWebSearch(value) {
+  if (value === true) return "live";
+  if (value === false || value === undefined || value === null) return "disabled";
+  if (typeof value === "string" && webSearchModes.has(value)) return value;
+  throw new Error("invalid_web_search");
+}
 
 export function engineEnvironment(env, directory) {
   return {
@@ -23,17 +32,18 @@ export function engineEnvironment(env, directory) {
   };
 }
 
-function codexArgs({ interactive, servers, nativeId, model, reasoningEffort, sandbox, attachments }) {
+function codexArgs({ interactive, servers, nativeId, model, reasoningEffort, sandbox, webSearchMode = "disabled", attachments }) {
   const shellEnv = "shell_environment_policy.set={PATH=" + JSON.stringify(process.env.PATH ?? "") +
     ",HOME=" + JSON.stringify(process.env.HOME ?? "") + "}";
   const args = interactive ? ["app-server", "--listen", "stdio://",
     "-c", "features.shell_tool=true", "-c", "features.unified_exec=true", "-c", "features.hooks=false",
-    "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
+    "-c", "features.multi_agent_v2=false", "-c", "web_search=" + JSON.stringify(webSearchMode),
     "-c", 'shell_environment_policy.inherit="none"',
     "-c", shellEnv,
   ] : ["exec", "--json", "--sandbox", sandbox, "--skip-git-repo-check", "--ignore-user-config",
+    "--web-search", webSearchMode,
     "-c", 'approval_policy="never"',
-    "-c", "features.skill_search=false", "-c", "features.multi_agent_v2=false", "-c", 'web_search="disabled"',
+    "-c", "features.skill_search=false", "-c", "features.multi_agent_v2=false",
     "-c", 'shell_environment_policy.inherit="none"',
   ];
   if (!interactive) {
@@ -59,8 +69,11 @@ function codexArgs({ interactive, servers, nativeId, model, reasoningEffort, san
   return [...args, "-"];
 }
 
-function dshArgs({ servers, nativeId, model, directory, sandbox, disabled = [] }) {
-  const patch = disabled.filter(id => sandbox === "read-only" || !workspaceTools.has(id)).map(id => ({ id, disabled: true }));
+function dshArgs({ servers, nativeId, model, directory, sandbox, webSearchMode = "disabled", disabled = [] }) {
+  const allowWeb = webSearchMode !== "disabled";
+  const patch = disabled
+    .filter(id => (sandbox === "read-only" || !workspaceTools.has(id)) && (!allowWeb || !webTools.has(id)))
+    .map(id => ({ id, disabled: true }));
   if (model) {
     const [prefix, ...name] = model.split("/");
     if (!name.length) throw new Error("invalid_dsh_model");
@@ -184,10 +197,11 @@ export function createOutputReader(engine, callbacks = {}, isResume = false) {
 }
 
 export async function runEngine({ root, workdir, engine, binary = engine, prompt, nativeId, model, reasoningEffort, disabled, bridge,
-  sandbox = "read-only", mcpServers = {}, attachments = [], signal, callbacks, onProgress, launch = spawn }) {
+  sandbox = "read-only", webSearch = false, mcpServers = {}, attachments = [], signal, callbacks, onProgress, launch = spawn }) {
   if (nativeId && !sessionId.test(nativeId)) throw new Error("invalid_engine_session");
   if (model && !modelPattern.test(model)) throw new Error("invalid_model");
   if (!workModes.has(sandbox)) throw new Error("invalid_engine_sandbox");
+  const webSearchMode = resolveWebSearch(webSearch);
   if (attachments.length > 16 || attachments.some(file => !isAbsolute(file.path) || (file.inline && engine !== "codex")))
     throw new Error("invalid_engine_attachments");
   const servers = new Map(Object.entries(mcpServers));
@@ -202,7 +216,7 @@ export async function runEngine({ root, workdir, engine, binary = engine, prompt
   try {
     const env = engineEnvironment(process.env, directory);
     const interactive = engine === "codex" && sandbox === "read-only" && typeof callbacks?.onCommandApproval === "function";
-    const options = { interactive, servers, nativeId, model, reasoningEffort, disabled, directory, sandbox, attachments };
+    const options = { interactive, servers, nativeId, model, reasoningEffort, disabled, directory, sandbox, webSearchMode, attachments };
     let args;
     if (engine === "codex") {
       for (const { env: variables } of servers.values()) for (const [key, value] of Object.entries(variables ?? {})) {

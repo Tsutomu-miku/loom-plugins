@@ -141,3 +141,26 @@ test("both new MCP tools are approved and tracked as individual round trips", as
   assert.deepEqual(result.tools.map(item => item.tool), names);
   assert.deepEqual(phases, names.flatMap(tool => [[tool,"start"],[tool,"end"]]));
 });
+
+test("webSearch enables Codex live search and DSH tool-web while defaulting to disabled", async t => {
+  const root = mkdtempSync(join(tmpdir(), "loom-web-search-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const workdir = join(root, "sandbox");
+  for (const [webSearch, expectedCodex, dshDisabledWeb] of [[undefined, "disabled", true], [true, "live", false], ["cached", "cached", false]]) {
+    await runEngine({ root, workdir, engine: "codex", prompt: "Search", webSearch, signal: AbortSignal.timeout(5000),
+      launch(_binary, args, options) {
+        assert.equal(args[args.indexOf("--web-search") + 1], expectedCodex);
+        return spawn(process.execPath, ["-e", 'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"ok"}}));console.log(JSON.stringify({type:"turn.completed"}));'], options);
+      },
+    });
+    await runEngine({ root, workdir, engine: "dsh", prompt: "Search", webSearch, disabled: ["tool-bash", "tool-web"], signal: AbortSignal.timeout(5000),
+      launch(_binary, args, options) {
+        const patch = JSON.parse(readFileSync(args[args.indexOf("--patch") + 1], "utf8"));
+        assert.equal(patch.some(row => row.id === "tool-bash" && row.disabled), true);
+        assert.equal(patch.some(row => row.id === "tool-web" && row.disabled), dshDisabledWeb);
+        return spawn(process.execPath, ["-e", 'console.log(JSON.stringify({type:"final",text:"ok"}));'], options);
+      },
+    });
+  }
+  await assert.rejects(() => runEngine({ root, workdir, engine: "codex", prompt: "Bad", webSearch: "invalid", signal: AbortSignal.timeout(5000) }), /invalid_web_search/);
+});
