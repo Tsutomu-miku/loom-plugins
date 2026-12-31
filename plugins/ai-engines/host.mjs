@@ -49,7 +49,7 @@ export async function apply(ctx) {
           root: ctx.dataDir, workdir: request.workdir, engine, binary, prompt: request.prompt, model: request.model,
           reasoningEffort: request.reasoningEffort, nativeId: request.nativeSessionId, bridge: request.mcpBridge,
           disabled, signal: request.signal, callbacks: request,
-          sandbox: request.sandbox, mcpServers: request.mcpServers, attachments: request.attachments,
+          sandbox: request.sandbox, webSearch: request.webSearch, mcpServers: request.mcpServers, attachments: request.attachments,
         });
         if (!outcome.error) credentialError = undefined;
         else if (/(?:credential_required|authentication_required)$/.test(outcome.error)) credentialError = outcome.error;

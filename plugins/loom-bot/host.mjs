@@ -508,7 +508,7 @@ export function installBot(ctx) {
             outcome = await ctx.engines.run(registered.id, {
               workdir: join(ctx.dataDir, "sandbox"), nativeSessionId: session.native_id,
               prompt: context.prompt, model: model || undefined, mcpBridge: bridge,
-              sandbox: fullAccess ? "danger-full-access" : "read-only", signal,
+              sandbox: fullAccess ? "danger-full-access" : "read-only", webSearch: true, signal,
               ...(nativeShell && !fullAccess && { onCommandApproval: (request, active) => {
                 const lifetime = AbortSignal.any([signal, active]);
                 return webTurn ? web.ask(id, webActor, request, lifetime, activity)
