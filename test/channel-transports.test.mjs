@@ -121,3 +121,29 @@ test("Weixin rejects include bounded numeric diagnostics only", async () => {
     await assert.rejects(transport.deliver(account, { text: "fixture" }), { message: expected });
   }
 });
+
+test("Feishu app sends to an Open ID or Chat ID and requires an explicit provider acknowledgement", async () => {
+  const requests = [];
+  let reject = false;
+  const transport = createTransport({ fetcher:async (url,init)=>{
+    const payload = JSON.parse(init.body);
+    if(url.endsWith("/tenant_access_token/internal")){
+      assert.deepEqual(payload,{app_id:"cli_example",app_secret:"secret"});
+      return Response.json({code:0,tenant_access_token:"access"});
+    }
+    assert.equal(init.headers.Authorization,"Bearer access");
+    assert.equal(JSON.parse(payload.content).text,"Report\n你好");
+    requests.push([url,payload.receive_id]);
+    return Response.json(reject ? {code:1234,msg:"private"} : {code:0,data:{message_id:"om_confirmed"}});
+  }});
+  const send = conversationId => transport.deliver({type:"feishu-bot",config:{
+    appId:"cli_example",appSecret:"secret",target:"ou_default"}},{title:"Report",text:"你好",conversationId});
+  assert.equal(await send(),"om_confirmed");
+  await send("group:oc_team");
+  await send("user:ou_reader");
+  const api = "https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=";
+  assert.deepEqual(requests,[[api+"open_id","ou_default"],[api+"chat_id","oc_team"],[api+"open_id","ou_reader"]]);
+  await assert.rejects(send("group:ou_wrong"),/invalid_target/);
+  reject = true;
+  await assert.rejects(send(),{message:"feishu_rejected"});
+});

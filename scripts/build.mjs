@@ -26,23 +26,35 @@ async function writeNotices(plugin, bundles) {
   const notices = [];
   for (const name of [...packages].sort()) {
     let license;
-    for (const file of ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "license"]) {
+    for (const file of ["LICENSE", "LICENSE.md", "LICENSE.txt", "LICENCE", "license", "License", "license.md", "license.txt"]) {
       license = await readFile(`node_modules/${name}/${file}`, "utf8").catch(error => {
         if (error.code !== "ENOENT") throw error;
       });
       if (license) break;
     }
+    if (!license && ["agent-base", "https-proxy-agent"].includes(name)) {
+      const readme = await readFile(`node_modules/${name}/README.md`, "utf8");
+      license = readme.match(/\(The MIT License\)[\s\S]*?SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE\./)?.[0];
+    }
     if (!license) throw new Error("Missing license for " + name);
-    notices.push(name + "\n\n" + license.trim());
+    notices.push(name + "\n\n" + license.trim().replace(/[ \t\r]+$/gm, ""));
   }
   await writeFile(`plugins/${plugin}/THIRD_PARTY_NOTICES.txt`, notices.join("\n\n") + "\n");
 }
 
+// Keep the optional WebSocket SDK out of the startup path for other channels.
+const feishuSdk = await build({ ...shared, ...node, minify: true,
+  banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url), __dirname = import.meta.dirname, __filename = import.meta.filename;' },
+  stdin: { contents: 'export { WSClient, EventDispatcher } from "@larksuiteoapi/node-sdk";', resolveDir: process.cwd() },
+  outfile: "plugins/channels/generated-feishu.mjs" });
 const channelsHost = await build({ ...shared, ...node,
+  plugins: [{ name: "feishu", setup(builder) {
+    builder.onResolve({ filter: /^@larksuiteoapi\/node-sdk$/ }, () => ({ path: "./generated-feishu.mjs", external: true }));
+  } }],
   entryPoints: ["src/channels/entry.mjs"], outfile: "plugins/channels/host.mjs" });
 const channelsUi = await build({ ...shared, platform: "browser",
   entryPoints: ["src/channels/ui.js"], outfile: "plugins/channels/ui/entry.js" });
-await writeNotices("channels", [channelsHost, channelsUi]);
+await writeNotices("channels", [channelsHost, channelsUi, feishuSdk]);
 await copyFile("src/channels/style.css", "plugins/channels/ui/style.css");
 
 const schedulerHost = await build({ ...shared, ...node,

@@ -4,6 +4,27 @@ import QRCode from "qrcode";
 
 const copy = {
   weixinTitle: ["微信渠道", "WeChat channel"],
+  feishuTitle: ["飞书应用机器人", "Feishu app bot"],
+  feishuWebhook: ["飞书群 Webhook", "Feishu group webhook"],
+  feishuHelp: ["收发消息 · 在飞书自建应用中启用机器人，选择长连接，订阅 im.message.receive_v1。支持私聊和群内 @，接入对话需在 Loom Bot 安全设置中授权。", "Two-way · Enable the bot in your Feishu app. Subscribe to im.message.receive_v1 via persistent connection for DMs and group mentions. Authorize senders in Loom Bot security."],
+  feishuPush: ["仅推送 · 使用群自定义机器人的 Webhook 地址。开启签名校验时填写签名密钥。", "Send only · Use a group bot webhook URL and its signing secret if signing is enabled."],
+  feishuTarget: ["默认接收人或群（ou_ 或 oc_ 开头）", "Default Open ID (ou_) or Chat ID (oc_)"],
+  feishuHint: ["开启入站后，默认接收人可留空。保存并连通后点击「私聊配对」，或填入此应用的 Open ID 或群 Chat ID。", "Leave the recipient empty for DM pairing after connecting, or enter this app’s Open ID or a group Chat ID."],
+  feishuPair: ["私聊配对", "Pair via DM"],
+  feishuPairHint: ["请在 90 秒内将下方配对码私发给飞书机器人，绑定为默认接收人。请勿转发或发到群里。", "DM this code to the bot within 90 seconds to bind the default recipient. Do not share it."],
+  feishuExpired: ["配对码已过期，请重新配对。", "Code expired. Start pairing again."],
+  invalid_feishu_app: ["请检查飞书 App ID（cli_ 开头）", "Check the Feishu App ID (cli_ prefix)"],
+  feishu_new_app_required: ["更换应用请新建渠道，避免沿用原有授权", "Create a new channel when changing apps to keep authorizations separate."],
+  duplicate_feishu_listener: ["这个应用已有入站连接", "This app already has a listener."],
+  feishu_auth_failed: ["请检查飞书 App ID 和 App Secret", "Check Feishu App ID and App Secret."],
+  feishu_bot_unavailable: ["请在飞书应用中启用机器人", "Enable the bot in Feishu."],
+  feishu_not_ready: ["请先开启入站接收，等待连接就绪", "Enable inbound messages and wait for the connection."],
+  feishu_target_required: ["关闭入站时请填写默认接收人或群", "Enter a default recipient for send-only channels."],
+  feishu_connection_failed: ["飞书长连接失败，正在重试", "Retrying Feishu connection."],
+  feishu_rejected: ["飞书未确认发送，请检查权限和接收范围", "Feishu did not confirm delivery. Check permissions and recipient scope."],
+  invalid_target: ["接收人或群 ID 格式有误", "Invalid recipient or group ID."],
+  missing_appid: ["请填写 App ID", "App ID required"],
+  missing_appsecret: ["请填写 App Secret", "App Secret required"],
   qqTitle: ["QQ 渠道", "QQ channel"],
   webhookTitle: ["Webhook 渠道", "Webhook channels"],
   receive: ["入站接收", "Receive messages"],
@@ -69,10 +90,11 @@ const copy = {
   qq_pairing_timeout: ["配对超时，请重新生成配对码", "Pairing timed out. Generate a new code."],
 };
 const typeNames = {
-  "weixin-ilink": "微信 iLink", "qq-bot": "QQ Bot", wxpusher: "WxPusher", pushplus: "PushPlus",
+  "feishu-bot": "Feishu App", "weixin-ilink": "微信 iLink", "qq-bot": "QQ Bot", wxpusher: "WxPusher", pushplus: "PushPlus",
   serverchan: "Server酱³", "wecom-app": "WeCom", "qq-onebot": "OneBot v11", "feishu-webhook": "Feishu", "generic-webhook": "Webhook",
 };
 const fields = {
+  "feishu-bot": ["appId", "appSecret", "target"],
   "weixin-ilink": [], "qq-bot": ["appId", "appSecret", "openid", "targetType"],
   wxpusher: ["token", "target"], pushplus: ["token", "target"], serverchan: ["token"],
   "wecom-app": ["corpId", "agentId", "token", "target", "url"],
@@ -84,19 +106,22 @@ const escape = value => String(value ?? "").replace(/[&<>"']/g, char => (
 
 const optionsByPlatform = {
   weixin: ["weixin-ilink"],
+  feishu: ["feishu-bot"],
   qq: ["qq-bot", "qq-onebot"],
   webhook: ["wxpusher", "pushplus", "serverchan", "wecom-app", "feishu-webhook", "generic-webhook"],
 };
 
-function mountProvider(container, sdk, platform) {
-  const typeOptions = optionsByPlatform[platform];
+function mountProvider(container, sdk, platform, feishuHook = false) {
+  const app = platform === "feishu";
+  const typeOptions = feishuHook ? ["feishu-webhook"] : optionsByPlatform[platform];
   let data, message = "", messageError = false;
   const t = key => copy[key]?.[sdk.locale === "en" ? 1 : 0] ?? key;
   const typeTitle = type => type === "weixin-ilink" && sdk.locale === "en" ? "WeChat iLink" : typeNames[type];
   const call = (path, method = "GET", body, signal) => sdk.apiResponse(platform + "/" + path, { method, body }, signal).then(response => response.json());
   const notice = (key, error = false) => { message = key; messageError = error; };
   const button = (text, attributes = "", variant = "lm-btn-sm") => `<button type="button" class="lm-btn ${variant}" ${attributes}>${escape(t(text))}</button>`;
-  const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(t(key))}</span>${html}</label>`;
+  const fieldName = key => app ? ({ appId: "App ID", appSecret: "App Secret", target: t("feishuTarget") }[key] ?? t(key)) : t(key);
+  const labelInput = (key, html) => `<label class="lm-field"><span class="lm-label">${escape(fieldName(key))}</span>${html}</label>`;
   function history(item) {
     if (!item.recentOutbound?.length) return "";
     return `<details class="lm-help"><summary>${escape(t("history"))} (${item.recentOutbound.length})</summary>
@@ -110,7 +135,7 @@ function mountProvider(container, sdk, platform) {
       }).join("")}</details>`;
   }
   function refresh() {
-    return call("settings").then(result => { data = result; render(); });
+    return call("settings").then(result => { data = result; if (feishuHook) data.channels = result.channels.filter(item => item.type === "feishu-webhook"); render(); });
   }
   function report(error) {
     if (sdk.signal.aborted) return;
@@ -148,7 +173,7 @@ function mountProvider(container, sdk, platform) {
       ${labelInput("type", `<select class="lm-select" aria-label="${escape(t("type"))}" name="type" ${existing ? "disabled" : ""}>${typeOptions.map(type => `<option value="${type}" ${type === existing?.type ? "selected" : ""}>${escape(typeTitle(type))}</option>`).join("")}</select>`)}
       <div data-fields class="ntf-fields"></div>
       <div class="lm-check-row">
-      <label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-check"><input type="checkbox" name="receive" ${(existing?.receive ?? platform === "weixin") ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
+      <label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" name="enabled" ${existing?.enabled !== false ? "checked" : ""}> ${escape(t("enabled"))}</label>${platform !== "webhook" ? `<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" name="receive" ${(existing?.receive ?? (app || platform === "weixin")) ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
       </div>
       </form>`, `<button class="lm-btn lm-btn-primary" form="ntf-editor">${escape(t("save"))}</button>`);
     const form = dialog.querySelector("form"), select = form.elements.type;
@@ -156,8 +181,8 @@ function mountProvider(container, sdk, platform) {
       dialog.querySelector("[data-fields]").innerHTML = fields[select.value].map(key => {
         if (key === "targetType") return labelInput(key, `<select class="lm-select" name="${key}"><option value="user">${escape(t("user"))}</option><option value="group" ${existing?.config[key] === "group" ? "selected" : ""}>${escape(t("group"))}</option></select>`);
         const secret = secretFields.has(key);
-        return labelInput(key, `<input class="lm-input" autocomplete="off" name="${key}" type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key])}">`);
-      }).join("") + (select.value === "qq-bot" ? `<p class="lm-help">${escape(t("qqLimit"))}</p>` : "");
+        return labelInput(key, `<input class="lm-input" autocomplete="off" name="${key}" ${app && (key === "appId" || (key === "appSecret" && !existing)) ? "required" : ""} ${app && key === "appId" && existing ? "readonly" : ""} type="${secret ? "password" : "text"}" placeholder="${secret && existing?.stored.includes(key) ? escape(t("unchanged")) : ""}" value="${secret ? "" : escape(existing?.config[key])}">`);
+      }).join("") + (app ? `<p class="lm-help">${escape(t("feishuHint"))}</p>` : "") + (select.value === "qq-bot" ? `<p class="lm-help">${escape(t("qqLimit"))}</p>` : "");
     };
     select.onchange = renderFields;
     renderFields();
@@ -282,6 +307,31 @@ function mountProvider(container, sdk, platform) {
       finally { retry.disabled = false; }
     };
   }
+  async function pairFeishu(id) {
+    const { dialog, signal, feedback } = setDialog("feishuPair",
+      `<p>${escape(t("feishuPairHint"))}</p><strong class="ntf-pair-code" data-code></strong>`);
+    try {
+      const result = await call("channels/" + id + "/pair", "POST", {}, signal);
+      dialog.addEventListener("close", () => {
+        void call("channels/" + id + "/pair/" + result.challengeId, "DELETE").catch(() => {});
+      }, { once: true });
+      dialog.querySelector("[data-code]").textContent = result.code;
+      const until = Date.now() + 90000;
+      while (!signal.aborted && Date.now() < until) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        if (signal.aborted) return;
+        const current = await call("settings", "GET", undefined, signal);
+        if (current.channels.some(item => item.id === id && item.ready)) {
+          dialog.close();
+          notice("saved");
+          await refresh();
+          return;
+        }
+      }
+      dialog.querySelector("[data-code]").textContent = "";
+      feedback("feishuExpired", true);
+    } catch (error) { feedback(error.message, true); }
+  }
   async function bindQq(id) {
     const { dialog, signal, feedback } = setDialog("qqBind",
       `<p>${escape(t("qqHint"))}</p><strong data-code class="ntf-pair-code"></strong><p>${escape(t("qqLimit"))}</p>`);
@@ -320,7 +370,8 @@ function mountProvider(container, sdk, platform) {
       section.innerHTML = `${state || `<p>${escape(t("loading"))}</p>`}`;
       return;
     }
-    patch(section, `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
+    patch(section, `${state}<section class="lm-card"><header class="lm-card-head"><h2>${escape(t(feishuHook ? "feishuWebhook" : platform + "Title"))}</h2>${button("add", "data-add", "lm-btn-primary")}</header>
+      ${app || feishuHook ? `<p class="lm-help">${escape(t(app ? "feishuHelp" : "feishuPush"))}</p>` : ""}
       ${data.channels.map(item => `<article class="lm-row lm-setting-row" data-key="${escape(item.id)}" data-id="${escape(item.id)}">
         <div class="lm-row-main"><strong>${escape(item.name)}</strong>
           <p class="lm-help">${escape(typeTitle(item.type))}
@@ -343,6 +394,7 @@ function mountProvider(container, sdk, platform) {
           ${platform !== "webhook" ? `<label class="lm-switch"><input type="checkbox" role="switch" class="lm-toggle" data-receive ${item.receive ? "checked" : ""}> ${escape(t("receive"))}</label>` : ""}
           ${item.type === "weixin-ilink" ? button(item.bound ? "weixinRebind" : "weixinBind", "data-weixin") : ""}
           ${item.type === "weixin-ilink" && item.bound ? button("weixinActivate", "data-activate") + button("unbind", "data-unbind") : ""}
+          ${app && !item.ready && item.receive && item.enabled ? button("feishuPair", "data-feishu") : ""}
           ${item.type === "qq-bot" ? button("qqBind", "data-qq") : ""}
           ${button("test", `data-test ${!item.enabled || !item.ready ? "disabled" : ""}`)}
           ${button("edit", "data-edit")}${button("remove", "data-remove")}
@@ -362,6 +414,7 @@ function mountProvider(container, sdk, platform) {
         "[data-edit]": () => editChannel(item),
         "[data-weixin]": () => bindWeixin(item.id),
         "[data-activate]": () => activateWeixin(item.id),
+        "[data-feishu]": () => pairFeishu(item.id),
         "[data-qq]": () => bindQq(item.id),
         "[data-test]": async button => {
           button.disabled = true; button.textContent = t("loading");
@@ -412,9 +465,17 @@ export function mount(container, sdk) {
       dispose?.();
       controller = new AbortController();
       platform = next;
-      dispose = mountProvider(panel, { ...sdk, get locale() { return sdk.locale; }, signal: AbortSignal.any([sdk.signal, controller.signal]) }, platform);
+      const scoped = { ...sdk, get locale() { return sdk.locale; }, signal: AbortSignal.any([sdk.signal, controller.signal]) };
+      if (platform === "feishu") {
+        const bot = document.createElement("div"), hook = document.createElement("div");
+        panel.className = "lm-page";
+        panel.replaceChildren(bot, hook);
+        const stopBot = mountProvider(bot, scoped, platform);
+        const stopHook = mountProvider(hook, scoped, "webhook", true);
+        dispose = () => { stopBot(); stopHook(); panel.replaceChildren(); panel.className = ""; };
+      } else dispose = mountProvider(panel, scoped, platform);
     }
-    tabs.replaceChildren(...Object.entries({ weixin: sdk.locale === "en" ? "WeChat" : "微信", qq: "QQ", webhook: "Webhook" }).map(([kind, label]) => {
+    tabs.replaceChildren(...Object.entries({ weixin: sdk.locale === "en" ? "WeChat" : "微信", qq: "QQ", feishu: sdk.locale === "en" ? "Feishu" : "飞书", webhook: "Webhook" }).map(([kind, label]) => {
       const button = document.createElement("button");
       button.className = "lm-tab";
       button.type = "button";
