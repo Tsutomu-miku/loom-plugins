@@ -25,7 +25,8 @@
 .mail-source-page .mail-filters {gap:16px;padding:20px;align-items:end}
 .mail-source-page .mail-message {padding:17px 8px;border-color:var(--hairline);transition:background var(--control-transition)}
 .mail-message:hover,.mail-message[open]{background:var(--bg-hover);border-radius:var(--radius-card)}
-.mail-message summary {cursor:pointer;line-height:1.65}
+.mail-message summary {line-height:1.65;padding-inline-start:24px}
+.mail-message summary::before {position:absolute;inset-inline-start:0;top:.55em;color:var(--text-muted)}
 .mail-message p {max-width:68ch;line-height:1.8;color:var(--text-secondary)}
 .mail-account {padding:16px 4px;border-color:var(--hairline)}
 .mail-account strong {font-size:var(--text-reading)}
