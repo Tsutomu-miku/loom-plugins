@@ -67,4 +67,21 @@
 .lm-wiki-diff-add { color: var(--status-ok-fg); }
 .lm-wiki-diff-remove { color: var(--status-danger-fg); }
 .lm-wiki-diff-position { color: var(--text-muted); }
+
+.lm-wiki-layout{gap:22px;grid-template-columns:minmax(220px,26%) minmax(0,1fr)}
+.lm-wiki-layout>.lm-card{border:0;border-radius:var(--radius-dialog)}
+.lm-wiki-directory{padding:16px;max-height:calc(100dvh - 235px);overflow:auto}
+.lm-wiki-group h3,.lm-wiki-group summary{font-size:var(--text-sm);margin:4px 9px;color:var(--text-muted)}
+.lm-wiki-page{padding:11px 12px;transition:background-color var(--control-transition),color var(--control-transition)}
+.lm-wiki-page[aria-current=page]{color:var(--brand-fg);background:var(--brand-soft)}
+.lm-wiki-detail{padding:clamp(16px,3vw,36px);min-height:50dvh}
+.lm-wiki-detail>*{max-width:740px;margin-inline:auto}
+.lm-wiki-body{line-height:1.85;font-size:var(--text-reading);padding-top:24px}
+.lm-wiki-body :is(h2,h3,h4){margin-block:1.4em .6em;font-size:var(--text-section-title)}
+.lm-wiki-body h2{font-size:var(--text-page-title)}
+.lm-wiki-body blockquote{border-color:var(--brand-border);padding:12px 18px;background:var(--brand-soft)}
+.lm-memory-page .lm-tag{border:0;color:var(--text-secondary);background:var(--bg-hover)}
+.lm-memory-page .lm-row{padding:15px 12px;border-color:var(--hairline)}
+.lm-memory-page [data-add] textarea{min-height:76px}
+@container memory (max-width:690px){.lm-wiki-layout{grid-template-columns:minmax(0,1fr)}.lm-wiki-directory{max-height:32dvh}.lm-wiki-page{min-height:44px}}
 }

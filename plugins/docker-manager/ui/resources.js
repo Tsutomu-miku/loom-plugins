@@ -26,10 +26,10 @@ export function metrics({ t, node, rows, images, prefs, actionable, protectedTar
     ["layers", "localImages", images?.length ?? "—", images ? mb(bytes) + " · " + t("dangling") + " " + images.filter(image => image.dangling).length : t("loadingShort"), ""],
     ["shield", "maintenance", open + " / " + rows.filter(protectedTarget).length, t(proxy), proxy === "proxy_unreachable" ? "warn" : ""],
   ];
-  const strip = node("section", undefined, "lm-card dm-kpis");
+  const strip = node("section", undefined, "dm-kpis");
   strip.setAttribute("aria-label", t("overview"));
   for (const [symbol, label, value, caption, tone] of data) {
-    const card = node("article", undefined, "dm-kpi");
+    const card = node("article", undefined, "lm-card dm-kpi");
     const heading = node("h2");
     heading.append(icon(symbol), node("span", t(label)));
     const text = node("small", caption, "dm-kpi-caption");

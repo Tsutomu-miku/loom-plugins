@@ -1,3 +1,4 @@
+import {patch} from "./generated-patch.js";
 import { usePluginStyles, keepTabPanel } from "./generated-styles.js";
 import { createWikiView, memoryTabs } from "./wiki-view.js";
 
@@ -118,7 +119,7 @@ export function mount(container, sdk) {
     searched = Boolean(q);
     results = data.items;
     const target = container.querySelector("[data-results]");
-    if (target) { target.innerHTML = items(results, searched ? "none" : "type"); wiki.bind(target); }
+    if (target) { patch(target,items(results, searched ? "none" : "type")); wiki.bind(target); }
   }
   let renderedTab;
   function render() {
@@ -126,7 +127,7 @@ export function mount(container, sdk) {
     const enter = renderedTab !== undefined && renderedTab !== tab;
     const previousView = container.querySelector(".lm-memory-panel");
     renderedTab = tab;
-    container.innerHTML = '<section class="lm-page lm-memory-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
+    patch(container, '<section class="lm-page lm-memory-page"><header class="lm-page-head"><div><h1 class="lm-title">' + esc(t("title")) +
       '</h1><p class="lm-subtitle">' + esc(t("about")) + '</p></div></header><nav class="lm-tabs" aria-label="' + esc(t("title")) + '">' +
       tabs.map(key => '<button type="button" class="lm-tab" data-tab="' + key +
         '" aria-pressed="' + String(key === tab) + '">' + esc(t(key)) + '</button>').join("") +
@@ -135,7 +136,7 @@ export function mount(container, sdk) {
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + esc(t("remove")) +
       '</h2></div><div class="lm-dialog-body" data-confirm-copy>' + esc(t("confirm")) + '</div><div class="lm-dialog-foot">' +
       '<button autofocus value="cancel" class="lm-btn">' + (sdk.locale === "en" ? "Cancel" : "取消") + '</button>' +
-      '<button value="confirm" class="lm-btn lm-btn-destructive">' + esc(t("remove")) + '</button></div></form></dialog></section>';
+      '<button value="confirm" class="lm-btn lm-btn-destructive">' + esc(t("remove")) + '</button></div></form></dialog></section>');
     keepTabPanel(previousView, container.querySelector(".lm-memory-panel"), enter);
     wiki.bind(container);
     for (const option of container.querySelectorAll("[data-tab]")) option.onclick = () => selectTab(option.dataset.tab);

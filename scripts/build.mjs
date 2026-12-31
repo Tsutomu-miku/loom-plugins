@@ -9,6 +9,9 @@ for (const plugin of ["ai-engines", "connectors", "docker-manager", "host-ops", 
   await copyFile("src/ui/styles.js", `plugins/${plugin}/ui/generated-styles.js`);
 }
 
+for (const id of ["notification-center","memory","workflows"])
+  await copyFile("src/ui/patch.js", `plugins/${id}/ui/generated-patch.js`);
+
 const shared = { bundle: true, format: "esm", metafile: true, legalComments: "none" };
 const node = { platform: "node", target: "node24" };
 

@@ -1,5 +1,6 @@
+import {patch} from "./generated-patch.js";
 import { emptyState,confirmDialog } from "./generated-styles.js";
-import { usePluginStyles } from "./generated-styles.js";
+import { usePluginStyles, popoverMenu } from "./generated-styles.js";
 import { canvas, miniFlow, replaySteps } from "./canvas.js";
 import { editInspector, parseOperand, runInspector } from "./inspector.js";
 import { setSchemaValue } from "./schema-form.js";
@@ -35,21 +36,24 @@ export function mount(container, sdk) {
     return run ? ui.badge(run.status) + '<time>' + escape(ui.stamp(run.startedAt)) + "</time><small>" +
       elapsed(run) + "</small>" + failures(run) : '<small>' + ui.t("noRuns") + "</small>";
   }
+  let menus=[];
   function listMarkup() {
     const header = '<header class="lm-page-head wf-list-head"><h1 class="lm-title">' + ui.t("title") +
       '</h1><div class="lm-actions">' + ui.button("reload", attributes("reload")) +
       ui.button("templates", attributes("templates")) + ui.button("add", attributes("add"), "lm-btn-primary") + "</div></header>";
     const list = workflows?.map(workflow => {
       const title = escape(workflow.name);
-      return '<article class="lm-card wf-card" data-workflow="' + escape(workflow.id) + '"><button type="button" class="wf-card-body" ' +
+      return '<article class="lm-card wf-card" data-workflow="' + escape(workflow.id) + '"><label class="lm-switch wf-enabled"><input type="checkbox" class="lm-toggle" role="switch" aria-label="' + escape(ui.t("enabled")) + ' · ' + title + '" data-toggle-flow' + (workflow.enabled?' checked':'') + '></label><button type="button" class="wf-card-body" ' +
         attributes("open") + '><span class="wf-card-title"><strong>' + title + '</strong><span class="wf-tags">' +
-        ui.badge(workflow.enabled ? "enabled" : "disabled") + '<span class="lm-tag">' + workflow.stepCount + " " + ui.t("steps") +
+        '<span class="lm-tag">' + workflow.stepCount + " " + ui.t("steps") +
         "</span></span></span>" + (workflow.description ? '<span class="wf-card-description">' + escape(workflow.description) + "</span>" : "") +
         '</button><div class="wf-card-flow">' + miniFlow(workflow.stepPreviews ?? [], actions, ui, triggerSummary(workflow.triggers, ui, workflow.schedules)) +
         '<div class="wf-last"><span>' + ui.t("previous") + "</span>" + lastRun(workflow.lastRun) + "</div></div>" +
         '<footer class="lm-actions">' + ui.button("open", attributes("open"), "lm-btn-primary") +
+        ui.button("run", attributes("run") + (workflow.enabled ? "" : " disabled")) +
+        '<div class="wf-more"><button type="button" class="lm-btn" aria-label="' + (sdk.locale==="en"?"More":"更多操作") + '" aria-expanded="false" aria-haspopup="menu" data-menu>•••</button><div class="lm-popover" role="menu" hidden>' +
         ui.button("replay", attributes("history")) + ui.button("trial", attributes("trial")) +
-        ui.button("schedule", attributes("schedule")) + ui.button("delete", attributes("delete"), "lm-btn-ghost") + "</footer></article>";
+        ui.button("schedule", attributes("schedule")) + ui.button("delete", attributes("delete"), "lm-btn-ghost") + "</div></div></footer></article>";
     }).join("");
     return header + errorMarkup() + (list ? '<div class="wf-list">' + list + "</div>" :
       emptyState(escape(ui.t(workflows?"empty":"loading")),workflows?ui.button("add",attributes("add"),"lm-btn-primary"):""));
@@ -120,13 +124,16 @@ export function mount(container, sdk) {
   }
   function draw({ inspector = true, history = true } = {}) {
     if (disposed || sdk.signal.aborted) return;
+    for(const close of menus)close();
+    menus=[];
     if (!workspace) {
-      root.innerHTML = listMarkup();
+      patch(root,listMarkup());
+      menus=[...root.querySelectorAll(".wf-more")].map(popoverMenu);
       return;
     }
     if (!root.querySelector("[data-toolbar]"))
-      root.innerHTML = '<header class="wf-toolbar" data-toolbar></header><div data-banner></div><div data-history></div>' +
-        '<div class="wf-studio-grid"><div class="wf-canvas" data-canvas></div><aside class="wf-inspector" data-inspector></aside></div>';
+      patch(root,'<header class="wf-toolbar" data-toolbar></header><div data-banner></div><div data-history></div>' +
+        '<div class="wf-studio-grid"><div class="wf-canvas" data-canvas></div><aside class="wf-inspector" data-inspector></aside></div>');
     drawChrome();
     if (history) root.querySelector("[data-history]").innerHTML = histories();
     drawCanvas();
@@ -499,6 +506,19 @@ export function mount(container, sdk) {
   };
   root.onchange = event => {
     const input = event.target;
+    if(input.hasAttribute("data-toggle-flow")){
+      if(busy){input.checked=!input.checked;return;}
+      const id=input.closest("[data-workflow]").dataset.workflow;
+      const enabled=input.checked;
+      input.disabled=true;
+      void handle(async()=>{
+        const path="/workflows/"+encodeURIComponent(id);
+        const original=await api(path);
+        await api(path,"PUT",{definition:{...editable(original),enabled},expectedRevision:original.revision});
+        await refresh();
+      }).finally(()=>{ input.disabled=false;input.checked=!!workflows?.find(w=>w.id===id)?.enabled; });
+      return;
+    }
     if (input.matches("[data-run-choice]")) void readRuns(workspace, input.value);
     else if (input.matches("[data-inspector] select")) {
       editField(input);
@@ -588,7 +608,7 @@ export function mount(container, sdk) {
   const ticker = setInterval(() => {
     if (document.hidden || modal) return;
     if (workspace?.mode === "replay" && !workspace.loading && workspace.runs?.some(run => active.has(run.status))) void readRuns(workspace);
-    if (!workspace && !root.contains(document.activeElement) && !root.querySelector("details[open]") && workflows?.some(workflow => active.has(workflow.lastRun?.status))) void refresh().catch(() => {});
+    if (!workspace && !busy && !root.contains(document.activeElement) && !root.querySelector("details[open]") && workflows?.some(workflow => active.has(workflow.lastRun?.status))) void refresh().catch(() => {});
   }, 1500);
   draw();
   const params = new URLSearchParams(globalThis.location?.search), deepLink = params.get("workflow");
@@ -601,7 +621,7 @@ export function mount(container, sdk) {
     .catch(failure => { error = ui.message(failure); draw(); });
   return () => {
     disposed = true;
-    clearInterval(ticker);
+    for(const close of menus)close();clearInterval(ticker);
     unsubscribe?.();
     modal?.close();
 
