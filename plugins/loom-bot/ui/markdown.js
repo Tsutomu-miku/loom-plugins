@@ -26,7 +26,7 @@ export function markdown(text, copyLabel = "Copy") {
       const code = [];
       while (i < lines.length && !/^\x60{3}/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
-      blocks.push('<div class="loom-bot-code"><button type="button" class="lm-btn lm-btn-sm" data-copy-code aria-live="polite">' +
+      blocks.push('<div class="loom-bot-code"><span>' + escape(line.slice(3).trim().slice(0,32) || "code") + '</span><button type="button" class="lm-btn lm-btn-sm" data-copy-code aria-live="polite">' +
         escape(copyLabel) + "</button><pre><code>" + escape(code.join("\n")) + "</code></pre></div>");
       continue;
     }

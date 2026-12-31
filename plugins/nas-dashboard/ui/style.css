@@ -408,4 +408,48 @@ button.nas-shortcut { cursor: pointer; text-align: start; font: inherit; }
 .nas-dot.is-danger { color: var(--status-danger-fg); }
 .nas-dot.is-warn { color: var(--status-warn-fg); }
 .nas-dot.is-info { color: var(--status-info-fg); }
+.nas-page [role=tabpanel]{gap:20px}
+.nas-host-head{border:0;padding:0}
+.nas-host-title .lm-title{font-size:var(--text-display);font-weight:700}
+.nas-host-spec{flex-basis:100%;font:var(--text-sm)/1.6 var(--font-sans);color:var(--text-secondary)}
+.nas-host-actions .nas-view-switch>button{min-height:32px;padding-inline:14px;font-size:var(--text-body)}
+.nas-metrics{background:none;border:0;gap:16px;box-shadow:none}
+.nas-metrics .nas-kpi.lm-card{position:relative;display:block;border:0;border-radius:var(--radius-dialog);padding:20px;overflow:hidden}
+.nas-kpi h2{font-size:var(--text-body);gap:8px}
+.nas-kpi h2 .nas-icon{width:18px;height:18px}
+.nas-kpi .nas-value{font:650 var(--text-kpi)/1.25 var(--font-sans);margin:17px 0 10px;font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+.nas-kpi .nas-metric-summary{font-size:var(--text-sm)}
+.nas-kpi :is(.nas-ring,.nas-io-bars){position:absolute;right:18px;top:51px;width:48px;height:44px}
+.nas-kpi .nas-metric-aside{max-width:42%;text-align:right}
+.nas-metric-temperature .nas-kpi-reading{justify-content:space-between}
+.nas-metric-temperature .nas-thermal{margin-top:0}
+.nas-page .nas-panel{padding:20px;gap:16px;border:0;border-radius:var(--radius-dialog)}
+.nas-summary-row{padding:10px;border-radius:var(--radius-control);transition:background-color var(--control-transition)}
+.nas-summary-row+.nas-summary-row{border:0}
+.nas-chart-rule{stroke:var(--border-subtle);stroke-dasharray:4 6}
+.nas-area-start{stop-opacity:.25}
+.nas-area-end{stop-opacity:0}
+.nas-hero .nas-chart-surface svg{height:210px}
+.nas-hero .nas-hero-controls button{min-height:30px;font-size:var(--text-sm)}
+.nas-tooltip{padding:7px 10px;border:0;border-radius:var(--radius-control);box-shadow:var(--shadow-card);transition:opacity var(--control-transition)}
+.nas-hero-footer{border:0}
+@container nas-dashboard (max-width:950px){
+.nas-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container nas-dashboard (max-width:620px){
+.nas-metrics{gap:10px}
+.nas-metrics .nas-kpi.lm-card,.nas-page .nas-panel{padding:12px}
+.nas-kpi :is(.nas-ring,.nas-io-bars){width:30px;height:30px;top:46px;right:10px}
+.nas-kpi .nas-value{font-size:var(--text-page-title)}
+.nas-kpi .nas-metric-aside{display:none}
+.nas-host-actions .nas-view-switch>button{padding-inline:7px;min-height:44px}
+.nas-host-actions{max-width:100%}
+.nas-metric-temperature .nas-kpi-reading{display:block}
+.nas-hero .nas-chart-surface svg{height:165px}
+}
+
+.nas-chart-surface .nas-focus-point{transition:cx var(--dur-press) var(--ease-out),cy var(--dur-press) var(--ease-out)}
+.nas-tooltip:not([hidden]){animation:lm-enter var(--dur-fast) var(--ease-out)}
+.nas-cockpit .nas-shortcut,.nas-cockpit .nas-pool{border:0;box-shadow:none;background:var(--bg-hover)}
+@media(prefers-reduced-motion:reduce){.nas-tooltip:not([hidden]){animation:none}.nas-chart-surface .nas-focus-point{transition:none}}
 }

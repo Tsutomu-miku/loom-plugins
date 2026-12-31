@@ -123,13 +123,21 @@ export function mount(container, sdk) {
   let chatState = "loading", chatRequest, enginesLoaded = false, nextSessionOffset = null;
   let defaults = {}, applyToChannels = true, savedDefaults;
   let approvalTimer, checkingApprovals = false;
-  let detail=false,closeMenu;
+  let detail=false,closeMenu,menuNode;
   const files=new Map(),streams=new Map();
   const shellKey="loom:shell:"+globalThis.location?.pathname;
   let shellSessions;
   try{shellSessions=new Set(JSON.parse(sessionStorage.getItem(shellKey)??"[]"));}catch{shellSessions=new Set();}
   const rememberShell=()=>{try{sessionStorage.setItem(shellKey,JSON.stringify([...shellSessions]));}catch{/* private mode */}};
-  const showDetail=id=>{detail=true;return loadChat(id).then(()=>{container.querySelector(".loom-bot-chat")?.classList.add("is-detail");});};
+  const showDetail = async id => {
+    detail = true;
+    await loadChat(id);
+    if (sdk.signal.aborted || active !== id) return;
+    const pane = container.querySelector(".loom-bot-chat");
+    pane?.classList.add("is-detail");
+    const messages = pane?.querySelector(".loom-bot-messages");
+    if (messages && globalThis.innerWidth <= 767) messages.scrollTop = messages.scrollHeight;
+  };
   const incoming=new URLSearchParams(globalThis.location?.search);
   const lang=(zh,en)=>sdk.locale==="en"?en:zh;
   let checkingCommand = false, deciding = false;
@@ -229,8 +237,7 @@ export function mount(container, sdk) {
   function sources(data) {
     const source = data.platform ?? data.source;
     const engine = data.effectiveEngine;
-    return '<span class="loom-bot-session-badges"><span class="lm-badge">' + h(source) + '</span>' +
-      (engine ? '<span class="lm-badge" title="' + escape(engineName(engine)) + '">' + escape(engineName(engine)) + '</span>' : '') + '</span>';
+    return '<span class="loom-bot-session-badges">' + [h(source), engine && escape(engineName(engine)), escape(data.model)].filter(Boolean).join(" · ") + '</span>';
   }
   function approvalItems(record) {
     return record.role === "assistant" ? [...new Map((record.tools ?? []).filter(tool =>
@@ -264,6 +271,10 @@ export function mount(container, sdk) {
       }).join("") + '</ul></section>';
   }
   function renderMessage(record, enter, openTools) {
+    const seq = escape(record.seq ?? "sending");
+    const signature = JSON.stringify([record,approvalItems(record)]);
+    nextSignatures.set(seq,signature);
+    if (signatures.get(seq)===signature) return '<article data-reuse data-seq="'+seq+'"></article>';
     const pending = approvalItems(record);
     const ordinary = (record.tools ?? []).filter(tool => tool.status !== "pending_approval");
     const actionCalls = ordinary.filter(tool => tool.tool === "invoke_action");
@@ -274,7 +285,7 @@ export function mount(container, sdk) {
     const tools = toolTags.length ? '<details class="loom-bot-tools" data-message-tools="' + escape(record.seq) + '"' +
       (openTools.has(String(record.seq)) ? " open data-restored" : "") + '><summary>' + h("tool") + ' · ' + toolTags.length +
       '</summary><div class="loom-bot-tool-list">' + toolTags.join("") + '</div></details>' : "";
-    return '<article class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") + (enter ? " lm-enter" : "") +
+    return '<article data-seq="' + seq + '" class="loom-bot-message ' + (record.role === "user" ? "is-user" : "") + (enter ? " lm-enter" : "") +
       '"><strong>' + h(record.role === "user" ? "user" : "title") + '</strong>' +
       (record.role === "assistant" && record.engine ? '<span class="lm-badge loom-bot-message-engine">' +
         escape([engineName(record.engine), record.model].filter(Boolean).join(" · ")) + '</span>' : "") + '<div class="lm-prose loom-bot-text">' +
@@ -363,12 +374,7 @@ export function mount(container, sdk) {
       (nextSessionOffset != null ? btn("moreSessions", "data-more-sessions", "lm-btn-sm") : "") +
       '</div></aside><section class="lm-card loom-bot-conversation">' +
       (selected ? '<div class="loom-bot-session-bar">' + btn("back","data-back","lm-btn-ghost") + '<h2 title="' + escape(selected.title) + '">' + escape(selected.title) +
-        '</h2><div class="loom-bot-session-controls"><div class="loom-bot-selectors"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
-        (busy || !engines.length ? " disabled" : "") + '>' + engineOptions(selected.engine, true) +
-        '</select><select class="lm-select" data-model aria-label="' + h("model") + '"' + (busy || !engines.length ? " disabled" : "") +
-        (modelRequests.has(selected.effectiveEngine) ? ' aria-busy="true"' : "") +
-        (modelErrors.has(selected.effectiveEngine) ? ' title="' + h("engine_models_unavailable") + '"' : "") + '>' +
-        modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select></div>' +
+        '</h2><div class="loom-bot-session-controls">' +
         '<div class="loom-bot-session-menu"><button type="button" data-menu aria-expanded="false" aria-haspopup="menu" class="lm-btn lm-btn-sm" aria-label="' + h("conversationActions") + '">' + h("more") + '</button><div role="menu" hidden class="lm-pop-in lm-popover">' + btn("rename","data-rename") +
         btn("refresh", "data-refresh-chat" + (busy || !engines.length ? " disabled" : ""), "lm-btn-sm") + btn("archive", "data-archive" + (busy ? " disabled" : ""), "lm-btn-sm") +
         btn("remove", "data-delete" + (busy ? " disabled" : ""), "lm-btn-sm lm-btn-danger") + '</div></div></div></div>' +
@@ -377,12 +383,17 @@ export function mount(container, sdk) {
         thread.messages.map(record => renderMessage(record, enterMessages.has(record), openTools)).join("") +
         (busy && localCodex && !defaults.codexFullAccess ? '<div data-command-slot aria-live="polite"></div>' : "") +
         (busy ? '<div data-preview></div><p data-progress class="lm-banner is-info" role="status">' + h(changing ? "switching" : "thinking") + '</p>' : "") + '</div></div>' +
-        '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
+        '<form data-message class="loom-bot-composer"><textarea name="text" rows="2" title="' + h("composerKeys") + '" maxlength="16000" required class="lm-textarea" aria-label="' + h("message") +
         '" placeholder="' + h("message") + '"' + (busy ? " disabled" : "") + '>' + escape(drafts.get(active)) +
-        '</textarea><div data-files></div><div class="loom-bot-composer-foot"><input hidden data-file type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf,text/plain,text/markdown,text/csv">' + (busy?"":btn("addFile","data-attach","lm-btn-sm")) + '<small class="lm-help">' + h("composerKeys") + '</small>' +
+        '</textarea><div data-files></div><div class="loom-bot-composer-foot"><input hidden data-file type="file" multiple accept="image/png,image/jpeg,image/webp,application/pdf,text/plain,text/markdown,text/csv">' + (busy?"":'<button type="button" class="lm-btn" data-attach aria-label="'+h("addFile")+'" title="'+h("addFile")+'"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 11 12 20a6 6 0 0 1-8-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg></button>') + '<div class="loom-bot-selectors"><select class="lm-select" data-engine aria-label="' + h("sessionEngine") + '"' +
+        (busy || !engines.length ? " disabled" : "") + '>' + engineOptions(selected.engine, true) +
+        '</select><select class="lm-select" data-model aria-label="' + h("model") + '"' + (busy || !engines.length ? " disabled" : "") +
+        (modelRequests.has(selected.effectiveEngine) ? ' aria-busy="true"' : "") +
+        (modelErrors.has(selected.effectiveEngine) ? ' title="' + h("engine_models_unavailable") + '"' : "") + '>' +
+        modelOptions(selected.effectiveEngine, selected.model, follow(inheritedModel(selected.effectiveEngine))) + '</select></div>' +
         (localCodex ? '<label class="lm-switch"><input type="checkbox" class="lm-toggle" role="switch" data-shell' + checked(shellSessions.has(active)) +
           (busy ? ' disabled' : '') + '> ' + h(defaults.codexFullAccess ? "shellFull" : "shell") + '</label>' : "") +
-        (busy ? (changing ? "" : btn("stop", "data-stop")) : '<button class="lm-btn lm-btn-primary">' + h("send") + '</button>') +
+        (busy ? (changing ? "" : '<button type="button" class="lm-btn" data-stop aria-label="'+h("stop")+'">■</button>') : '<button class="lm-btn lm-btn-primary" data-send aria-label="'+h("send")+'">↑</button>') +
         '</div></form>' : idle) + '</section></div>';
   }
   function permissionsPanel(data) {
@@ -489,7 +500,7 @@ export function mount(container, sdk) {
       chatState = "ready";
       if (view === "chat") {
         const same = thread?.session.id === previous?.session.id;
-        if (previousState === "ready" && same && previousOffset === nextSessionOffset &&
+        if (!container.querySelector("[data-stop]") && previousState === "ready" && same && previousOffset === nextSessionOffset &&
           JSON.stringify([previousSessions, previous, previousDefaults]) === JSON.stringify([sessions, thread, defaults])) return;
         const lastSeq = previous?.messages.findLast(message => Number.isSafeInteger(message.seq))?.seq ?? 0;
         const fresh = same && previous && thread ? thread.messages.filter(message => message.seq > lastSeq) : [];
@@ -560,7 +571,7 @@ export function mount(container, sdk) {
             state.phase=lang("正在回复…","Replying…");
             state.text=(event.type==="preview"?state.text+event.text:event.text).slice(-64000);
           }
-          if(id===active)paintStream();
+          if(id===active && !paintFrame)paintFrame=requestAnimationFrame(()=>{paintFrame=0;if(!sdk.signal.aborted)paintStream();});
         });
       }
       files.delete(id);
@@ -569,6 +580,7 @@ export function mount(container, sdk) {
     finally { streams.delete(id); sending.delete(id); await loadChat(active).catch(error); }
   }
 
+  let paintFrame=0;
   function paintStream(){
     const state=streams.get(active),preview=container.querySelector("[data-preview]");
     if(!preview||!state)return;
@@ -578,7 +590,58 @@ export function mount(container, sdk) {
     preview.textContent=state.text;
     if(follow)list.scrollTop=list.scrollHeight;
   }
-  let renderedView, renderedThread;
+    // Keep scroll, selection, IME state and open tool details on the live nodes.
+  function reconcileRows(parent, next, key) {
+    const rows = new Map([...parent.children].map(node => [key(node), node]));
+    let cursor = parent.firstElementChild;
+    for (const candidate of [...next.children]) {
+      const current = rows.get(key(candidate));
+      const item = current && (current.hasAttribute("data-command-slot") || current.isEqualNode(candidate) || candidate.hasAttribute("data-reuse"))
+        ? current : candidate;
+      if (item === cursor) cursor = cursor.nextElementSibling;
+      else parent.insertBefore(item, cursor);
+    }
+    while (cursor) {
+      const stale = cursor;
+      cursor = cursor.nextElementSibling;
+      stale.remove();
+    }
+  }
+  const rowKey = el => el.dataset.seq ?? el.dataset.session ??
+    ["data-command-slot","data-preview","data-progress"].find(name=>el.hasAttribute(name)) ?? el.tagName;
+  let previousLocale, signatures = new Map();
+  function patchChat(next, threadChanged) {
+    const find = selector => container.querySelector(selector);
+    const replace = selector => {
+      const old = find(selector), fresh = next.querySelector(selector);
+      if (old && fresh && !old.isEqualNode(fresh)) old.replaceWith(fresh);
+    };
+    const chat = find(".loom-bot-chat");
+    chat.className = next.querySelector(".loom-bot-chat").className;
+    const list = ".loom-bot-sessions .lm-list";
+    reconcileRows(find(list), next.querySelector(list), rowKey);
+    replace(".loom-bot-workspace > .lm-banner");
+    replace("[data-engine-warning]");
+    replace("dialog:not([open])");
+    const stack = ".loom-bot-message-stack";
+    if (threadChanged || !find(stack) || !next.querySelector(stack)) {
+      replace(".loom-bot-conversation");
+      return;
+    }
+    replace(".loom-bot-session-bar h2");
+    for (const attr of ["data-delete","data-archive","data-refresh-chat"]) {
+      find("["+attr+"]").disabled = next.querySelector("["+attr+"]").disabled;
+    }
+    reconcileRows(find(stack), next.querySelector(stack), rowKey);
+    const field = find("[data-message] textarea");
+    const fresh = next.querySelector("[data-message] textarea");
+    if (field.disabled !== fresh.disabled) {
+      field.disabled = fresh.disabled;
+      field.value = drafts.get(active) ?? "";
+    }
+    replace(".loom-bot-composer-foot");
+  }
+  let renderedView, renderedThread, nextSignatures;
   function render(distanceFromBottom, enter = []) {
     if (sdk.signal.aborted) return;
     const animateView = renderedView !== undefined && renderedView !== view;
@@ -590,20 +653,28 @@ export function mount(container, sdk) {
     const openTools = new Set(threadChanged ? [] : [...container.querySelectorAll("[data-message-tools][open]")].map(node => node.dataset.messageTools));
     renderedView = view;
     renderedThread = active;
-    container.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="lm-page-head loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
+    const patch = view === "chat" && !animateView && previousLocale === sdk.locale && container.querySelector(".loom-bot-chat");
+    previousLocale = sdk.locale;
+    if (!patch || threadChanged) signatures.clear();
+    nextSignatures = new Map();
+    const template = document.createElement("template");
+    template.innerHTML = '<section class="lm-workspace loom-bot-workspace"><header class="lm-page-head loom-bot-workspace-bar"><h1 class="lm-title"><img src="/brand/loom-mark.svg" alt="" width="22" height="22">Loom Bot</h1>' +
       '<nav class="lm-tabs loom-bot-views" aria-label="Loom Bot">' + ["chat", "persona", "security"].map(tab =>
         '<button type="button" class="lm-tab" data-view="' + tab + '" aria-pressed="' + String(view === tab) + '">' + h(tab) + '</button>').join("") +
       '</nav></header><div class="lm-banner ' + (notice === "saved" ? "is-ok" : "is-warn") + '" role="status"' + (notice ? "" : " hidden") +
       '>' + h(notice) + (notice === "saved" && savedDefaults ? ' · ' + escape(engineName(defaults.engine || null)) +
         ' · ' + escape(inheritedModel(defaults.engine)) + ' · ' + h("updatedSessions") + escape(savedDefaults.updatedSessions) : "") +
-      '</div>' + (enginesLoaded && !engines.length ? noEngine() : "") +
-      '<div class="loom-bot-view">' + (view === "chat" ? chat(new Set(enter), openTools) :
+      '</div><div data-engine-warning>' + (enginesLoaded && !engines.length ? noEngine() : "") +
+      '</div><div class="loom-bot-view">' + (view === "chat" ? chat(new Set(enter), openTools) :
         '<div class="loom-bot-panel">' + settingsPanel() + '</div>') + '</div>' +
       '<dialog class="lm-dialog"><form method="dialog"><div class="lm-dialog-head"><h2>' + h("remove") +
       '</h2></div><div class="lm-dialog-body">' + h("confirm") + " · " + escape(thread?.session?.title) + '</div><div class="lm-dialog-foot">' +
       '<button autofocus class="lm-btn" value="cancel">' + h("cancel") + '</button><button class="lm-btn lm-btn-destructive" value="confirm">' + h("remove") +
       '</button></div></form></dialog></section>';
-    keepTabPanel(previousView, container.querySelector(".loom-bot-view"), animateView);
+    signatures = nextSignatures;
+    if (patch) patchChat(template.content, threadChanged);
+    else container.replaceChildren(template.content);
+    if (!patch) keepTabPanel(previousView, container.querySelector(".loom-bot-view"), animateView);
     const toolbar=container.querySelector(".loom-bot-views");
     for (const button of container.querySelectorAll("[data-view]")) button.onclick = () => {
       if (view === button.dataset.view) return;
@@ -611,7 +682,7 @@ export function mount(container, sdk) {
       if (view === "chat") loadChat().catch(error); else loadSettings().catch(error);
       render();
     };
-    if(toolbar&&sdk.setToolbar&&globalThis.innerWidth>767){
+    if(!patch&&toolbar&&sdk.setToolbar&&globalThis.innerWidth>767){
       sdk.setToolbar(toolbar);
       container.querySelector(".loom-bot-workspace-bar").hidden=true;
     }
@@ -620,14 +691,15 @@ export function mount(container, sdk) {
       if (item) item.onclick = () => Promise.resolve().then(handler).catch(error);
     };
     for (const button of container.querySelectorAll("[data-session]")) button.onclick = () => showDetail(button.dataset.session).catch(error);
-    closeMenu?.();closeMenu=popoverMenu(container.querySelector(".loom-bot-session-menu"));
+    const nextMenu=container.querySelector(".loom-bot-session-menu");
+    if(nextMenu!==menuNode){closeMenu?.();menuNode=nextMenu;closeMenu=popoverMenu(menuNode);}
     bind("[data-back]",()=>{detail=false;container.querySelector(".loom-bot-chat").classList.remove("is-detail");container.querySelector("[data-history]")?.focus();});
     bind("[data-rename]",async()=>{
       const id=active,title=await promptDialog({root:container,title:t("rename"),label:lang("会话标题","Conversation title"),value:thread.session.title,confirmLabel:t("rename"),cancel:t("cancel"),signal:sdk.signal});
       if(title){await query(sessionPath(id)+"/title","PATCH",{title});await loadChat();}
     });
     const search=container.querySelector("[data-history]");
-    if(search){
+    if(search && !search.oninput){
       const results=container.querySelector("[data-results]"),list=results.nextElementSibling;
       let timer;
       search.oninput=()=>{
@@ -728,7 +800,7 @@ export function mount(container, sdk) {
     paintStream();
     for (const detail of container.querySelectorAll("details[data-restored]"))
       detail.ontoggle = () => { if (!detail.open) delete detail.dataset.restored; };
-    if (messages) messages.scrollTop = typeof distanceFromBottom === "number"
+    if (messages && (!patch || distanceFromBottom!=null || previousScroll===null)) messages.scrollTop = typeof distanceFromBottom === "number"
       ? messages.scrollHeight - distanceFromBottom : previousScroll ?? messages.scrollHeight;
     const persona = container.querySelector("[data-persona]");
     if (persona) {
@@ -769,7 +841,7 @@ export function mount(container, sdk) {
     scheduleApprovalRefresh();
   }
 
-  const off = sdk.onLocaleChange(render);
+  const off = sdk.onLocaleChange(()=>render());
   const commandPoll = setInterval(checkCommand, 1000);
   const poll = setInterval(() => {
     if (view === "chat" && !document.querySelector("dialog[open]") && !container.querySelector("details[open]") && chatState === "ready" && !chatRequest && !document.hidden &&
@@ -804,5 +876,5 @@ export function mount(container, sdk) {
       syncChatModels(thread?.session.effectiveEngine);
     }
   }).catch(error);
-  return () => { closeMenu?.();off(); clearInterval(commandPoll); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
+  return () => { if(paintFrame)cancelAnimationFrame(paintFrame);closeMenu?.();off(); clearInterval(commandPoll); clearInterval(poll); clearTimeout(approvalTimer); container.replaceChildren(); };
 }

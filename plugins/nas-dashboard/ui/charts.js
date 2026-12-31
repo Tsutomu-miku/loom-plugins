@@ -154,6 +154,7 @@ function connectSurface(surface, t, rows, config, geometry) {
   let index;
   function hide() { focus.setAttribute("hidden", ""); tooltip.hidden = true; }
   function show(i) {
+    if (i === index && !tooltip.hidden) return;
     index = i;
     const row = valid[i], px = precision(geometry.x(row.ts));
     crosshair.setAttribute("x1", px);
