@@ -80,6 +80,12 @@ async run(req){
     (token) => sessionStorage.setItem("nas-hub:token", token),
     token,
   );
+  await page.goto(origin + "/overview");
+  const shortcut = page.locator(".overview-ask button[type=button]").first();
+  const draft = await shortcut.innerText();
+  await shortcut.click();
+  await page.waitForFunction(text => globalThis.document.querySelector("[data-message] textarea")?.value === text, draft);
+  assert.equal(await page.locator(".loom-bot-message").count(), 0);
   await page.goto(origin + "/p/loom-bot");
   await page.locator("[data-create]").click();
   const box = page.locator("[data-shell]");
@@ -103,6 +109,8 @@ async run(req){
     const composer = page.locator("[data-message] textarea");
     await page.locator("[data-file]").setInputFiles({name:"note.txt",mimeType:"text/plain",buffer:Buffer.from("hello")});
     await page.locator("[data-files] button").waitFor();
+    const input = await composer.elementHandle();
+    const stack = await page.locator(".loom-bot-message-stack").elementHandle();
     await composer.fill("test");
     await composer.press("Enter");
     const preview = page.locator("[data-command-slot] pre");
@@ -115,6 +123,8 @@ async run(req){
     assert.equal(await preview.locator("strong").count(), 0);
     await page.locator('[data-answer="' + answer + '"]').click();
     await page.getByText(text, { exact: true }).first().waitFor();
+    assert.ok(await input.evaluate(node => node.isConnected));
+    assert.ok(await stack.evaluate(node => node.isConnected));
     console.log("card", answer, "pass");
   }
   await page.setViewportSize({width:390,height:844});

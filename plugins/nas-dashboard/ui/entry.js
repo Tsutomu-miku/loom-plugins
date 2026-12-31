@@ -68,7 +68,7 @@ function metricCards(t, data) {
   const cpuDetail = t("负载 ", "Load ") + loads.join(" / ") + " · IOwait " + percent(iowaitPct);
   const networkRates = pairedValues("↓", bytes(network.rxBytesPerSec, true), "↑", bytes(network.txBytesPerSec, true));
   const cells = [
-    { label: t("CPU 负载", "CPU load"), value: percent(cpu.pct), aside: asideText(loads[0] ?? "—"),
+    { label: t("CPU 负载", "CPU load"), value: percent(cpu.pct), aside: asideText(t("负载 ", "Load ") + (loads[0] ?? "—")),
       summary: t("用户 ", "User ") + percent(userPct) + t(" · 系统 ", " · System ") + percent(systemPct),
       details: cpuDetail, kind: "cpu", glyph: "cpu", visual: ring(cpu.pct), state: tone(cpu.pct, alerts.cpu) },
     { label: t("内存占用", "Memory use"), value: percent(memory?.pct), aside: asideText(bytes(memory?.total)),
@@ -79,15 +79,15 @@ function metricCards(t, data) {
       summary: pairedValues(t("读取 ", "Read "), read, t("写入 ", "Write "), write),
       details: "IOPS " + scalar(iops, "", 1) + " · " + t(metrics.disks.length + " 块物理盘", metrics.disks.length + " physical drives"),
       kind: "disk", glyph: "disk", visual: ioBars(samples.map(row => [row.disk_read_bps, row.disk_write_bps])) },
-    { label: t("封装温度", "CPU temperature"), value: scalar(temperature.primaryC, "°C", 1), aside: asideText(networkRates),
+    { label: t("封装温度", "CPU temperature"), value: scalar(temperature.primaryC, "°C", 1), aside: "",
       summary: t("阈值 ", "Alert at ") + scalar(alerts.temperature, "°C"),
-      details: temperature.sensors.filter(sensor => /^Core \d+/.test(sensor.label)).map(sensor =>
+      details: networkRates + " · " + temperature.sensors.filter(sensor => /^Core \d+/.test(sensor.label)).map(sensor =>
         "C" + sensor.label.match(/\d+/)?.[0] + " " + scalar(sensor.celsius, "°C")).join(" · "),
       kind: "temperature", glyph: "temp", below: thermalScale(t, temperature.primaryC, alerts.temperature),
       state: tone(temperature.primaryC, alerts.temperature) },
   ];
   return '<div class="nas-metrics">' + cells.map(({ label, aside, value, unit, summary, details, kind, glyph, visual, below, state }) =>
-    '<article class="nas-kpi nas-metric-' + kind + (state ? ' is-' + state : "") + '" title="' +
+    '<article class="lm-card nas-kpi nas-metric-' + kind + (state ? ' is-' + state : "") + '" title="' +
     esc([summary, details].filter(Boolean).join(" · ")) + '">' + (visual ?? "") +
     '<div class="nas-kpi-body"><header><h2>' + icon(glyph) + esc(label) + '</h2>' + aside +
     '</header><div class="nas-kpi-reading"><div class="nas-value nas-mono">' + esc(value) +
@@ -174,8 +174,8 @@ export function mountPage(container, sdk) {
     const focusedTab = root.contains(document.activeElement) && document.activeElement.getAttribute("role") === "tab";
     const heroControl = root.contains(document.activeElement) && document.activeElement.closest("[data-hero-dimension], [data-hero-window]");
     const heroSelector = heroControl ? (heroControl.hasAttribute("data-hero-dimension") ? "hero-dimension" : "hero-window") : "";
-    const navigation = '<div class="lm-tabs nas-view-switch" role="tablist" aria-label="' + title(t) + '">' + tTabs().map((label, i) =>
-      '<button type="button" class="lm-tab" role="tab" id="nas-' + tabs[i] + '" aria-controls="nas-panel" aria-selected="' + (current === tabs[i]) +
+    const navigation = '<div class="lm-segmented nas-view-switch" role="tablist" aria-label="' + title(t) + '">' + tTabs().map((label, i) =>
+      '<button type="button" role="tab" id="nas-' + tabs[i] + '" aria-controls="nas-panel" aria-selected="' + (current === tabs[i]) +
       '" tabindex="' + (current === tabs[i] ? "0" : "-1") + '" data-tab value="' + tabs[i] + '">' + label + "</button>").join("") + '</div>';
     root.innerHTML = hostStrip(t, overview, navigation) +
       (current === "overview" ? trafficBanner(t, overview?.cloudTraffic) : "") +

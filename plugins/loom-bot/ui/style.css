@@ -255,4 +255,75 @@
 .loom-bot-conversation{flex:1;min-width:0}
 .loom-bot-composer-foot small{display:none}
 }
+.loom-bot-workspace [data-engine-warning]:empty{display:none}
+.loom-bot-chat>.lm-card{box-shadow:none}
+.loom-bot-sessions{padding:16px 12px;background:var(--bg-surface);border-color:var(--hairline)}
+.loom-bot-sessions .lm-card-head{margin-bottom:10px}
+.loom-bot-sessions [data-create]{height:38px;border-radius:var(--radius-card)}
+.loom-bot-session{display:grid;grid-template-columns:minmax(0,1fr);border:0;text-align:left;gap:4px;border-radius:var(--radius-card);padding:12px 14px;background:none}
+.loom-bot-session strong{font-size:var(--text-body);font-weight:600;color:var(--text-primary)}
+.loom-bot-session[aria-pressed=true]{box-shadow:none}
+.loom-bot-session[aria-pressed=true] strong{color:var(--brand-fg)}
+.loom-bot-session-badges{display:block;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:var(--text-sm);max-width:none}
+.loom-bot-conversation{background:var(--bg-canvas);padding:8px 22px 22px}
+.loom-bot-session-bar{border:0;gap:8px;align-items:center;padding:4px 0;flex-direction:row}
+.loom-bot-session-bar h2{font-size:var(--text-body);font-weight:600;color:var(--text-secondary);margin:0}
+.loom-bot-session-menu [data-menu]{border:0;background:none;box-shadow:none;color:var(--text-secondary)}
+.loom-bot-message-stack,.loom-bot-composer{max-width:780px}
+.loom-bot-message-stack{gap:32px;padding:24px 4px}
+.loom-bot-message{background:none;border:0;padding:0;line-height:1.75}
+.loom-bot-message:not(.is-user)>strong{display:inline-flex;align-items:center;gap:8px}
+.loom-bot-message:not(.is-user)>strong:before{content:"";width:22px;height:22px;background:url('/brand/loom-mark.svg') center/contain no-repeat}
+.loom-bot-message-engine{background:none;box-shadow:none;color:var(--text-muted);font-weight:400}
+.loom-bot-message .lm-prose{font-size:var(--text-reading);line-height:1.8;margin-top:10px}
+.loom-bot-text :is(p,ul,ol){margin-block:0 1em}
+.loom-bot-text :is(h2,h3,h4){margin-block:1.3em .5em;font-size:var(--text-reading);font-weight:650}
+.loom-bot-text>:last-child{margin-bottom:0}
+.loom-bot-message-stack .loom-bot-message.is-user{background:var(--brand-soft);padding:12px 18px;border:0;border-radius:var(--radius-composer) var(--radius-composer) var(--radius-sm) var(--radius-composer)}
+.loom-bot-message.is-user>strong{display:none}
+.loom-bot-message.is-user .lm-prose{margin:0}
+.loom-bot-code{border-radius:var(--radius-card);background:var(--bg-elevated);padding-top:10px;overflow:hidden}
+.loom-bot-code>span{padding:0 16px;font:var(--text-sm) var(--font-mono);color:var(--text-secondary)}
+.loom-bot-code>button{background:none;box-shadow:none;border:0}
+.loom-bot-code>pre{margin:10px 0 0;padding:14px 16px;background:var(--bg-hover);border:0;border-radius:0}
+.loom-bot-composer{padding:12px 14px;background:var(--bg-elevated);box-shadow:var(--shadow-elevated);border:1px solid var(--border-subtle);border-radius:var(--radius-composer);container-type:inline-size}
+.loom-bot-composer:focus-within{box-shadow:var(--shadow-card),0 0 0 3px var(--brand-soft);border-color:var(--brand-border)}
+.loom-bot-composer textarea.lm-textarea{padding:4px 6px;min-height:52px;font-size:var(--text-reading);line-height:1.5}
+.loom-bot-composer-foot{padding:0;gap:8px;justify-content:start;flex-wrap:nowrap}
+.loom-bot-composer-foot button{margin:0;border-radius:var(--radius-pill);flex:none;width:36px;height:36px}
+.loom-bot-composer-foot [data-send],.loom-bot-composer-foot [data-stop]{margin-inline-start:auto;font-size:var(--text-page-title)}
+.loom-bot-composer-foot [data-stop]{color:var(--brand-fg);background:var(--brand-soft)}
+.loom-bot-composer-foot .lm-switch{white-space:nowrap;padding:5px 10px;background:var(--bg-hover);border-radius:var(--radius-pill);font-size:var(--text-sm)}
+.loom-bot-selectors{flex:0 1 auto;gap:4px}
+.loom-bot-selectors .lm-select{min-width:0;width:auto;max-width:185px;border:none;border-radius:var(--radius-pill);background-color:var(--bg-hover);font-size:var(--text-sm)}
+.loom-bot-message-stack [data-progress]{width:fit-content;max-width:100%;border:0;color:var(--brand-fg);background:var(--brand-soft);border-radius:var(--radius-pill);padding:6px 14px;overflow-wrap:anywhere}
+.loom-bot-message-stack [data-preview]:empty{display:none}
+@container(max-width:590px){
+.loom-bot-composer-foot{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:5px}
+.loom-bot-composer-foot .loom-bot-selectors{grid-row:1;grid-column:1/-1}
+.loom-bot-selectors .lm-select{flex:1;width:0;max-width:none}
+.loom-bot-composer-foot :is([data-send],[data-stop]){grid-column:3}
+.loom-bot-composer-foot .lm-switch{width:fit-content;max-width:100%;overflow:auto}
+}
+@media(max-width:767px){
+.loom-bot-workspace-bar:has(~ .loom-bot-view .is-detail){display:none}
+.loom-bot-conversation{padding:4px 12px 12px}
+.loom-bot-message-stack{gap:22px;padding:10px 2px 18px}
+.loom-bot-composer{padding:9px 10px}
+.loom-bot-composer-foot button{width:44px;height:44px}
+.loom-bot-composer textarea.lm-textarea{min-height:40px}
+.loom-bot-workspace [data-back]{align-self:center}
+.loom-bot-chat.is-detail .loom-bot-conversation{animation:lm-enter var(--dur-pop) var(--ease-out)}
+}
+
+.loom-bot-code{margin-block:14px}
+.loom-bot-code>pre code{font-family:var(--font-mono)}
+.loom-bot-message .lm-prose li+li{margin-top:6px}
+@media(max-width:767px){
+.loom-bot-composer .lm-switch{padding-inline:7px}
+.loom-bot-session-bar [data-back]{color:var(--brand-fg);padding-inline:4px}
+.loom-bot-session-bar h2{text-align:center}
+.loom-bot-session-bar [data-menu]{min-height:44px}
+}
+@media(prefers-reduced-motion: reduce){.loom-bot-chat.is-detail .loom-bot-conversation{animation:none}}
 }

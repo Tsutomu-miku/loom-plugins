@@ -379,12 +379,12 @@ test("Loom Bot returns the requested history with its session list only when req
 
 test("Loom Bot renders saved history before slow engine and model discovery", async t => {
   const previous = globalThis.document;
-  globalThis.document = { head: { append() {} }, createElement: () => ({ remove() {} }) };
+  globalThis.document = { head: { append() {} }, createElement: tag => tag === "template" ? {get content(){return this.innerHTML}} : { remove() {} } };
   t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
   const target = {
-    html: "", set innerHTML(value) { this.html = value; },
+    html: "",
     querySelector: selector => selector === "dialog" ? {} : null,
-    querySelectorAll: () => [], replaceChildren() {},
+    querySelectorAll: () => [], replaceChildren(markup) { this.html = markup; },
   };
   const controller = new AbortController();
   const session = { id: "one", source: "channel", platform: "weixin", title: "Chat", engine: null, model: null, effectiveEngine: "codex" };
@@ -410,7 +410,7 @@ test("Loom Bot renders saved history before slow engine and model discovery", as
   assert.ok(calls.includes("engines/codex/models"));
   assert.match(target.html, /Follow default \(current: Codex\)/);
   assert.match(target.html, /Follow default \(current: gpt-current\)/);
-  assert.match(target.html, /WeChat<\/span><span class="lm-badge" title="Codex">Codex/);
+  assert.match(target.html, /loom-bot-session-badges">WeChat · Codex</);
   assert.match(target.html, /loom-bot-message-engine">DSH · prior-model/);
   catalog.resolve({ models: [{ id: "gpt-current", name: "GPT Current" }] });
 });
