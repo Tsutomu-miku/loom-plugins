@@ -8,8 +8,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import test from "node:test";
 import { apply as applyMemory } from "../plugins/memory/host.mjs";
 import { engineEnvironment, createOutputReader } from "../plugins/ai-engines/runner.mjs";
-import { markdown } from "../plugins/loom-bot/ui/markdown.js";
-import { mount as mountBot } from "../plugins/loom-bot/ui/entry.js";
+import { markdown } from "../scripts/render-components.mjs";
 import { scopedDshConfig } from "../plugins/ai-engines/dsh-models.mjs";
 import { installBot } from "../plugins/loom-bot/host.mjs";
 import { installChannelProvider } from "../src/channels/channel-host.mjs";
@@ -377,43 +376,7 @@ test("Loom Bot returns the requested history with its session list only when req
   assert.equal(latest.thread.session.id, latest.sessions[0].id);
 });
 
-test("Loom Bot renders saved history before slow engine and model discovery", async t => {
-  const previous = globalThis.document;
-  globalThis.document = { head: { append() {} }, createElement: tag => tag === "template" ? {get content(){return this.innerHTML}} : { remove() {} } };
-  t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
-  const target = {
-    html: "",
-    querySelector: selector => selector === "dialog" ? {} : null,
-    querySelectorAll: () => [], replaceChildren(markup) { this.html = markup; },
-  };
-  const controller = new AbortController();
-  const session = { id: "one", source: "channel", platform: "weixin", title: "Chat", engine: null, model: null, effectiveEngine: "codex" };
-  const engines = [{ id: "codex", name: "Codex" }, { id: "dsh", name: "DSH" }];
-  const discovery = Promise.withResolvers(), catalog = Promise.withResolvers(), chats = Promise.withResolvers();
-  const requests = new Map([
-    ["engines", discovery.promise], ["engines/codex/models", catalog.promise], ["sessions?thread=latest", chats.promise],
-  ]);
-  const calls = [];
-  const dispose = mountBot(target, { locale: "en", signal: controller.signal, onLocaleChange: () => () => {},
-    apiFetch: async path => { calls.push(path); return requests.get(path); } });
-  t.after(() => { controller.abort(); dispose(); });
-  assert.deepEqual(calls, ["sessions?thread=latest", "engines"]);
-  assert.match(target.html, /Loading conversations/);
-  assert.doesNotMatch(target.html, /No conversations yet|Install an engine provider/);
-  chats.resolve({ sessions: [session], defaults: { engine: "codex", model: "gpt-current" },
-    thread: { session, messages: [{ role: "assistant", engine: "dsh", model: "prior-model", content: "Prior response" }] } });
-  await pause(0);
-  assert.match(target.html, /Prior response/);
-  assert.doesNotMatch(target.html, /Loading conversations/);
-  discovery.resolve({ engines });
-  await pause(0);
-  assert.ok(calls.includes("engines/codex/models"));
-  assert.match(target.html, /Follow default \(current: Codex\)/);
-  assert.match(target.html, /Follow default \(current: gpt-current\)/);
-  assert.match(target.html, /loom-bot-session-badges">WeChat · Codex</);
-  assert.match(target.html, /loom-bot-message-engine">DSH · prior-model/);
-  catalog.resolve({ models: [{ id: "gpt-current", name: "GPT Current" }] });
-});
+// Slow session, engine and model discovery is exercised against Chromium in scripts/check-core.mjs.
 
 test("WeChat reuses a prefetched typing ticket, stops typing, then sends only the final chat message", { timeout: 5000 }, async t => {
   const f = await fixture(t);

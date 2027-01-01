@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: docker-manager
 name: Docker 管理
-version: 2.5.2
+version: 2.6.0
 description: 管理 Docker 容器、镜像、存储卷和网络，支持镜像更新与回滚。
 tags:
   - ops
@@ -25,7 +25,8 @@ host:
   entry: host.mjs
 ui:
   mode: module
-  dir: ui
+  dir: dist
+  styles: [style.css]
   entry: entry.js
   slots:
     - slot: sidebar.nav

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { approvalText, weixinText } from "../plugins/loom-bot/ui/approval-text.js";
-import { markdown } from "../plugins/loom-bot/ui/markdown.js";
+import { approvalText, weixinText } from "../plugins/loom-bot/approval-text.js";
+import { markdown } from "../scripts/render-components.mjs";
 
 test("Weixin hides raw run IDs and preserves ordinary fenced source on a long answer", () => {
   const id = "run_" + randomUUID();
@@ -17,5 +17,5 @@ test("Weixin hides raw run IDs and preserves ordinary fenced source on a long an
   assert.match(result, /with＿underscore/);
   const html = markdown("```sh\nprintf '<tag>'\n```", "复制");
   assert.match(html, /data-copy-code[^>]*>复制<\/button>/);
-  assert.match(html, /<code>printf &#39;&lt;tag&gt;&#39;<\/code>/);
+  assert.match(html, /<code>printf &#x27;&lt;tag&gt;&#x27;<\/code>/);
 });

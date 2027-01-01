@@ -7,7 +7,7 @@ import test from "node:test";
 import { createDockerAgent } from "../deploy/nas-docker-agent.mjs";
 import { captureHost, processContainer, commandSummary } from "../deploy/docker-agent/host-probe.mjs";
 import { noticeContext } from "../plugins/notification-center/context.mjs";
-import { snapshotMarkup } from "../plugins/notification-center/ui/snapshot.js";
+import { snapshotMarkup } from "../scripts/render-components.mjs";
 
 async function fixture(t) {
   const path = await mkdtemp(join(tmpdir(), "loom-diagnostics-"));
