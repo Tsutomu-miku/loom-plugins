@@ -31,12 +31,20 @@ export function mountPage(container, sdk) {
             images.set(
               key,
               sdk
-                .apiFetch("/poster/" + key)
-                .then((r) => r.image)
+                .apiResponse("/poster/" + key)
+                .then((r) => r.blob())
                 .catch(() => null),
             );
-          images.get(key).then((src) => {
-            if (src && target.isConnected) target.src = src;
+          images.get(key).then((blob) => {
+            if (!blob) {
+              images.delete(key);
+              return;
+            }
+            if (!signal.aborted && target.isConnected) {
+              const url = URL.createObjectURL(blob);
+              target.onload = target.onerror = () => URL.revokeObjectURL(url);
+              target.src = url;
+            }
           });
           if (images.size > 18) images.delete(images.keys().next().value);
         }

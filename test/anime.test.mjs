@@ -29,6 +29,7 @@ function fixture(t) {
   const item = {
     id: 22,
     title: "番剧",
+    coverUrl: "/images/Bangumi/202701/cover.jpg",
     type: "TV",
     startDate: new Date(now - hour * 48).toISOString(),
     updatedAt: new Date().toISOString(),
@@ -83,6 +84,10 @@ function fixture(t) {
       );
     }
     assert.equal(headers.Authorization, undefined);
+    if (p === "/images/Bangumi/202701/cover.jpg") {
+      model.covers = (model.covers ?? 0) + 1;
+      return new Response(new Uint8Array([255, 216, 255, 217]));
+    }
     if (p.endsWith("/episodes"))
       return Response.json({
         items: [release(Number(u.searchParams.get("page")), model.lang || "简中")],
@@ -218,6 +223,7 @@ test("Bot and admin routes share state, no credential action, write dry-runs ine
   try {
     assert.equal(Object.keys(actions).length, 10);
     assert.equal(routes["/account"].auth, "admin");
+    assert.equal(routes["/poster/:id"].auth, "admin");
     const run = async (key, input = {}, dry_run = false) => {
       const r = await actions[key].handler({ input, dry_run });
       assert.equal(r.ok, true, r.summary);
@@ -244,4 +250,14 @@ test("Bot and admin routes share state, no credential action, write dry-runs ine
   } finally {
     await dispose();
   }
+});
+test("fixed-origin poster cache serves an image buffer without refetching", async (t) => {
+  const { l, model } = fixture(t);
+  await l.season();
+  const image = await l.poster(22);
+  assert.equal(image.contentType, "image/jpeg");
+  assert.ok(Buffer.isBuffer(image.raw));
+  assert.deepEqual((await l.poster(22)).raw, image.raw);
+  assert.equal(model.covers, 1);
+  await assert.rejects(l.poster(999));
 });

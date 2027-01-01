@@ -196,12 +196,11 @@ export function network(ctx, signal, request = fetch) {
       await mkdir(dir, { recursive: true, mode: 0o700 });
       await writeFile(file, bytes);
     }
-    return (
-      "data:image/" +
-      (bytes[0] === 255 ? "jpeg" : bytes[0] === 137 ? "png" : "webp") +
-      ";base64," +
-      bytes.toString("base64")
-    );
+    return {
+      raw: bytes,
+      contentType: bytes[0] === 255 ? "image/jpeg" : bytes[0] === 137 ? "image/png" : "image/webp",
+      headers: { "Cache-Control": "private, max-age=3600" },
+    };
   }
   return { json, pages, poster, login, subscriptions, write, bind, collections, collect };
 }
