@@ -1,10 +1,12 @@
+import {readdirSync,existsSync} from "node:fs";
+import { buildPlugin } from "../packages/plugin-ui/build.mjs";
 import { copyFile, readFile, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
 for (const plugin of ["memory", "loom-bot", "mail-source"])
   await copyFile("src/context/external-text.mjs", `plugins/${plugin}/external-text.mjs`);
 
-for (const plugin of ["anime", "ai-engines", "connectors", "docker-manager", "host-ops", "loom-bot", "mail-source",
+for (const plugin of ["ai-engines", "connectors", "docker-manager", "host-ops", "loom-bot", "mail-source",
   "hyperos-backup", "memory", "nas-dashboard", "notification-center", "reverse-proxy", "scheduler", "subscriptions", "workflows"]) {
   await copyFile("src/ui/styles.js", `plugins/${plugin}/ui/generated-styles.js`);
 }
@@ -39,6 +41,10 @@ async function writeNotices(plugin, bundles) {
     if (!license) throw new Error("Missing license for " + name);
     notices.push(name + "\n\n" + license.trim().replace(/[ \t\r]+$/gm, ""));
   }
+  if (bundles.some(b=>Object.keys(b.metafile.inputs).some(k=>k.startsWith("packages/plugin-ui/")))) {
+    for(const [label,file] of [["shadcn/ui","packages/plugin-ui/LICENSE.md"],["Tailwind CSS","node_modules/tailwindcss/LICENSE"],["tw-animate-css","node_modules/tw-animate-css/LICENSE"]])
+      notices.push(label+"\n\n"+(await readFile(file,"utf8")).trim());
+  }
   await writeFile(`plugins/${plugin}/THIRD_PARTY_NOTICES.txt`, notices.join("\n\n") + "\n");
 }
 
@@ -68,3 +74,6 @@ await writeNotices("memory", [memoryYaml]);
 
 await build({ ...shared, ...node, entryPoints: ["src/docker-manager/local.mjs"],
   outfile: "plugins/docker-manager/generated-local.mjs" });
+for (const id of readdirSync("plugins").sort()) {
+  if (existsSync(`plugins/${id}/src/entry.tsx`)) await writeNotices(id, [await buildPlugin(id)]);
+}

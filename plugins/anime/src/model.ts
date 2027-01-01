@@ -1,0 +1,96 @@
+export type Group = { id: number; name: string };
+export type Show = {
+  id: number;
+  title: string;
+  cover?: string;
+  updated?: string;
+  day?: string;
+  date?: string;
+  score?: number;
+  votes?: number;
+  type?: string;
+  following?: boolean;
+  groups?: Group[];
+  seasons?: { year: number; season: string }[];
+  cn?: number[];
+};
+export type Delivery = { state: string; message: string; groups?: number[] };
+export type PickResult = {
+  episode: number;
+  status: string;
+  language?: string;
+  locked?: boolean;
+  due?: number;
+  release?: number;
+};
+export type Sub = Omit<Show, "groups"> & {
+  groups: number[];
+  delivery?: Delivery;
+  source?: string;
+  groupNames?: string[];
+  latest?: PickResult;
+  since: number;
+  waiting?: number;
+  wait?: number;
+};
+export type List = { items: Sub[]; blocked: Sub[] };
+export type Detail = Show & {
+  original?: string;
+  groups: Group[];
+  sub?: Sub;
+  subject?: number;
+  total?: number;
+  tags?: string[];
+  summary?: string;
+  description?: string;
+  relations?: { id: number; title: string; relation: string }[];
+  picks: PickResult[];
+  rows: {
+    id: number;
+    title: string;
+    episode?: number;
+    rank: number;
+    subtitleGroupId: number;
+    subtitleGroupName: string;
+    publishedAt: string;
+    language?: string;
+    size: string;
+    magnet?: string;
+    torrent?: string;
+  }[];
+};
+export type Rule = {
+  preferredGroups: number[];
+  blockedGroups: number[];
+  wait: number;
+  enabled: boolean;
+  minScore: number;
+  minVotes: number;
+  resolution: string;
+  excludeTags: string[];
+  excludeTypes: string[];
+};
+export type Status = {
+  mikan: string;
+  bangumi: string;
+  mikanUser?: string;
+  bangumiId?: number;
+  rule: Rule;
+  indexing: boolean;
+  progress: { completed: number; total: number; failed: number };
+};
+export type Preview = { matches: Show[]; unchecked: number };
+export type Diff = {
+  direction: string;
+  revision: string;
+  changes: { op: "add" | "remove" | "replace" | "import"; title: string; groupNames?: string[] }[];
+  conflicts: { title: string; reason: string }[];
+};
+export const now = new Date(Date.now() + 28800000);
+export const quarter = now.getUTCFullYear() * 4 + Math.floor(now.getUTCMonth() / 3);
+export const seasons = ["winter", "spring", "summer", "autumn"];
+export const period = (q: number) => ({ year: Math.floor(q / 4), season: seasons[q % 4] });
+export const day = (s: { day?: string }) => s.day?.replace("星期", "周") || "待定";
+export const date = (s?: string) => (s ? s.slice(5, 16).replace("T", " ") : "暂无更新");
+export const days = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+export const tabs = ["发现", "在追", "字幕组", "自动规则", "账号与同步"];

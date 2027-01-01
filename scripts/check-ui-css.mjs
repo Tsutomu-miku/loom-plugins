@@ -25,8 +25,8 @@ function check(file, available) {
   const content = read(file);
   const location = relative(process.cwd(), file);
   inspected++;
-  for (const [, token] of content.matchAll(/var\(\s*(--[\w-]+)/g)) {
-    if (!available.has(token)) issues.add(location + " references undefined " + token);
+  for (const [match, token] of content.matchAll(/var\(\s*(--[\w-]+)\s*,?/g)) {
+    if (!available.has(token) && !(match.endsWith(',') && /^--(?:radix|tw)-/.test(token))) issues.add(location + " references undefined " + token);
   }
   for (const [, property, value] of content.matchAll(/(?:^|[;{])\s*(animation|transition)(?:-timing-function)?\s*:\s*([^;}]+)/gm)) {
     if (!/^none\b/.test(value) && !/var\(--(?:ease-out(?:-snappy)?|control-transition)\)/.test(value))
@@ -37,7 +37,7 @@ function check(file, available) {
 for (const file of hostCss) check(file, tokens);
 for (const plugin of readdirSync(pluginRoot, { withFileTypes: true })) {
   if (!plugin.isDirectory()) continue;
-  const files = sources(join(pluginRoot, plugin.name, "ui"));
+  const files = sources(join(pluginRoot, plugin.name, existsSync(join(pluginRoot,plugin.name,"src/entry.tsx")) ? "dist":"ui"));
   const sheets = css(files);
   const names = new Set([
     ...tokens, ...sheets.flatMap(file => declarations(read(file))),

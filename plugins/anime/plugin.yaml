@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: anime
 name: 追番
-version: 0.2.1
+version: 0.3.0
 description: 蜜柑季度番表、跨组字幕择优与 Bangumi 评分订阅。只选片，不自动下载。
 tags: [media, anime]
 skills: [SKILL.md]
@@ -9,7 +9,7 @@ host:
   entry: ./host.mjs
 ui:
   mode: module
-  dir: ui
+  dir: dist
   entry: entry.js
   slots:
     - { slot: sidebar.nav, id: anime.nav, label: 追番, group: 工作台, route: /p/anime, icon: Tv, order: 24 }

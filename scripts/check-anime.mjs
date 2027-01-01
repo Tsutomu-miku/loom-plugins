@@ -12,146 +12,206 @@ const assets = join(loom, "web/dist/assets");
 const style = readdirSync(assets).find((x) => /^styles-.*\.css$/.test(x));
 const browser = await chromium.launch({ args: ["--no-proxy-server", "--disable-gpu"] });
 try {
-  for (const width of [1120, 360]) {
-    const page = await browser.newPage({ viewport: { width, height: 820 }, reducedMotion: "reduce" });
+  for (const width of [1440, 390, 360]) {
+    const page = await browser.newPage({
+      viewport: { width, height: 844 },
+      reducedMotion: width === 360 ? "reduce" : "no-preference",
+    });
     const errors = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    page.setDefaultTimeout(5000);
-    await page.route("**/*", (r) => {
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.type() === "error") errors.push(m.text());
+    });
+    page.setDefaultTimeout(6000);
+    let writes = 0,
+      covers = 0,
+      attempts = 0;
+    const slow = Promise.withResolvers();
+    const item = {
+      id: 23,
+      title: "示例新番",
+      cover: "mock",
+      day: "周一",
+      updated: "2027-01-01",
+      cn: [1],
+      groups: [{ id: 1, name: "字幕组" }],
+    };
+    const rows = Array.from({ length: 75 }, (_, id) => ({
+      id,
+      episode: 1,
+      title: "发布 " + id,
+      publishedAt: "2027-01-01",
+      rank: 1,
+      subtitleGroupId: 1,
+      subtitleGroupName: "字幕组",
+    }));
+    const rule = {
+      wait: 6,
+      minScore: 8,
+      minVotes: 100,
+      resolution: "1080p",
+      preferredGroups: [],
+      blockedGroups: [],
+      excludeTypes: [],
+      excludeTags: [],
+    };
+    const sub = {
+      ...item,
+      groups: [],
+      groupNames: ["字幕组"],
+      delivery: { state: "verified", message: "蜜柑已确认订阅 · 字幕组" },
+      latest: { episode: 1, language: "简日双语", status: "selected" },
+    };
+    const data = {
+      status: { mikan: "connected", bangumi: "offline", rule, progress: {} },
+      following: { items: [], blocked: [] },
+      browse_season: { items: [item] },
+      get_detail: { ...item, rows, picks: [{ episode: 1, release: 1, status: "selected" }] },
+      sync_mikan: { changes: [], conflicts: [] },
+      preview_bangumi_rules: { matches: [], unchecked: 0 },
+      group_coverage: { 1: 1 },
+    };
+    await page.route("**/*", async (r) => {
       const p = new URL(r.request().url()).pathname;
       if (p === "/")
         return r.fulfill({
           contentType: "text/html",
+          headers: { "Content-Security-Policy": "style-src 'self'" },
           body: '<!doctype html><link rel="stylesheet" href="/styles.css"><div id="mount"></div>',
         });
       if (p === "/styles.css") return r.fulfill({ path: join(assets, style) });
-      if (p.startsWith("/ui/"))
-        return r.fulfill({ path: fileURLToPath(new URL("../plugins/anime" + p, import.meta.url)) });
-      return r.abort();
+      if (p.startsWith("/ui/")) {
+        if (p.endsWith(".css")) await new Promise((resolve) => setTimeout(resolve, 250));
+        return r.fulfill({
+          path: fileURLToPath(new URL("../plugins/anime/dist/" + p.split("/").at(-1), import.meta.url)),
+        });
+      }
+      if (p.startsWith("/poster/")) {
+        covers++;
+        return r.fulfill({
+          contentType: "image/png",
+          body: Buffer.from(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+            "base64",
+          ),
+        });
+      }
+      if (p === "/subscribe") {
+        writes++;
+        await slow.promise;
+        data.following.items = [sub];
+        data.get_detail.sub = sub;
+        return r.fulfill({ json: sub });
+      }
+      if (p === "/search") {
+        const title = r.request().postDataJSON().keyword;
+        if (title === "旧") await new Promise((resolve) => setTimeout(resolve, 350));
+        return r.fulfill({ json: { items: [{ ...item, title }] } });
+      }
+      if (p === "/get_detail") {
+        attempts++;
+        if (attempts === 1) await new Promise((resolve) => setTimeout(resolve, 450));
+        if (attempts === 2) return r.fulfill({ json: { error: "测试读取失败" } });
+      }
+      if (!data[p.slice(1)]) throw Error("unexpected request " + p);
+      return r.fulfill({ json: data[p.slice(1)] });
     });
     await page.goto("http://localhost/");
     await page.evaluate(async () => {
       const { mountPage } = await import("/ui/entry.js");
-      const item = { id: 23, title: "示例新番", day: "周一", type: "TV", following: false };
-      const rows = Array.from({ length: 75 }, (_, id) => ({
-        id,
-        episode: 1,
-        title: "发布 " + id,
-        publishedAt: "2027-01-01",
-        rank: 1,
-        subtitleGroupName: "字幕组",
-      }));
-      const detail = { ...item, groups: [], rows, picks: [{ episode: 1, release: 1, status: "selected" }] };
-      const fixture = {
-        "/status": { rule: { wait: 6, minScore: 8, minVotes: 100 }, mikan: "connected" },
-        "/browse_season": { items: [item], year: 2027, season: "winter" },
-        "/following": { items: [], blocked: [] },
-        "/get_detail": detail,
-        "/sync_mikan": { changes: [], conflicts: [] },
-      };
-      window.tasks = [];
-      window.pauseDetail = true;
-      window.dispose = mountPage(document.getElementById("mount"), {
-        apiResponse: async (path, options, signal) => {
-          // Deliberately resolve even after abort to exercise the stale-response guard.
-          if ((path === "/get_detail" && window.pauseDetail) || path === "/search")
-            return new Promise((resolve, reject) =>
-              window.tasks.push({
-                signal,
-                done: () =>
-                  resolve(
-                    Response.json(fixture[path] ?? { items: [{ ...item, title: options.body.keyword }] }),
-                  ),
-                fail: () => reject(Error("读取失败")),
-              }),
-            );
-          return Response.json(fixture[path]);
+      const node = document.getElementById("mount");
+      window.bad = 0;
+      function frame() {
+        if (node.firstChild && !window.getComputedStyle(node).getPropertyValue("--background")) window.bad++;
+        window.frame = window.requestAnimationFrame(frame);
+      }
+      frame();
+      const request = (path, o, signal) =>
+        fetch(path, { method: o?.method, body: JSON.stringify(o?.body), signal });
+      window.dispose = await mountPage(node, {
+        signal: new AbortController().signal,
+        theme: "dark",
+        onThemeChange: (fn) => {
+          window.theme = fn;
+          return () => delete window.theme;
         },
-        apiFetch: async (path) => {
-          if (path !== "/subscribe") throw Error("unexpected write " + path);
-          return new Promise((resolve) => {
-            window.posted = (window.posted || 0) + 1;
-            window.finish = () => resolve({ ...item, groups: [], delivery: { message: "已确认" } });
-          });
+        toast: () => {},
+        apiResponse: async (...args) => {
+          const r = await request(...args);
+          const x = args[0] === "/get_detail" ? await r.clone().json() : {};
+          if (x.error) throw Error(x.error);
+          return r;
         },
+        apiFetch: async (...args) => (await request(...args)).json(),
       });
     });
-    const action = (k) => page.locator('[data-act="' + k + '"]').first();
-    const tab = (n) => page.locator('nav [data-act="tab:' + n + '"]').click();
-    const run = (i, method = "done") => page.evaluate(([i, m]) => window.tasks[i][m](), [i, method]);
-    await action("open:23").click();
-    await page.locator("#show-detail h1", { hasText: "示例新番" }).waitFor();
+    const tab = (i) => page.locator('nav [data-act="tab:' + i + '"]').click();
+    const first = page.locator(".an-tile img.loaded").first();
+    await first.waitFor();
+    const url = await first.getAttribute("src");
+    await page.getByText("最新发布", { exact: true }).click();
+    await page.getByText("放送日历", { exact: true }).click();
+    assert.equal(await first.getAttribute("src"), url);
+    assert.equal(covers, 1);
+    await page.evaluate(() => window.theme("light"));
+    assert.equal(await page.locator("#mount").getAttribute("data-plugin-theme"), "light");
+    const poster = page.locator(".an-poster").first();
+    await Promise.all([page.waitForRequest("**/get_detail"), poster.click()]);
     await tab(1);
-    await action("scope:1").click();
-    assert(await page.evaluate(() => window.tasks[0].signal.aborted));
-    await run(0);
-    assert.equal(await page.locator("nav .is-active").innerText(), "在追");
     await tab(0);
-    await action("open:23").click();
-    await run(1, "fail");
-    await action("try").click();
-    await run(2);
-    await page.locator("#compare details").first().waitFor();
-    assert.equal(await page.locator("#compare details").count(), 50);
-    await page.locator("#compare summary").first().click();
-    await action("more").click();
-    assert.equal(await page.locator("#compare details").count(), 75);
-    assert.equal(await page.locator("#compare details[open]").count(), 1);
-    await action("back").click();
-    await action("open:23").click();
-    await page.locator("#compare details").first().waitFor();
-    await page.locator("#prefs input").fill("5");
-    await run(3);
-    await page.locator("#read-note").waitFor({ state: "hidden" });
-    assert.equal(await page.locator("#prefs input").inputValue(), "5");
-    await action("back").click();
+    await poster.click();
+    await page.getByText("重试", { exact: true }).click();
+    await page.locator("button.an-row").first().click();
+    await page.getByText(/再显示/).click();
+    assert.equal(await page.locator("[data-release]").count(), 75);
+    assert.equal(await page.locator("[data-release][data-state=open]").count(), 1);
+    await page.locator("[data-act=back]").click();
     const input = page.locator("#search input");
-    const search = async (text) => {
-      await input.fill(text);
+    for (const title of ["旧", "新"]) {
+      await input.fill(title);
       await input.press("Enter");
-    };
-    await search("慢");
-    await action("cancel").click();
-    await search("旧");
-    await search("新");
-    await run(6);
-    await run(5);
-    await run(4);
-    await page.locator(".an-tile strong", { hasText: "新" }).first().waitFor();
-    assert(await input.evaluate((e) => e === document.activeElement));
-    await action("follow:23").click();
-    assert(await action("follow:23").isDisabled());
-    await page.evaluate(() => document.querySelector(".an-plus").click());
+    }
+    await page.locator(".an-tile strong", { hasText: "新" }).waitFor();
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator(".an-tile strong").innerText(), "新");
+    await input.press("Escape");
+    assert.equal(await input.inputValue(), "");
+    const plus = page.locator(".an-plus").first();
+    await plus.click();
+    assert(await plus.isDisabled());
+    await plus.evaluate((e) => e.click());
     await tab(4);
-    await page.locator("#bind input").fill("fixture");
-    await action("sync:push").click();
+    await page.locator("#bind input").fill("draft");
+    await page.getByText("写入蜜柑", { exact: true }).click();
     await page.getByText("没有待同步的变更").waitFor();
-    assert.equal(await page.locator("#bind input").inputValue(), "fixture");
-    await page.evaluate(() => window.finish());
-    await page.getByText("已确认", { exact: true }).waitFor();
-    assert.equal(await page.evaluate(() => window.posted), 1);
-    assert.equal(await page.locator("nav .is-active").innerText(), "账号与同步");
+    slow.resolve();
+    await page.waitForResponse("**/subscribe");
+    assert.equal(await page.locator("#bind input").inputValue(), "draft");
+    assert.equal(writes, 1);
+    await tab(1);
+    await page.locator(".an-menu button").first().click();
+    await page.locator("[data-slot=portal] [role=menuitem]").last().click();
+    await page.locator("[data-slot=portal] [role=alertdialog]").waitFor();
+    await page.keyboard.press("Escape");
+    await tab(3);
+    await page.getByRole("combobox").click();
+    await page.locator("[data-slot=portal] [role=option]").last().click();
+    await tab(2);
+    await page.getByText("查看本季开坑").click();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await tab(0);
-    const keyword = page.locator("#search input");
-    await keyword.fill("测试");
-    await keyword.press("Escape");
-    assert.equal(await keyword.inputValue(), "");
-    assert.equal(await page.locator('#search [data-act="reset"]').isVisible(), false);
-    await page.locator('select[name="filter"]').selectOption("1");
-    await page.locator(".an-tile").waitFor();
-    assert.equal(await page.locator('.an-plus svg[viewBox="0 0 24 24"]').count(), 1);
-    assert.equal(await page.locator(".an-frame .an-plus").count(), 1);
     assert.equal(
-      await page
-        .locator(".an-cover")
-        .first()
-        .evaluate((el) => window.getComputedStyle(el).aspectRatio),
-      "3 / 4",
+      await page.evaluate(() => {
+        window.cancelAnimationFrame(window.frame);
+        window.dispose();
+        return window.bad;
+      }),
+      0,
     );
-    await page.evaluate(() => window.dispose());
     assert.deepEqual(errors, []);
-    console.log(width, "slow navigation, retry, paging, stale searches, single write, account draft OK");
+    console.log(
+      width,
+      "CSP, delayed CSS, cached poster, theme, cancellation, paging, stale searches, write isolation, portals OK",
+    );
     await page.close();
   }
 } finally {
