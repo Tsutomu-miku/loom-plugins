@@ -37,19 +37,34 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
       release();
     }
   }
-  async function readRemote(only) {
-    const remote = new Map();
+  async function readRemote(only, { scope, preview = false } = {}) {
+    const remote = new Map(),
+      byShow = new Map();
     for (const row of await net.subscriptions()) {
       const id = row.bangumiId;
       ensure(idOK(id));
-      if (only !== undefined && only !== id) continue;
-      if (!remote.has(id)) remote.set(id, { id, title: label(row.bangumiTitle), groups: [], languages: {} });
-      const r = remote.get(id);
-      if (row.subtitleGroupId || row.subtitleGroupName) {
-        const item = await info(id);
-        const matches = item.groups.filter((x) =>
+      if ((only !== undefined && only !== id) || (scope && !scope.has(id))) continue;
+      if (!remote.has(id)) {
+        remote.set(id, { id, title: label(row.bangumiTitle), groups: [], languages: {} });
+        byShow.set(id, []);
+      }
+      if (row.subtitleGroupId || row.subtitleGroupName) byShow.get(id).push(row);
+    }
+    // Keep the signed diff in remote order regardless of lookup completion order.
+    // A preview can use an exact match from a recent catalog. Confirmation and
+    // individual delivery still go through the normal detail freshness checks.
+    async function resolveGroups([id, rows]) {
+      if (!rows.length) return;
+      const r = remote.get(id),
+        key = "info:" + id;
+      const match = (item, row) =>
+        item.groups.filter((x) =>
           row.subtitleGroupId ? x.id === row.subtitleGroupId : x.name === row.subtitleGroupName,
         );
+      let item = preview && Date.now() - store.stamp(key) < 7 * 86400000 && store.get(key);
+      if (!item || rows.some((row) => match(item, row).length !== 1)) item = await info(id);
+      for (const row of rows) {
+        const matches = match(item, row);
         if (matches.length !== 1) {
           r.unknown = true;
           continue;
@@ -59,16 +74,24 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
         r.languages[group] = row.language;
       }
     }
+    const entries = [...byShow];
+    for (let i = 0; i < entries.length; i += 3) {
+      const batch = await Promise.allSettled(entries.slice(i, i + 3).map(resolveGroups));
+      const failed = batch.find((x) => x.status === "rejected");
+      if (failed) throw failed.reason;
+    }
     return remote;
   }
   const delivery = deliveryService({ ctx, store, net, readRemote });
   async function mikan({ direction = "pull", revision } = {}) {
     return exclusive(async () => {
       ensure(["pull", "push", "both"].includes(direction), "请选择同步方向");
-      const remote = await readRemote(),
+      const blocked = new Set(store.blocked().map((x) => x.id));
+      const scope =
+        direction === "push" ? new Set([...blocked, ...store.subs().map((s) => s.id)]) : undefined;
+      const remote = await readRemote(undefined, { scope, preview: !revision }),
         changes = [],
         conflicts = [];
-      const blocked = new Set(store.blocked().map((x) => x.id));
       for (const r of remote.values()) {
         const local = store.sub(r.id);
         if (r.unknown) {
