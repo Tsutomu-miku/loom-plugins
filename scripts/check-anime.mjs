@@ -194,6 +194,20 @@ try {
     await page.locator("[data-slot=portal] [role=alertdialog]").waitFor();
     await page.keyboard.press("Escape");
     await tab(3);
+    // Exercise the host's 44px touch targets without stretching the switch track.
+    const toggle = page.getByRole("switch", { name: "自动加入在追" });
+    await toggle.waitFor();
+    const geometry = await toggle.evaluate((el) => {
+      document.body.classList.add("workbench");
+      try {
+        const { width, height, left, top } = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(left + width / 2, top - 5);
+        return [Math.round(width), Math.round(height), el.contains(hit)];
+      } finally {
+        document.body.classList.remove("workbench");
+      }
+    });
+    assert.deepEqual(geometry, [38, 23, true]);
     await page.getByRole("combobox").click();
     await page.locator("[data-slot=portal] [role=option]").last().click();
     await tab(2);
