@@ -30,7 +30,8 @@ export function mountPage(container, sdk) {
     position = 0,
     dirty = false,
     indexing = false;
-  const writes = new Set();
+  const writes = new Map();
+  const details = new Map();
   const images = new Map();
   const observer = new IntersectionObserver(
     (items) => {
@@ -67,7 +68,7 @@ export function mountPage(container, sdk) {
     note.hidden = !text;
     note.textContent = text;
     if (keep) note.insertAdjacentHTML("beforeend", btn("dismiss", "关闭", "an-link"));
-    if (!keep) toast = setTimeout(() => (note.hidden = true), 3600);
+    toast = setTimeout(() => (note.hidden = true), keep ? 6500 : 3000);
   }
 
   // Keep navigation mounted. Only the latest foreground read may change the visible page.
@@ -201,14 +202,17 @@ export function mountPage(container, sdk) {
     s.back = tabs[s.tab];
     main.hidden = search.hidden = true;
     pane.hidden = false;
-    pane.innerHTML =
-      "<div>" +
-      btn("back", "← " + s.back, "an-link") +
-      "</div>" +
-      skeleton(
-        "番剧详情",
-        known().find((x) => x.id === id),
-      );
+    const cached = details.get(id);
+    if (cached) showDetail(cached);
+    else
+      pane.innerHTML =
+        "<div>" +
+        btn("back", "← " + s.back, "an-link") +
+        "</div>" +
+        skeleton(
+          "番剧详情",
+          known().find((x) => x.id === id),
+        );
     track();
     scroll.scrollTop = 0;
     pane.querySelector("button").focus({ preventScroll: true });
@@ -216,20 +220,38 @@ export function mountPage(container, sdk) {
       "加载发布记录与字幕组…",
       (get) => get("get_detail", { id }),
       (data) => {
-        s.view = data.picks.length ? 0 : 2;
-        s.ep = data.picks.at(-1)?.episode;
-        s.group = data.groups[0]?.id;
-        s.limit = 50;
-        s.detail = data;
-        if (data.sub) watch(data.sub, false);
-        const focused = document.activeElement === pane.querySelector("button");
-        pane.innerHTML = detail(s);
-        track();
-        if (focused) pane.querySelector("button").focus({ preventScroll: true });
-        const bar = q(".an-eps");
-        if (bar) bar.scrollLeft = (bar.querySelector(".an-active")?.offsetLeft ?? 0) - bar.offsetLeft;
+        // A cached page can already have an edit, open version or new write.
+        if (cached && details.get(id) !== cached) return;
+        if (data.rows.length <= 300) details.set(id, data);
+        else details.delete(id);
+        if (details.size > 3) details.delete(details.keys().next().value);
+        if (
+          cached &&
+          ((pane.contains(document.activeElement) &&
+            document.activeElement !== pane.querySelector("button")) ||
+            pane.querySelector("details[open]") ||
+            s.limit > 50 ||
+            scroll.scrollTop > 0)
+        )
+          return;
+        showDetail(data);
       },
+      { quiet: !!cached },
     );
+    function showDetail(data) {
+      s.view = data.picks.length ? 0 : 2;
+      s.ep = data.picks.at(-1)?.episode;
+      s.group = data.groups[0]?.id;
+      s.limit = 50;
+      s.detail = data;
+      if (data.sub) watch(data.sub, false);
+      const focused = document.activeElement === pane.querySelector("button");
+      pane.innerHTML = detail(s);
+      track();
+      if (focused) pane.querySelector("button").focus({ preventScroll: true });
+      const bar = q(".an-eps");
+      if (bar) bar.scrollLeft = (bar.querySelector(".an-active")?.offsetLeft ?? 0) - bar.offsetLeft;
+    }
   }
   function back() {
     leave();
@@ -261,6 +283,7 @@ export function mountPage(container, sdk) {
         if (!d) continue;
         const done = !["syncing", "checking"].includes(d.state);
         if (done) {
+          details.delete(row.id);
           watching.delete(row.id);
           indicate(row.id, false);
           if (job.notify) tell(d.message);
@@ -279,7 +302,7 @@ export function mountPage(container, sdk) {
           const next = view.content.querySelector(selector);
           const slot = q(selector);
           if (next && slot) {
-            const part = row.groups ? ".an-meta" : "small";
+            const part = ".an-meta";
             slot.querySelector(part).replaceWith(next.querySelector(part));
           } else if (slot) slot.remove();
           const head = main.querySelector('[data-act="scope:2"]');
@@ -390,7 +413,11 @@ export function mountPage(container, sdk) {
     for (const button of root.querySelectorAll(
       ".an-plus, .an-hero button, .an-card button, .an-list .lm-btn, #compare .lm-btn",
     )) {
-      const busy = writes.has(keyFor(button));
+      const trigger = writes.get(keyFor(button));
+      const busy =
+        trigger &&
+        (trigger === button ||
+          (trigger.dataset.act && trigger.dataset.act === button.dataset.act && !trigger.isConnected));
       if (busy) {
         button.disabled = true;
         button.setAttribute("aria-busy", "true");
@@ -402,8 +429,8 @@ export function mountPage(container, sdk) {
   }
   async function perform(button, fn) {
     const key = keyFor(button);
-    if (writes.has(key)) return;
-    writes.add(key);
+    if (writes.has(key)) return tell("上一项修改仍在保存，请稍后再试");
+    writes.set(key, button);
     markBusy();
     try {
       await fn();
@@ -417,6 +444,7 @@ export function mountPage(container, sdk) {
   // Write completions update the affected item only, even after the user navigates.
   function changed(id, sub) {
     if (signal.aborted) return;
+    details.delete(id);
     for (const item of known()) if (item.id === id) item.following = !!sub;
     for (const b of main.querySelectorAll('.an-plus[data-act$=":' + id + '"]')) {
       b.dataset.act = (sub ? "open:" : "follow:") + id;
@@ -524,7 +552,8 @@ export function mountPage(container, sdk) {
     if (key === "follow") return follow({ id: n });
     if (key === "retry") {
       const saved = await api("retry", { id: n });
-      changed(n, saved);
+      if (saved.blocked) updateList();
+      else changed(n, saved);
       watch(saved);
       return tell(saved.delivery.message);
     }
@@ -547,6 +576,7 @@ export function mountPage(container, sdk) {
       return tell(result.delivery.message);
     }
     if (key === "lock") {
+      details.delete(x.id);
       x.picks = await api("lock", {
         id: x.id,
         episode: n,
@@ -591,6 +621,8 @@ export function mountPage(container, sdk) {
       )
         return;
       await api("sync_mikan", { direction, revision });
+      details.clear();
+      dirty = true;
       s.diff = null;
       if (s.tab === 4) load(4);
       else if (s.tab === 1) updateList();

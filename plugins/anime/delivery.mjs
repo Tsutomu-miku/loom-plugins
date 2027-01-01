@@ -33,8 +33,11 @@ export function deliveryService({ ctx, store, net, readRemote }) {
       wins[1].episode === wins[0].episode + 1 &&
       wins.every((x) => x.rank >= 3 && x.groupId === wins[0].groupId)
     ) {
-      const old = selected.findLast((x) => previous.includes(x.groupId));
-      if (old && old.rank < Math.min(...wins.map((x) => x.rank))) return [wins[0].groupId];
+      // A later bilingual release can replace *every* old episode winner.
+      // Keep the confirmed rank so this doesn't erase the baseline.
+      const old = selected.findLast((x) => previous.includes(x.groupId) && !x.locked);
+      const rank = old?.rank ?? sub.delivery.rank;
+      if (rank && rank < Math.min(...wins.map((x) => x.rank))) return [wins[0].groupId];
     }
     return previous;
   }
@@ -50,13 +53,23 @@ export function deliveryService({ ctx, store, net, readRemote }) {
   function confirmed(sub, groups) {
     const names = store.get("info:" + sub.id)?.groups ?? [];
     const suffix = groups.map((id) => names.find((g) => g.id === id)?.name ?? "未命名字幕组").join("、");
-    return save(sub, "verified", "蜜柑已确认订阅" + (suffix ? " · " + suffix : ""), groups, {}, binding());
+    const rank = store
+      .picks(sub.id)
+      .findLast((x) => x.status === "selected" && !x.locked && groups.includes(x.groupId))?.rank;
+    return save(
+      sub,
+      "verified",
+      "蜜柑已确认订阅" + (suffix ? " · " + suffix : ""),
+      groups,
+      { rank },
+      binding(),
+    );
   }
   function pending(sub) {
     return ["syncing", "waiting", "retry", "checking"].includes(sub.delivery?.state);
   }
-  function start(sub, previous) {
-    return save(sub, "syncing", "已在追 · 正在同步蜜柑", [], previous ? { previous } : {}, binding());
+  function start(sub, previous, groups = []) {
+    return save(sub, "syncing", "已在追 · 正在同步蜜柑", groups, previous ? { previous } : {}, binding());
   }
   async function publish(sub) {
     const { id } = sub;
@@ -66,6 +79,9 @@ export function deliveryService({ ctx, store, net, readRemote }) {
     const previous = sub.delivery?.previous;
     const carry = previous ? { previous } : {};
     if (!groups.length) return save(sub, "waiting", "待选出中文字幕组，再自动同步蜜柑", [], carry);
+    const allowed = store.get("info:" + id)?.groups ?? [];
+    if (!groups.every((id) => allowed.some((g) => g.id === id)))
+      return save(sub, "conflict", "字幕组不属于这部番，请重新选择");
     const read = async () => (await readRemote(id)).get(id);
     const matches = (row) => row && !row.unknown && sameGroups(row.groups, groups);
     const conflict = () => save(sub, "conflict", "蜜柑已有不同字幕组，请核对同步差异", groups);
@@ -82,6 +98,8 @@ export function deliveryService({ ctx, store, net, readRemote }) {
           await net.write(id, null, false);
           row = await read();
         }
+        if (matches(row)) return confirmed(sub, groups);
+        if (row && (row.unknown || !sameGroups(previous, row.groups))) return conflict();
         if (row) return save(sub, "checking", "旧组退订待核实", groups, { previous, removing: true });
         sent = false;
       } else if (sub.delivery?.removing) sent = false;
@@ -103,7 +121,9 @@ export function deliveryService({ ctx, store, net, readRemote }) {
       : save(sub, "retry", "暂时无法读取蜜柑，将自动重试", groups, carry);
   }
   function drop(sub) {
-    const previous = sub.delivery?.state === "verified" ? sub.delivery.groups : sub.groups;
+    const previous = ["verified", "checking"].includes(sub.delivery?.state)
+      ? sub.delivery.groups
+      : (sub.delivery?.previous ?? sub.groups);
     const canRemove = binding() && (!store.get("binding:" + sub.id) || bound(sub.id)) && previous.length;
     const job = canRemove
       ? { state: "syncing", message: "正在同步蜜柑退订", previous }

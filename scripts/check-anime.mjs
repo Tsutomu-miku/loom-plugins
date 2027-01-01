@@ -98,6 +98,13 @@ try {
     assert.equal(await page.locator("#compare details").count(), 75);
     assert.equal(await page.locator("#compare details[open]").count(), 1);
     await action("back").click();
+    await action("open:23").click();
+    await page.locator("#compare details").first().waitFor();
+    await page.locator("#prefs input").fill("5");
+    await run(3);
+    await page.locator("#read-note").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#prefs input").inputValue(), "5");
+    await action("back").click();
     const input = page.locator("#search input");
     const search = async (text) => {
       await input.fill(text);
@@ -107,9 +114,9 @@ try {
     await action("cancel").click();
     await search("旧");
     await search("新");
+    await run(6);
     await run(5);
     await run(4);
-    await run(3);
     await page.locator(".an-tile strong", { hasText: "新" }).first().waitFor();
     assert(await input.evaluate((e) => e === document.activeElement));
     await action("follow:23").click();

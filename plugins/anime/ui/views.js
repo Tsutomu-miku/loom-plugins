@@ -105,7 +105,7 @@ export function following(s) {
   return `<div class="an-line"><h1>在追 <small>${items.length} 部</small></h1>${btn("tab:4", "同步订阅")}</div><div class="an-layout"><div class="an-stack">
  ${segment("scope", ["全部", "本季更新", "待处理 · " + items.filter(needs).length], s.scope)}
  <section class="lm-card an-list">${shown.map(row).join("") || emptyState(items.length ? { title: "这里没有匹配的番剧", description: "可以切换到全部查看在追清单。", action: btn("scope:0", "查看全部") } : { title: "还没有在追的番剧", description: "从放送日历选一部，或登录蜜柑导入已有订阅。", action: btn("tab:0", "发现新番", primary) })}</section></div>
- <aside class="an-stack">${card("字幕偏好", "<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p>单语先出默认等 " + s.status.rule.wait + " 小时。蜜柑按组提供 RSS，MP 的实际下载由其过滤规则决定。</p>")}${card("防复订名单", blocked.map((x) => `<div class="an-line" data-blocked="${x.id}">${btn("open:" + x.id, x.title, "an-link")}${btn("unblock:" + x.id, "移出名单")}<small>${e(x.delivery?.message)}</small></div>`).join("") || "<p>手动退订后自动加入。重新追番即可移除。</p>", badge(blocked.length))}</aside></div>`;
+ <aside class="an-stack">${card("字幕偏好", "<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p>单语先出默认等 " + s.status.rule.wait + " 小时。蜜柑按组提供 RSS，MP 的实际下载由其过滤规则决定。</p>")}${card("防复订名单", blocked.map((x) => `<div class="an-line" data-blocked="${x.id}">${btn("open:" + x.id, x.title, "an-link")}<div class="an-meta">${["retry", "checking"].includes(x.delivery?.state) ? btn("retry:" + x.id, "核对并重试退订") : x.delivery?.state === "conflict" ? btn("tab:4", "查看差异") : ""}${btn("unblock:" + x.id, "移出名单")}<small>${e(x.delivery?.message)}</small></div></div>`).join("") || "<p>手动退订后自动加入。重新追番即可移除。</p>", badge(blocked.length))}</aside></div>`;
 }
 export function skeleton(title, item) {
   const ghost = '<span class="lm-skeleton an-ghost"></span>';

@@ -105,6 +105,16 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
             if (!groups.length) conflicts.push({ ...s, reason: "尚未选出中文字幕组" });
             else changes.push({ ...s, groups, op: "add" });
           }
+      // A cold panel intent can exist before its group list has arrived.
+      // Only offer a writable diff after validating the group against this show.
+      for (const change of [...changes]) {
+        if (!["add", "replace"].includes(change.op)) continue;
+        const known = store.get("info:" + change.id)?.groups ?? [];
+        if (change.groups.some((id) => !known.some((group) => group.id === id))) {
+          changes.splice(changes.indexOf(change), 1);
+          conflicts.push({ ...change, reason: "请先核实字幕组归属" });
+        }
+      }
       const hash = createHash("sha256")
         .update(JSON.stringify([direction, changes, conflicts, store.subs(), kv.get("mikan")?.token]))
         .digest("hex");

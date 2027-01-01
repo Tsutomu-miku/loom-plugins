@@ -464,3 +464,54 @@ test("only consecutive higher-ranked new episodes upgrade the verified cross-gro
   assert.deepEqual(d.target(sub), [22]);
   assert.deepEqual(d.target({ ...sub, groups: [11] }), [11]);
 });
+
+test("cold panel write, retry and removal return before network and survive a lost receipt", async (t) => {
+  const { l, model } = await connected(t, { down: true });
+  const saved = l.panel({ id: 22 });
+  assert.equal(saved.delivery.state, "syncing");
+  assert.equal(l.listing().items[0].id, 22);
+  assert.equal(model.writes.length, 0);
+  await l.waitForDelivery(22);
+  assert.equal(l.following().items[0].delivery.state, "retry");
+  model.down = false;
+  assert.equal(l.retryPanel({ id: 22 }).delivery.state, "syncing");
+  assert.equal(model.writes.length, 0);
+  await l.waitForDelivery(22);
+  assert.equal(l.following().items[0].delivery.state, "verified");
+  assert.equal(l.following().items[0].title, "番剧");
+  model.lost = true;
+  l.unsubscribe({ id: 22 });
+  await l.waitForDelivery(22);
+  assert.equal(l.following().blocked[0].delivery.state, "checking");
+  assert.equal(l.retryPanel({ id: 22 }).blocked, true);
+  await l.waitForDelivery(22);
+  assert.equal(l.following().blocked[0].delivery.state, "verified");
+  assert.equal(model.writes.length, 2);
+});
+test("even a cold client cannot send an unknown group to Mikan", async (t) => {
+  const { l, model } = await connected(t);
+  l.panel({ id: 22, groups: [9999] });
+  await l.waitForDelivery(22);
+  assert.deepEqual(model.writes, []);
+  assert.equal(l.following().items[0].delivery.state, "conflict");
+});
+test("upgrades still work after bilingual releases replaced every prior winner", () => {
+  const picks = [1, 2].map((episode) => ({ episode, status: "selected", groupId: 22, rank: 4 }));
+  const d = deliveryService({ store: { picks: () => picks } });
+  const sub = { id: 22, groups: [], delivery: { groups: [11], state: "verified", rank: 2 } };
+  assert.deepEqual(d.target(sub), [22]);
+  picks[1].locked = true;
+  assert.deepEqual(d.target(sub), [11]);
+});
+test("an explicit group to cross-group change verifies the replacement", async (t) => {
+  const { l, model } = await connected(t);
+  await l.subscribe({ id: 22, groups: [1] });
+  const changed = l.panel({ id: 22, groups: [] });
+  assert.equal(changed.delivery.state, "syncing");
+  await l.waitForDelivery(22);
+  assert.deepEqual(
+    model.items.map((row) => row.subtitleGroupId),
+    [2],
+  );
+  assert.equal(l.following().items[0].delivery.state, "verified");
+});
