@@ -105,7 +105,7 @@ export function network(ctx, signal, request = fetch) {
     const page = await call(site + "/Home/MyBangumi", { jar });
     const token = page.bytes.toString().match(/\/RSS\/MyBangumi\?token=([a-z0-9%_.~+=/-]+)/i)?.[1];
     ensure(page.ok && token && Object.keys(jar).length, "未取得订阅权限，请检查账号或重新登录");
-    kv.set("mikan", { jar, token: decodeURIComponent(token) });
+    kv.set("mikan", { jar, user: username.trim().slice(0, 1) + "***", token: decodeURIComponent(token) });
   }
   async function privateMikan(path, data) {
     const auth = kv.get("mikan");

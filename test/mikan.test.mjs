@@ -67,3 +67,42 @@ test("one choice per series/episode, waits for bilingual, blocks late backfill",
   assert.equal(select([raw[0], row("Test [01][简日]", 16, 1)], { since: now - 3 * hour }).length, 0);
   assert.equal(select(raw, { done: { 1: 14 } }).length, 1);
 });
+
+test("season and subtitle metadata do not turn single episodes into packs", () => {
+  for (const [title, episode, rank] of [
+    [
+      "[LoliHouse] 【我推的孩子】 第三季 / Oshi no Ko S3 - 11 [WebRip 1080p HEVC-10bit AAC][简繁内封字幕]",
+      11,
+      2,
+    ],
+    [
+      "[梦蓝字幕组]New Doraemon 哆啦A梦新番[536][2018.09.14][哆啦A梦之歌 &关系图卡片][HDTV][BIG5_JP][MP4]",
+      536,
+      3,
+    ],
+    [
+      "名侦探光之美少女！ - EP47 [简／繁] (1080p H.264 AAC SRTx2) {名侦探光之美少女！ | Meitantei Precure! | 名探侦プリキュア！}",
+      47,
+      2,
+    ],
+    ["[2026][GB_JP] Test S2 - 01 [2025.09.06]", 1, 4],
+    ["Test Part 2 - 03 [TC_JP]", 3, 3],
+    ["Test2 - 01 [SC_JP]", 1, 4],
+    ["标题 2 - 01 [GB_JP]", 1, 4],
+    ["Test [简/繁] [12]", 12, 2],
+  ]) {
+    const x = parseRelease(title);
+    assert.deepEqual([x?.episode, x?.rank], [episode, rank], title);
+  }
+  for (const title of [
+    "S3 - 01~11 [简中]",
+    "[01 - 12][GB_JP]",
+    "Test EP01 - 12 [简中]",
+    "[797.5][GB_JP]",
+    "[2026][简中]",
+    "[简中字幕组] Test - 01 [Dual Audio]",
+    "[SC_JP] Test [OVA][01]",
+    "Test [01] [RAW][GB_JP]",
+  ])
+    assert.equal(parseRelease(title), undefined, title);
+});

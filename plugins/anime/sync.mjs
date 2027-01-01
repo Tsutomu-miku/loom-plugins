@@ -7,19 +7,34 @@ import { deliveryService, sameGroups } from "./delivery.mjs";
 // a retry after partial success proposes only the remaining operations.
 export function syncService({ ctx, store, net, info, search, subscribe }) {
   const kv = ctx.kv;
-  let busy = false;
+  let busy = false,
+    idle = Promise.resolve(),
+    worker = false;
   const state = (name) => {
     const x = kv.get(name);
     return x?.expired ? "expired" : x ? "connected" : "offline";
   };
-  const status = () => ({ mikan: state("mikan"), bangumi: state("bangumi") });
-  async function exclusive(run) {
+  const status = () => ({
+    mikanUser: kv.get("mikan")?.user,
+    bangumiId: kv.get("bangumi")?.id,
+    mikan: state("mikan"),
+    bangumi: state("bangumi"),
+  });
+  async function exclusive(run, background = false) {
+    if (background) while (busy) await idle;
     ensure(!busy, "账号同步进行中，请稍后重试");
     busy = true;
+    worker = background;
+    let release;
+    idle = new Promise((resolve) => {
+      release = resolve;
+    });
     try {
       return await run();
     } finally {
       busy = false;
+      worker = false;
+      release();
     }
   }
   async function readRemote(only) {
@@ -93,7 +108,15 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
       const hash = createHash("sha256")
         .update(JSON.stringify([direction, changes, conflicts, store.subs(), kv.get("mikan")?.token]))
         .digest("hex");
-      if (!revision) return { changes, conflicts, revision: hash, direction };
+      if (!revision) {
+        for (const change of changes) {
+          const groups = store.get("info:" + change.id)?.groups ?? [];
+          change.groupNames = change.groups.map(
+            (id) => groups.find((x) => x.id === id)?.name || "未命名字幕组",
+          );
+        }
+        return { changes, conflicts, revision: hash, direction };
+      }
       ensure(hash === revision, "清单已变化，请重新预览");
       for (const change of changes) {
         const { id, groups, op } = change;
@@ -102,6 +125,7 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
           store.follow({ ...store.sub(id), source: "蜜柑", languages: change.languages });
         } else {
           if (op === "remove" || op === "replace") await net.write(id, null, false);
+          if (op === "remove") store.set("remove:" + id, null);
           if (op !== "remove") {
             for (const g of groups) await net.write(id, g, true, change.languages?.[g]);
             delivery.confirmed(store.sub(id), groups);
@@ -147,6 +171,7 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
     check,
     exclusive,
     delivery,
+    assertWritable: () => ensure(!busy || worker, "账号操作进行中，请稍后再试"),
     assertIdle: () => ensure(!busy, "账号同步进行中，请稍后重试"),
   };
 }

@@ -4,8 +4,12 @@ import { join } from "node:path";
 import { parseRelease, selectEpisodes, published, ensure, idOK } from "./mikan.mjs";
 
 export function choose(items, sub, now, locks = {}) {
-  const rows = items.filter((x) => !sub.groups?.length || sub.groups.includes(x.subtitleGroupId));
-  const indexed = new Map(rows.map((row) => [row.id, row]));
+  // The comparison view includes historical episodes. A lock explicitly
+  // overrides the group filter for this episode only.
+  const indexed = new Map(items.map((row) => [row.id, row]));
+  const rows = items.filter(
+    (x) => !sub.groups?.length || sub.groups.includes(x.subtitleGroupId) || locks[x.episode] === x.id,
+  );
   const choices = selectEpisodes(rows, { ...sub, since: 0 }, now);
   const byEpisode = new Map();
   for (const row of items) {
@@ -20,6 +24,7 @@ export function choose(items, sub, now, locks = {}) {
     const row = indexed.get(winner.release);
     byEpisode.set(choice.episode, {
       ...winner,
+      historical: !!sub.since && winner.first < sub.since,
       groupId: row.subtitleGroupId,
       locked: !!locked,
       ready: !!locked || winner.ready,
@@ -99,21 +104,58 @@ export function openStore(dir) {
     set: (key, v) => run("INSERT OR REPLACE INTO catalog VALUES(?,?,?)", key, JSON.stringify(v), Date.now()),
     sub: (id) => get("SELECT value FROM subscriptions WHERE id=?", id),
     subs: () => list("SELECT value FROM subscriptions"),
-    blocked: () => db.prepare("SELECT * FROM blocked").all(),
-    follow(s) {
+    blocked: () =>
+      db
+        .prepare("SELECT * FROM blocked")
+        .all()
+        .map(({ id, title }) => ({
+          id,
+          title,
+          delivery: get("SELECT value FROM catalog WHERE key=?", "remove:" + id),
+        })),
+    unblock(id) {
       atomic(() => {
+        run("DELETE FROM blocked WHERE id=?", id);
+        run("DELETE FROM catalog WHERE key=?", "remove:" + id);
+      });
+    },
+    follow(s, binding) {
+      atomic(() => {
+        if (binding !== undefined)
+          run(
+            "INSERT OR REPLACE INTO catalog VALUES(?,?,?)",
+            "binding:" + s.id,
+            JSON.stringify(binding),
+            Date.now(),
+          );
         run("DELETE FROM blocked WHERE id=?", s.id);
+        run("DELETE FROM catalog WHERE key=?", "remove:" + s.id);
         run("INSERT OR REPLACE INTO subscriptions VALUES(?,?)", s.id, JSON.stringify(s));
       });
     },
-    unfollow(id, title) {
+    unfollow(id, title, job = null, binding) {
       atomic(() => {
+        if (binding !== undefined)
+          run(
+            "INSERT OR REPLACE INTO catalog VALUES(?,?,?)",
+            "binding:" + id,
+            JSON.stringify(binding),
+            Date.now(),
+          );
         run("DELETE FROM subscriptions WHERE id=?", id);
         run("DELETE FROM picks WHERE show=?", id);
         run("INSERT OR REPLACE INTO blocked VALUES(?,?)", id, title);
+        run("INSERT OR REPLACE INTO catalog VALUES(?,?,?)", "remove:" + id, JSON.stringify(job), Date.now());
       });
     },
-    rows: (id) => list("SELECT value FROM releases WHERE show=? ORDER BY id DESC", id),
+    // Apply parser improvements to cached releases on read, without fetching
+    // a whole season or rewriting the release table during activation.
+    rows: (id) =>
+      list("SELECT value FROM releases WHERE show=? ORDER BY id DESC", id).map((row) => {
+        if (row.rank || !row.magnet) return row;
+        const parsed = parseRelease(row.title);
+        return parsed ? { ...row, ...parsed } : row;
+      }),
     update(id, rows) {
       const insert = db.prepare("INSERT OR REPLACE INTO releases VALUES(?,?,?)");
       atomic(() => {
@@ -121,6 +163,15 @@ export function openStore(dir) {
         for (const row of rows) insert.run(id, row.id, JSON.stringify(row));
       });
     },
+    counts: () =>
+      new Map(
+        db
+          .prepare(
+            "SELECT show, sum(status='selected') selected, sum(status='waiting_bilingual') waiting FROM picks GROUP BY show",
+          )
+          .all()
+          .map((row) => [row.show, { selected: row.selected, waiting: row.waiting }]),
+      ),
     picks: (id) => list("SELECT value FROM picks WHERE show=? ORDER BY episode", id),
     record(id, choices) {
       const save = db.prepare("INSERT INTO picks VALUES(?,?,?,?,?,?)");
