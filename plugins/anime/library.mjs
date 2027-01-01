@@ -62,13 +62,16 @@ export function library(ctx, signal, request) {
       );
     return pending.get(key);
   }
-  async function cached(key, ttl, fn, stale = false) {
+  async function cached(key, ttl, fn, stale = false, index) {
     if (Date.now() - store.stamp(key) < ttl) return store.get(key);
     return once(key, async () => {
       try {
         const value = await fn();
         signal.throwIfAborted();
-        store.set(key, value);
+        store.atomic(() => {
+          index?.(value);
+          store.set(key, value);
+        });
         return value;
       } catch (e) {
         const saved = store.get(key);
@@ -98,10 +101,12 @@ export function library(ctx, signal, request) {
       hour,
       async () => {
         const items = (await net.pages(mik + "bangumi?year=" + year + "&season=" + season)).map(basic);
-        for (const item of items) store.set("base:" + item.id, item);
         return items;
       },
       true,
+      (items) => {
+        for (const item of items) store.set("base:" + item.id, item);
+      },
     );
     return { year, season, items: data.map(summary), asOf: store.stamp(key) };
   }
@@ -114,15 +119,17 @@ export function library(ctx, signal, request) {
         .map((x) => [x.id, x]),
     );
     const page = await net.json(mik + "search?q=" + encodeURIComponent(q) + "&pageSize=100");
-    for (const row of page.items)
-      if (idOK(row.bangumiId) && !result.has(row.bangumiId)) {
-        const id = row.bangumiId;
-        const base = store.get("base:" + id) ?? { id, title: label(row.bangumiTitle) };
-        if (base.title) {
-          store.set("base:" + id, base);
-          result.set(id, summary(base));
+    store.atomic(() => {
+      for (const row of page.items)
+        if (idOK(row.bangumiId) && !result.has(row.bangumiId)) {
+          const id = row.bangumiId;
+          const base = store.get("base:" + id) ?? { id, title: label(row.bangumiTitle) };
+          if (base.title) {
+            store.set("base:" + id, base);
+            result.set(id, summary(base));
+          }
         }
-      }
+    });
     return { items: [...result.values()] };
   }
   async function info(id) {
@@ -137,7 +144,6 @@ export function library(ctx, signal, request) {
           /^https?:\/\/(?:bgm\.tv|bangumi\.tv|chii\.in)\/subject\/(\d+)\/?$/.exec(m.bangumiUrl)?.[1],
         );
         const base = basic(m);
-        store.set("base:" + id, base);
         return {
           ...base,
           subject: idOK(subject) ? subject : null,
@@ -149,6 +155,8 @@ export function library(ctx, signal, request) {
         };
       },
       true,
+      ({ id, title, original, day, type, date, updated, cover, seasons }) =>
+        store.set("base:" + id, { id, title, original, day, type, date, updated, cover, seasons }),
     );
   }
   async function metadata(item) {
@@ -184,12 +192,14 @@ export function library(ctx, signal, request) {
       const raw = await net.pages(mik + "bangumi/" + id + "/episodes");
       const rows = [...new Map(raw.map((r) => [r.id, normalize(r, id)])).values()];
       signal.throwIfAborted();
-      store.update(id, rows);
-      store.set("cn:" + id, [
-        ...new Set(rows.filter((x) => x.rank && idOK(x.subtitleGroupId)).map((x) => x.subtitleGroupId)),
-      ]);
-      store.set(key, rows.length);
-      store.set("updated:" + id, stamp ?? null);
+      store.atomic(() => {
+        store.update(id, rows);
+        store.set("cn:" + id, [
+          ...new Set(rows.filter((x) => x.rank && idOK(x.subtitleGroupId)).map((x) => x.subtitleGroupId)),
+        ]);
+        store.set(key, rows.length);
+        store.set("updated:" + id, stamp ?? null);
+      });
       return rows;
     });
   }
@@ -271,15 +281,17 @@ export function library(ctx, signal, request) {
   function enqueue(id) {
     void once("deliver:" + id, () =>
       sync.exclusive(async () => {
+        await new Promise((resolve) => setImmediate(resolve));
         signal.throwIfAborted();
         const sub = store.sub(id);
         if (!sub) return sync.delivery.remove(id);
         if (!sync.delivery.pending(sub)) return;
         if (sub.delivery.state === "checking") return sync.delivery.publish(sub);
         try {
-          await info(id);
-          await releases(id);
-          decide(id);
+          const item = await info(id);
+          sub.title = item.title;
+          const rows = await releases(id);
+          decide(id, rows);
         } catch {
           if (!signal.aborted)
             store.follow({
@@ -297,11 +309,11 @@ export function library(ctx, signal, request) {
     guard(id);
     const old = store.sub(id),
       base = store.get("base:" + id);
-    if (!base?.title) return subscribe(input);
+    const infoGroups = store.get("info:" + id)?.groups;
     const groups = input.groups === undefined ? (old?.groups ?? []) : input.groups;
     ensure(
       Array.isArray(groups) &&
-        groups.every((g) => idOK(g) && store.get("info:" + id)?.groups?.some((x) => x.id === g)),
+        groups.every((g) => idOK(g) && (!infoGroups || infoGroups.some((x) => x.id === g))),
       "请先核对字幕组",
     );
     const wait = input.wait === undefined ? old?.wait : input.wait;
@@ -309,7 +321,7 @@ export function library(ctx, signal, request) {
     const sub = {
       ...old,
       id,
-      title: base.title,
+      title: base?.title ?? old?.title ?? "正在获取番名",
       groups: [...new Set(groups)],
       wait,
       locks: old?.locks ?? {},
@@ -327,10 +339,33 @@ export function library(ctx, signal, request) {
             ? old.groups
             : null);
       sync.delivery.start(sub, previous);
-    } else store.follow(sub);
-    if (sync.delivery.pending(store.sub(id))) enqueue(id);
-    else decide(id);
-    return store.sub(id);
+    } else if (old.wait !== sub.wait)
+      store.atomic(() => {
+        store.follow(sub);
+        decide(id);
+      });
+    const saved = store.sub(id);
+    if (sync.delivery.pending(saved)) enqueue(id);
+    return saved;
+  }
+  function retryPanel({ id }) {
+    guard(id);
+    const sub = store.sub(id);
+    if (!sub) {
+      const job = store.get("remove:" + id);
+      ensure(
+        job && ["retry", "checking"].includes(job.state) && sync.delivery.bound(id),
+        "请到账号与同步核对退订差异",
+      );
+      const delivery = { ...job, state: "syncing", message: "正在重新核对退订" };
+      store.set("remove:" + id, delivery);
+      enqueue(id);
+      return { id, blocked: true, delivery };
+    }
+    const previous = sync.delivery.bound(id) ? sub.delivery?.previous : undefined;
+    const saved = sync.delivery.start(sub, previous);
+    enqueue(id);
+    return saved;
   }
   function unsubscribe({ id }) {
     guard(id);
@@ -349,18 +384,26 @@ export function library(ctx, signal, request) {
   function lock({ id, episode, releaseId }, background = false) {
     guard(id);
     const sub = store.sub(id);
-    const pick = decide(id).find((x) => x.episode === episode);
+    const rows = store.rows(id);
+    const pick =
+      sub &&
+      choose(rows, { ...sub, wait: sub.wait ?? rules().wait }, Date.now(), sub.locks).find(
+        (x) => x.episode === episode,
+      );
     ensure(sub && (pick?.release || releaseId !== undefined), "请先追番并选择有中文字幕的集数");
     if (releaseId !== undefined) {
-      const row = store.rows(id).find((x) => x.id === releaseId);
+      const row = rows.find((x) => x.id === releaseId);
       ensure(
         row && row.episode === episode && row.rank && row.magnet && published(row.publishedAt) <= Date.now(),
         "请选择本集有效的中文字幕版本",
       );
     }
     sub.locks[episode] = releaseId ?? pick.release;
-    store.follow(sub);
-    const picks = decide(id);
+    let picks;
+    store.atomic(() => {
+      store.follow(sub);
+      picks = decide(id, rows);
+    });
     if (background && sync.delivery.pending(sub)) {
       enqueue(id);
       return picks;
@@ -382,7 +425,7 @@ export function library(ctx, signal, request) {
     return {
       items: store
         .subs()
-        .map((x) => ({ ...summary(store.get("base:" + x.id)), ...x, picks: store.picks(x.id) })),
+        .map((x) => ({ ...summary(store.get("base:" + x.id) ?? x), ...x, picks: store.picks(x.id) })),
       blocked: store.blocked(),
     };
   }
@@ -459,7 +502,9 @@ export function library(ctx, signal, request) {
   function configure(input) {
     const value = validate({ ...rules(), ...input });
     store.set("rules", value);
-    for (const sub of store.subs()) decide(sub.id);
+    store.atomic(() => {
+      for (const sub of store.subs()) decide(sub.id);
+    });
     return value;
   }
   const sync = syncService({ ctx, store, net, info, search, subscribe: follow });
@@ -486,8 +531,8 @@ export function library(ctx, signal, request) {
               const current = store.sub(sub.id);
               if (!current) return;
               if (sync.delivery.pending(current)) {
-                if (current.delivery.state !== "checking" && !store.get("info:" + current.id))
-                  await info(current.id);
+                if (current.delivery.state !== "checking")
+                  current.title = (store.get("info:" + current.id) ?? (await info(current.id))).title;
                 await sync.delivery.publish(current);
               } else if (
                 !current.groups.length &&
@@ -496,10 +541,8 @@ export function library(ctx, signal, request) {
               ) {
                 const groups = sync.delivery.target(current);
                 if (!sameGroups(current.delivery.groups, groups)) {
-                  const upgrade = sync.delivery.start(current, current.delivery.groups);
-                  // Preserve the evaluated upgrade across restarts.
-                  store.follow({ ...upgrade, delivery: { ...upgrade.delivery, groups } });
-                  await sync.delivery.publish(store.sub(current.id));
+                  const upgrade = sync.delivery.start(current, current.delivery.groups, groups);
+                  await sync.delivery.publish(upgrade);
                 }
               }
             })
@@ -523,6 +566,7 @@ export function library(ctx, signal, request) {
     subscribe,
     unsubscribe,
     retry,
+    retryPanel,
     listing,
     following,
     waitForDelivery: (id) => pending.get("deliver:" + id),

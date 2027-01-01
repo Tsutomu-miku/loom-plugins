@@ -88,6 +88,7 @@ export function openStore(dir) {
       .map((x) => JSON.parse(x.value));
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   function atomic(fn) {
+    if (db.isTransaction) return fn();
     db.exec("BEGIN IMMEDIATE");
     try {
       fn();
@@ -98,6 +99,7 @@ export function openStore(dir) {
     }
   }
   return {
+    atomic,
     close: () => db.close(),
     get: (key) => get("SELECT value FROM catalog WHERE key=?", key),
     stamp: (key) => db.prepare("SELECT stamp FROM catalog WHERE key=?").get(key)?.stamp ?? 0,
@@ -174,11 +176,15 @@ export function openStore(dir) {
       ),
     picks: (id) => list("SELECT value FROM picks WHERE show=? ORDER BY episode", id),
     record(id, choices) {
+      // Avoid a WAL commit for every unchanged show on each inspection.
+      const old = db.prepare("SELECT value FROM picks WHERE show=? ORDER BY episode").all(id);
+      const values = choices.map((x) => JSON.stringify(x));
+      if (old.length === values.length && old.every((x, i) => x.value === values[i])) return;
       const save = db.prepare("INSERT INTO picks VALUES(?,?,?,?,?,?)");
       atomic(() => {
         run("DELETE FROM picks WHERE show=?", id);
-        for (const x of choices)
-          save.run(id, x.episode, x.status, x.magnet ?? null, x.torrent ?? null, JSON.stringify(x));
+        for (const [i, x] of choices.entries())
+          save.run(id, x.episode, x.status, x.magnet ?? null, x.torrent ?? null, values[i]);
       });
     },
   };

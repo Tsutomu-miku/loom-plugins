@@ -122,7 +122,7 @@ export function apply(ctx) {
       }
     },
   });
-  route("POST", "/retry", (l, x) => l.retry(x));
+  route("POST", "/retry", (l, x) => l.retryPanel(x));
   route("POST", "/lock", (l, x) => l.lock(x, true));
   route("POST", "/unblock", (l, x) => l.unblock(x));
   route("POST", "/account", (l, x) => l.sync.account(x));
