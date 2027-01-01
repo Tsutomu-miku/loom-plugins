@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: anime
 name: 追番
-version: 0.3.0
+version: 0.3.1
 description: 蜜柑季度番表、跨组字幕择优与 Bangumi 评分订阅。只选片，不自动下载。
 tags: [media, anime]
 skills: [SKILL.md]
