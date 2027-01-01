@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: hyperos-backup
 name: 澎湃备份
-version: "0.1.0"
+version: "0.1.1"
 description: 查看独立 HyperVault 接收端上的小米手机备份，按需核对清单、分片与文件摘要。
 tags: [nas, backup]
 host:
