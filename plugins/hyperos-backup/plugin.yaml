@@ -1,0 +1,16 @@
+api_version: hub-plugin/v1
+id: hyperos-backup
+name: 澎湃备份
+version: "0.1.0"
+description: 查看独立 HyperVault 接收端上的小米手机备份，按需核对清单、分片与文件摘要。
+tags: [nas, backup]
+host:
+  entry: "./host.mjs"
+ui:
+  mode: module
+  dir: "./ui"
+  entry: entry.js
+  slots:
+    - { slot: sidebar.nav, id: hyperos-backup.nav, label: 澎湃备份, route: /p/hyperos-backup, group: 主机与运维, icon: HardDrive, order: 13 }
+    - { slot: page, id: hyperos-backup.page, label: 澎湃备份, route: /p/hyperos-backup, export: mountPage }
+    - { slot: command, id: hyperos-backup.open, label: 查看澎湃备份, route: /p/hyperos-backup }
