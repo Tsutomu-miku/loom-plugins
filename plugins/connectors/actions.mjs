@@ -16,7 +16,22 @@ const row = (driver, id, risk, name, en, description, properties = {}, required 
   input_schema: { type: "object", additionalProperties: false, properties: { connectorId, ...properties }, required },
 });
 
+const rating = { minScore: { type: "number", minimum: 0, maximum: 10 }, minVotes: int(1, 1000000) };
+const mikanId = int(1, 100000000);
+const anime = (id, risk, name, en, description, props, required) => ({
+  ...row("moviepilot", "mikan_" + id, risk, name, en, description, props, required),
+  timeout_seconds: id === "sync" ? 300 : 90, ...(risk === "write" && { supports_dry_run: true }),
+});
+
 export const definitions = [
+  anime("search","read","蜜柑搜番","Find Mikan anime","按中日文番名搜索，返回蜜柑 id。多季先确认具体条目。", { keyword:string(80) }, ["keyword"]),
+  anime("ranking","read","Bangumi 高分新番","Rank new anime","只读预览本季已开播且蜜柑条目链接匹配的高分新番，默认 8 分、100 人。",rating),
+  anime("preview","read","蜜柑字幕预览","Preview subtitles","按蜜柑 id 查看各集最优字幕组，中日双语优先于简中、繁中。", {mikanId}, ["mikanId"]),
+  anime("list","read","我的蜜柑追番","List Mikan subscriptions","列出 Loom 订阅、高分规则、待确认集数和同步结果。"),
+  anime("subscribe","write","蜜柑订阅新番","Subscribe to anime","Loom 追更到 115，默认仅新集。只有明确要求补番才传 fromEpisode 起始集。", {mikanId,fromEpisode:int(1,999)}, ["mikanId"]),
+  anime("unsubscribe","write","蜜柑取消订阅","Unsubscribe from anime","停止 Loom 追更并排除自动重订。不删除已下载内容。", {mikanId}, ["mikanId"]),
+  anime("rule","write","Bangumi 自动订阅规则","Configure automatic subscriptions","明确要求开启后才设 enabled=true。关闭只停止自动添加，保留已有订阅。", {...rating,enabled:{type:"boolean"}}, ["enabled"]),
+  anime("sync","write","蜜柑追番同步","Sync Mikan episodes","定时检查高分规则与新集，选择有中文字幕的单集提交给 MP 115。支持 dry_run。"),
   { driver: null, id: "mutate", risk: "write", name: "受控写操作", en: "Managed write",
     description: "通过开启受控完整写的连接器发送 POST 或 PUT。此动作会实际提交请求。JSON body 和 form 二选一，查看能力说明书了解安全预览流程。",
     input_schema: mutateSchema, timeout_seconds: 120 },
