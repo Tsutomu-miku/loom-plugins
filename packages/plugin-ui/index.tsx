@@ -12,7 +12,7 @@ import {
   Popover,
   Tooltip,
 } from "radix-ui";
-import { Check, ChevronDown, Ellipsis, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Ellipsis, Loader2, type LucideIcon } from "lucide-react";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { cva, type VariantProps } from "class-variance-authority";
@@ -243,4 +243,25 @@ export function PopoverPortal({ children }: { children: ReactNode }) {
 }
 export function TooltipPortal({ children }: { children: ReactNode }) {
   return <Tooltip.Portal container={usePortalContainer()}>{children}</Tooltip.Portal>;
+}
+
+export function EmptyState({
+  icon: Icon,
+  title,
+  description,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  description?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div data-slot="empty" className="ui-empty flex flex-col items-center gap-2">
+      <Icon size={28} aria-hidden />
+      <strong>{title}</strong>
+      {description && <p>{description}</p>}
+      {children}
+    </div>
+  );
 }

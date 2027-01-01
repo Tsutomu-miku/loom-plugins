@@ -27,6 +27,9 @@
 .animate-in {
   animation: anime-enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--ease-out) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none);
 }
+.flex-col {
+  flex-direction: column;
+}
 .items-center {
   align-items: center;
 }
@@ -67,6 +70,7 @@
   --tw-enter-opacity: 0;
 }
 :scope {
+  --loom-ui-ready: 1;
   --background: var(--bg-surface);
   --foreground: var(--text-primary);
   --card: var(--bg-elevated);
@@ -258,6 +262,16 @@ button.ui-switch:after {
 .ui-badge.ui-brand {
   background: var(--brand-soft);
   color: var(--brand-fg);
+}
+.ui-empty {
+  padding: 32px 16px;
+  color: var(--muted-foreground);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.ui-empty strong {
+  color: var(--foreground);
+  font-size: var(--text-card-title);
 }
 @keyframes anime-enter {
   from {

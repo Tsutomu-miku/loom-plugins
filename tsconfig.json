@@ -8,7 +8,10 @@
     "strict": true,
     "noUnusedLocals": true,
     "skipLibCheck": true,
-    "paths": { "@loom/plugin-ui": ["./packages/plugin-ui/index.tsx"] }
+    "paths": {
+      "@loom/plugin-sdk": ["./packages/plugin-sdk/index.d.ts"],
+      "@loom/plugin-ui": ["./packages/plugin-ui/index.tsx"]
+    }
   },
   "include": ["packages/plugin-ui/**/*.tsx", "plugins/*/src/**/*.ts", "plugins/*/src/**/*.tsx"]
 }

@@ -116,7 +116,7 @@ node scripts/check-anime.mjs ../loom
 
 ## 新插件界面
 
-新插件使用 [React 插件底座](packages/plugin-ui/README.md)，参考 `plugins/anime/src`。宿主按 `plugin.yaml` 加载 `dist`，不在 NAS 上安装前端依赖。
+运行 `npm run create:plugin -- sample-page` 生成可直接构建的页面。新插件使用 [React 插件底座](packages/plugin-ui/README.md)，参考 `plugins/anime/src`。宿主按 `plugin.yaml` 加载 `dist`，不在 NAS 上安装前端依赖。
 
 ## 现有原生 JS 插件维护
 
