@@ -24,6 +24,13 @@ upstream state before deciding whether a retry is appropriate.
 
 ## MoviePilot
 
+Schedule `connectors.moviepilot_rss_watch` every five minutes with a MoviePilot
+`connectorId` and write consent for notifications. This action only reads
+CloudAutoSearch status from MP. Set `utcOffsetMinutes` for MP wall time (480 by
+default) and `maxAgeMinutes` for missed runs (65 for a 30-minute feed). A dry run
+only reports the current observation. Notification Center routes media alerts
+and recovery notices. A successful probe does not verify downstream playback.
+
 - `/api/v1/history/transfer` takes `page` (1-based) and `count`. The v3 envelope
   contains `data.list` and `data.total`. A history row uses boolean `status`
   (false = failed), `errmsg` (failure reason), `src` and `dest` (paths), `mode`,

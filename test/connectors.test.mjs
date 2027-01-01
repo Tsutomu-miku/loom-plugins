@@ -658,3 +658,72 @@ test("runtime cards toggle immediately, cache reads and alert only after two off
   await f.route("DELETE", "/connections/:id", undefined, saved.id);
   assert.equal(f.summaries.size, 0);
 });
+
+test("RSS watch distinguishes skipped login from zero failures and persists transitions", async t => {
+  const last = { status: "skipped", failed: 0, source: "rss", start_time: "2027-01-01 21:30:00", error: "private-message" };
+  const data = { enabled: true, login_status: { state: "invalid" }, last_run: last, username: "private-name" };
+  const base = await server(t, (req, url) => {
+    assert.equal(req.method, "GET");
+    assert.equal(url.pathname, "/api/v1/plugin/CloudAutoSearch/status");
+    return { body: { success: true, data } };
+  });
+  let now = Date.parse("2027-01-01T13:34:00Z");
+  const clock = () => now;
+  const f = harness(t, { clock });
+  const { id: connectorId } = await f.add("moviepilot", base, { config: { authentication: "token" },
+    secrets: { apiToken: "movie-fixture-token" }, writeMode: "safe_writes" });
+  const action = "moviepilot_rss_watch", input = { connectorId };
+  const dry = await f.actions.get(action).handler({ input, dry_run: true }, {});
+  assert.equal(dry.data.state, "login");
+  assert.equal(f.sent.length, 0);
+  const first = await f.call(action, input);
+  assert.equal(first.data.notified, true);
+  assert.equal(f.sent[0].category, "media");
+  assert.equal(f.sent[0].level, "error");
+  assert.doesNotMatch(JSON.stringify([first, f.sent, f.storage.get("rss-watch:" + connectorId)]), /private-/);
+  const next = harness(t, { clock, storage: f.storage });
+  const run = async () => (await next.call(action, input)).data;
+  assert.equal((await run()).notified, false);
+  data.login_status.state = "valid";
+  await run();
+  assert.equal(next.sent.length, 0);
+  Object.assign(last, { status: "success", items_total: 25, duplicated: 25, submitted: 0 });
+  assert.equal((await run()).state, "healthy");
+  assert.equal(next.sent[0].level, "info");
+  await run();
+  assert.equal(next.sent.length, 1);
+  last.status = "partial";
+  assert.equal((await run()).pending, true);
+  now += 300000;
+  assert.equal((await run()).pending, true);
+  last.start_time = "2027-01-01 22:00:00";
+  now += 1800000;
+  assert.equal((await run()).notified, true);
+  now += 3900000;
+  assert.equal((await run()).state, "stale");
+});
+
+test("RSS watch tolerates transient MP errors, retries failed delivery and flags repeated empty feeds", async () => {
+  const { rssWatch } = await import("../plugins/connectors/rss-watch.mjs");
+  const kv = new Map();
+  let now = Date.parse("2027-01-01T13:34:00Z"), messages = 0;
+  const check = rssWatch({ kv, getService: () => ({ send: async () => ({ ok: ++messages > 1 }) }) }, () => now);
+  const entry = { record: { id: "test" }, driver: { request: async () => { throw Error("offline"); } } };
+  const run = () => check(entry, {}, new AbortController().signal);
+  assert.equal((await run()).pending, true);
+  now += 300000;
+  assert.equal((await run()).deliveryFailed, true);
+  now += 300000;
+  await run();
+  assert.equal(messages, 1);
+  now += 1800000;
+  assert.equal((await run()).notified, true);
+  const last = { status: "success", items_total: 0, source: "rss", start_time: "2027-01-01 22:00:00" };
+  entry.driver.request = async () => ({ body: { data: { enabled: true, login_status: { state: "valid" }, last_run: last } } });
+  assert.equal((await run()).pending, true);
+  assert.equal((await run()).notified, false);
+  last.start_time = "2027-01-01 22:30:00";
+  now += 1800000;
+  assert.equal((await run()).state, "empty");
+  assert.equal(messages, 3);
+});
