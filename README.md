@@ -36,6 +36,7 @@ https://github.com/Tsutomu-miku/loom-plugins
 | **长期记忆** | `plugins/memory` | Markdown 核心记忆（`USER.md` / `MEMORY.md`）、每日情景日志与中文全文检索 |
 | **Loom Bot** | `plugins/loom-bot` | 串联 AI 引擎、长期记忆与双向渠道的连续对话机器人，通过受控 MCP 安全调用全平台能力 |
 | **澎湃备份** | [plugins/hyperos-backup](plugins/hyperos-backup) | 连接独立 HyperVault 接收端，检查手机备份清单、分片与摘要覆盖 |
+| **追番** | `plugins/anime` | 蜜柑番表、字幕择优、订阅同步与 Bangumi 自动规则，仅选片 |
 | **订阅管理** | `plugins/subscriptions` | 个人订阅账单、续费周期与提醒管理 |
 
 ---
