@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { definitions } from "./actions.mjs";
+import { rssWatch } from "./rss-watch.mjs";
 import { ConnectorError, createClient, redactor } from "./client.mjs";
 import { cleanRecord, credentialsMissing, effectiveWriteMode } from "./records.mjs";
 import { runEndpoint, runQuery } from "./query.mjs";
@@ -46,6 +47,7 @@ function view(entry, admin) {
 
 export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs = 30000 } = {}) {
   const pool = new Map();
+  const watch = rssWatch(ctx, clock);
   const lifetime = new AbortController();
   let interval, activated = false;
   const sanitize = (data, extra, upstream = false) => redactor([...pool.values(), ...(extra ? [extra] : [])].flatMap(entry =>
@@ -245,6 +247,10 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
         if (id === "query" && typeof input.connectorId !== "string") throw new ConnectorError("invalid_query");
         const entry = choose(driver, input.connectorId, risk, input.endpointId);
         const stop = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : [])]);
+        if (id === "moviepilot_rss_watch") {
+          const data = await watch(entry, input, stop, dry_run);
+          return { ok: !data.deliveryFailed, summary: data.deliveryFailed ? "rss_delivery_failed" : "rss_" + data.state, data };
+        }
         const scrub = data => sanitize(data, entry, true);
         const data = id === "query" ? await runQuery(entry, input, stop, scrub) :
           ["http_read", "http_write"].includes(id) ? await runEndpoint(entry, risk, input, stop, scrub) :
@@ -274,6 +280,7 @@ export function apply(ctx, { clock = Date.now, makeClient = createClient, pollMs
   route("DELETE", "/connections/:id", ({ params }) => {
     const entry = get(params.id);
     for (const { key } of ctx.kv.list("torrent:" + params.id + ":")) ctx.kv.delete(key);
+    ctx.kv.delete("rss-watch:" + params.id);
     ctx.kv.delete(storeKey(params.id));
     pool.delete(params.id);
     disconnect(entry);
