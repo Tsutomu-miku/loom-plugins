@@ -37,7 +37,7 @@ export function apply(ctx) {
     ["list_subscriptions", "查看在追与防复订名单", {}, [], (l) => l.listing()],
     [
       "subscribe",
-      "追番或更新字幕组偏好，空数组为跨组",
+      "追番并自动写入已登录蜜柑，空数组为跨组择优",
       { id, groups: { type: "array", items: id }, wait },
       ["id"],
       (l, x) => l.subscribe(x),
@@ -96,7 +96,12 @@ export function apply(ctx) {
             else if (key === "configure_bangumi_rules") data = await l.preview(input);
             else data = { id: input.id, preview: true };
           } else data = await run(l, input);
-          return { ok: true, summary: name, data };
+          return {
+            ok: true,
+            summary:
+              key === "subscribe" && !dry_run ? (data.delivery?.message ?? "已在追，未改动蜜柑") : name,
+            data,
+          };
         } catch (e) {
           return { ok: false, summary: message(e) };
         }
@@ -116,6 +121,7 @@ export function apply(ctx) {
       }
     },
   });
+  route("POST", "/retry", (l, x) => l.retry(x));
   route("POST", "/lock", (l, x) => l.lock(x));
   route("POST", "/account", (l, x) => l.sync.account(x));
   route("POST", "/refresh", (l) => {

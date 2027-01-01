@@ -65,12 +65,21 @@ function fixture(t) {
       if (p === "/Home/MyBangumi") return new Response('<a href="/RSS/MyBangumi?token=private-token">');
       if (p === "/Home/AntiforgeryToken") return Response.json({ token: "post-csrf" });
       assert.equal(headers.RequestVerificationToken, "post-csrf");
-      model.writes.push([p, JSON.parse(body)]);
+      const payload = JSON.parse(body);
+      model.writes.push([p, payload]);
+      if (model.echo && p === "/Home/SubscribeBangumi")
+        model.items.push({
+          bangumiId: payload.BangumiID,
+          subtitleGroupId: payload.SubtitleGroupID,
+          bangumiTitle: "番剧",
+        });
+      if (model.lost) throw Error("no response");
       return Response.json({ success: true });
     }
     assert.equal(headers.Cookie, undefined);
     if (p === "/api/v1/subscriptions") {
       assert.equal(u.searchParams.get("token"), "private-token");
+      if (model.down) throw Error("offline");
       return Response.json({ items: model.items });
     }
     if (p === "/v0/me" || p.includes("collections")) {
@@ -260,4 +269,115 @@ test("fixed-origin poster cache serves an image buffer without refetching", asyn
   assert.deepEqual((await l.poster(22)).raw, image.raw);
   assert.equal(model.covers, 1);
   await assert.rejects(l.poster(999));
+});
+
+async function connected(t, options = {}) {
+  const data = fixture(t);
+  Object.assign(data.model, { echo: true, lang: "简日双语" }, options);
+  await data.l.sync.account({ op: "login", username: "user", password: "pw-test" });
+  return data;
+}
+test("automatic push selects one group, verifies RSS membership and never replays or broadens on preview", async (t) => {
+  const { l, model } = await connected(t);
+  const sub = await l.subscribe({ id: 22 });
+  assert.equal(sub.delivery.state, "verified");
+  assert.deepEqual(sub.groups, []);
+  assert.deepEqual(sub.delivery.groups, [2]);
+  assert.deepEqual(model.writes, [["/Home/SubscribeBangumi", { BangumiID: 22, SubtitleGroupID: 2 }]]);
+  await l.subscribe({ id: 22 });
+  await l.tick();
+  for (const direction of ["push", "pull", "both"])
+    assert.deepEqual((await l.sync.mikan({ direction })).changes, []);
+  assert.equal(model.writes.length, 1);
+  l.unsubscribe({ id: 22 });
+  assert.equal(model.writes.length, 1);
+});
+test("wait, skip and manual lock never publish the all-groups feed", async (t) => {
+  const { l, model } = await connected(t, { lang: "简中" });
+  assert.equal((await l.subscribe({ id: 22 })).delivery.state, "waiting");
+  await l.tick();
+  assert.deepEqual((await l.sync.mikan({ direction: "push" })).changes, []);
+  assert.equal(model.writes.length, 0);
+  await l.lock({ id: 22, episode: 1 });
+  assert.equal(model.writes[0][1].SubtitleGroupID, 2);
+  const other = await connected(t, { lang: "EN" });
+  await other.l.subscribe({ id: 22 });
+  await other.l.tick();
+  assert.deepEqual(other.model.writes, []);
+});
+test("Bangumi auto follow uses the same write-through, existing remote groups are left untouched", async (t) => {
+  const { l, model } = await connected(t);
+  l.configure({ enabled: true });
+  await l.tick();
+  assert.equal(model.writes.length, 1);
+  const other = await connected(t, { items: [{ bangumiId: 22, subtitleGroupName: "组1" }] });
+  assert.equal((await other.l.subscribe({ id: 22, groups: [2] })).delivery.state, "conflict");
+  assert.equal(other.model.writes.length, 0);
+  assert.equal((await other.l.sync.mikan({ direction: "push" })).changes[0].op, "replace");
+});
+test("pending jobs survive reload, verify lost responses and never post to another login", async (t) => {
+  const { l, ctx, call, model } = await connected(t, { down: true });
+  assert.equal((await l.subscribe({ id: 22, groups: [1] })).delivery.state, "retry");
+  assert.equal(model.writes.length, 0);
+  model.down = false;
+  model.lost = true;
+  const db = library(ctx, new AbortController().signal, call);
+  try {
+    await db.tick();
+    assert.equal(db.listing().items[0].delivery.state, "checking");
+    await db.tick();
+    assert.equal(db.listing().items[0].delivery.state, "verified");
+    assert.equal(model.writes.length, 1);
+  } finally {
+    await db.close();
+  }
+  const other = await connected(t, { down: true });
+  await other.l.subscribe({ id: 22 });
+  other.model.down = false;
+  await other.l.sync.account({ op: "logout", name: "mikan" });
+  await other.l.sync.account({ op: "login", username: "user", password: "pw-test" });
+  await other.l.tick();
+  assert.equal(other.model.writes.length, 0);
+  assert.equal(other.l.listing().items[0].delivery.state, "manual");
+  await other.l.retry({ id: 22 });
+  assert.equal(other.model.writes.length, 1);
+});
+test("missing acknowledgment remains visible, no periodic duplicate or write on account expiry", async (t) => {
+  const { l, model } = await connected(t, { echo: false });
+  assert.equal((await l.subscribe({ id: 22 })).delivery.state, "checking");
+  await l.tick();
+  assert.equal(model.writes.length, 1);
+  const other = await connected(t);
+  other.model.expired = true;
+  assert.equal((await other.l.subscribe({ id: 22 })).delivery.state, "manual");
+  assert.deepEqual(other.model.writes, []);
+});
+test("panel, Bot and Bangumi imports publish, dry runs do not", async (t) => {
+  const { ctx, model, call, l } = await connected(t);
+  const actions = {},
+    routes = {};
+  let dispose;
+  t.mock.method(globalThis, "fetch", call);
+  apply({
+    ...ctx,
+    registerRoute: (r) => (routes[r.path] = r),
+    registerAction: (a) => (actions[a.id] = a),
+    onActivate: () => {},
+    onDispose: (fn) => (dispose = fn),
+  });
+  try {
+    await actions.subscribe.handler({ input: { id: 22 }, dry_run: true });
+    assert.deepEqual(model.writes, []);
+    const bot = await actions.subscribe.handler({ input: { id: 22 } });
+    assert.match(bot.summary, /蜜柑已确认/);
+    const panel = await routes["/subscribe"].handler({ body: { id: 22 } });
+    assert.equal(panel.body.delivery.state, "verified");
+    assert.equal(model.writes.length, 1);
+    l.unsubscribe({ id: 22 });
+    model.items = [];
+    await l.sync.account({ op: "import", subject: 42, keyword: "番剧" });
+    assert.equal(model.writes.length, 2);
+  } finally {
+    await dispose();
+  }
 });

@@ -20,6 +20,7 @@ export function choose(items, sub, now, locks = {}) {
     const row = indexed.get(winner.release);
     byEpisode.set(choice.episode, {
       ...winner,
+      groupId: row.subtitleGroupId,
       locked: !!locked,
       ready: !!locked || winner.ready,
       status: locked || winner.ready ? "selected" : "waiting_bilingual",

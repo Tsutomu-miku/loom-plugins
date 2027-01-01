@@ -171,13 +171,18 @@ export function mountPage(container, sdk) {
       return;
     }
     if (key === "follow") {
-      await api("subscribe", { id: n });
+      const saved = await api("subscribe", { id: n });
       if (x) await open(n);
       else {
         for (const v of [...s.catalog.items, ...(s.results ?? [])]) if (v.id === n) v.following = true;
         paint();
       }
-      return tell("已加入在追 · 跨组择优");
+      return tell(saved.delivery?.message ?? "已在追");
+    }
+    if (key === "retry") {
+      const saved = await api("retry", { id: n });
+      await load(1);
+      return tell(saved.delivery.message);
     }
     if (key === "unfollow") {
       if (
@@ -247,8 +252,8 @@ export function mountPage(container, sdk) {
     }
     if (key === "import") {
       const row = s.collections[n];
-      await api("account", { op: key, keyword: row.name, subject: row.id });
-      return tell("已核对并加入在追");
+      const saved = await api("account", { op: key, keyword: row.name, subject: row.id });
+      return tell(saved.delivery?.message ?? "已在追");
     }
     if (key === "collect") {
       if (
@@ -310,12 +315,13 @@ export function mountPage(container, sdk) {
       return tell("已保存追番规则");
     }
     if (form.id === "prefs") {
-      await api("subscribe", {
+      const saved = await api("subscribe", {
         id: s.detail.id,
         groups: data.groups === "keep" ? s.detail.sub.groups : data.groups ? [+data.groups] : [],
         wait: data.wait === "" ? null : +data.wait,
       });
-      return open(s.detail.id);
+      await open(s.detail.id);
+      return tell(saved.delivery?.message ?? "已保存偏好");
     }
     form.reset();
     await api("account", { op: form.id, ...data });
