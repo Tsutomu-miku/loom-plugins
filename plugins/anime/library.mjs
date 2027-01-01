@@ -1,6 +1,7 @@
 import { openStore, choose, normalize } from "./store.mjs";
 import { ensure, idOK, mik, bgm, label, published } from "./mikan.mjs";
 import { network } from "./network.mjs";
+import { sameGroups } from "./delivery.mjs";
 import { syncService } from "./sync.mjs";
 
 const hour = 3600000;
@@ -199,7 +200,12 @@ export function library(ctx, signal, request) {
     const [meta, rows] = await Promise.all([metadata(data).catch(() => ({})), releases(id)]);
     return { ...data, ...meta, sub: store.sub(id), rows, picks: decide(id, rows) };
   }
-  async function subscribe({ id, groups = [], wait }, auto = false) {
+  async function follow({ id, groups, wait }, source) {
+    const auto = source === "auto";
+    ensure(idOK(id), "请选择番剧");
+    const old = store.sub(id);
+    if (groups === undefined) groups = old?.groups ?? [];
+    if (wait === undefined) wait = old?.wait;
     const item = await info(id);
     if (wait != null) checkWait(wait);
     ensure(
@@ -208,33 +214,63 @@ export function library(ctx, signal, request) {
     );
     const rows = await releases(id);
     if (auto && (store.sub(id) || store.blocked().some((x) => x.id === id) || !rules().enabled)) return;
-    const old = store.sub(id);
     const sub = {
+      ...old,
       id,
       title: item.title,
       groups: [...new Set(groups)],
       wait,
       locks: old?.locks ?? {},
       since: old?.since ?? Date.now(),
-      source: auto ? "Bangumi" : "Loom",
+      source: old?.source ?? (auto || source === "import" ? "Bangumi" : "Loom"),
     };
-    store.follow(sub);
+
+    const { delivery } = sync;
+    if (source === "pull") {
+      delivery.confirmed(sub, sub.groups);
+      decide(id, rows);
+      return store.sub(id);
+    }
+    const changed = old && !sameGroups(sub.groups, old.groups);
+    if (changed) delete sub.languages;
+    if (!old || changed || sub.delivery?.state === "manual") {
+      delivery.start(sub);
+    } else store.follow(sub);
+    const saved = store.sub(id);
     decide(id, rows);
-    return sub;
+    if (delivery.pending(saved)) return delivery.publish(saved);
+    return saved;
+  }
+  function subscribe(input, auto = false) {
+    return sync.exclusive(() => follow(input, auto ? "auto" : "local"));
+  }
+  function retry({ id }) {
+    ensure(idOK(id), "请选择番剧");
+    return sync.exclusive(async () => {
+      const sub = store.sub(id);
+      ensure(sub, "番剧已退订");
+      decide(id);
+      const next = sync.delivery.start(sub);
+      return sync.delivery.publish(next);
+    });
   }
   function unsubscribe({ id }) {
+    sync.assertIdle();
     const old = store.sub(id);
     ensure(old, "这部番不在追番清单");
     store.unfollow(id, old.title);
     return { id, blocked: true };
   }
   function lock({ id, episode }) {
+    sync.assertIdle();
     const sub = store.sub(id);
     const pick = decide(id).find((x) => x.episode === episode);
     ensure(sub && pick?.release, "请先追番并选择有中文字幕的集数");
     sub.locks[episode] = pick.release;
     store.follow(sub);
-    return decide(id);
+    const picks = decide(id);
+    if (sync.delivery.pending(sub)) return sync.exclusive(() => sync.delivery.publish(sub)).then(() => picks);
+    return picks;
   }
   function listing() {
     return {
@@ -313,10 +349,13 @@ export function library(ctx, signal, request) {
     for (const sub of store.subs()) decide(sub.id);
     return value;
   }
-  const sync = syncService({ ctx, store, net, info, search, subscribe });
+  const sync = syncService({ ctx, store, net, info, search, subscribe: follow });
   async function tick() {
     await once("tick", async () => {
-      for (const sub of store.subs()) {
+      const queue = store
+        .subs()
+        .sort((a, b) => Number(sync.delivery.pending(b)) - Number(sync.delivery.pending(a)));
+      for (const sub of queue) {
         signal.throwIfAborted();
         try {
           await releases(sub.id);
@@ -324,6 +363,9 @@ export function library(ctx, signal, request) {
         } catch {
           decide(sub.id);
         }
+        const latest = store.sub(sub.id);
+        if (latest && sync.delivery.pending(latest))
+          await sync.exclusive(() => sync.delivery.publish(latest)).catch(() => {});
       }
       if (rules().enabled) await index({ auto: true });
       await sync.check();
@@ -342,6 +384,7 @@ export function library(ctx, signal, request) {
     detail,
     subscribe,
     unsubscribe,
+    retry,
     listing,
     lock,
     configure,

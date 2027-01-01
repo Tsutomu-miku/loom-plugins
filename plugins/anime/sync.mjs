@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { ensure, idOK, label } from "./mikan.mjs";
 
-// Sync is always preview-first. Recompute against both sources on confirmation;
+import { deliveryService, sameGroups } from "./delivery.mjs";
+
+// Bulk sync is preview-first. Recompute against both sources on confirmation;
 // a retry after partial success proposes only the remaining operations.
 export function syncService({ ctx, store, net, info, search, subscribe }) {
   const kv = ctx.kv;
@@ -20,32 +22,37 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
       busy = false;
     }
   }
+  async function readRemote(only) {
+    const remote = new Map();
+    for (const row of await net.subscriptions()) {
+      const id = row.bangumiId;
+      ensure(idOK(id));
+      if (only !== undefined && only !== id) continue;
+      if (!remote.has(id)) remote.set(id, { id, title: label(row.bangumiTitle), groups: [], languages: {} });
+      const r = remote.get(id);
+      if (row.subtitleGroupId || row.subtitleGroupName) {
+        const item = await info(id);
+        const matches = item.groups.filter((x) =>
+          row.subtitleGroupId ? x.id === row.subtitleGroupId : x.name === row.subtitleGroupName,
+        );
+        if (matches.length !== 1) {
+          r.unknown = true;
+          continue;
+        }
+        const group = matches[0].id;
+        if (!r.groups.includes(group)) r.groups.push(group);
+        r.languages[group] = row.language;
+      }
+    }
+    return remote;
+  }
+  const delivery = deliveryService({ ctx, store, net, readRemote });
   async function mikan({ direction = "pull", revision } = {}) {
     return exclusive(async () => {
       ensure(["pull", "push", "both"].includes(direction), "请选择同步方向");
-      const remote = new Map(),
+      const remote = await readRemote(),
         changes = [],
         conflicts = [];
-      for (const row of await net.subscriptions()) {
-        const id = row.bangumiId;
-        ensure(idOK(id));
-        if (!remote.has(id))
-          remote.set(id, { id, title: label(row.bangumiTitle), groups: [], languages: {} });
-        const r = remote.get(id);
-        if (row.subtitleGroupId || row.subtitleGroupName) {
-          const item = await info(id);
-          const matches = item.groups.filter((x) =>
-            row.subtitleGroupId ? x.id === row.subtitleGroupId : x.name === row.subtitleGroupName,
-          );
-          if (matches.length !== 1) {
-            r.unknown = true;
-            continue;
-          }
-          const group = matches[0].id;
-          if (!r.groups.includes(group)) r.groups.push(group);
-          r.languages[group] = row.language;
-        }
-      }
       const blocked = new Set(store.blocked().map((x) => x.id));
       for (const r of remote.values()) {
         const local = store.sub(r.id);
@@ -61,16 +68,28 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
           if (direction !== "push") changes.push({ ...r, op: "import" });
           continue;
         }
-        if ([...local.groups].sort().join() !== [...r.groups].sort().join()) {
+        const groups = delivery.target(local);
+        if (!sameGroups(groups, r.groups)) {
+          if (!groups.length && direction === "push") {
+            conflicts.push({ ...r, reason: "尚未选出中文字幕组" });
+            continue;
+          }
           if (direction === "both") conflicts.push({ ...r, reason: "两端字幕组不同，请单向同步" });
           else
             changes.push(
-              direction === "pull" ? { ...r, op: "import" } : { ...local, op: "replace", previous: r.groups },
+              direction === "pull"
+                ? { ...r, op: "import" }
+                : { ...local, groups, op: "replace", previous: r.groups },
             );
         }
       }
       if (direction !== "pull")
-        for (const s of store.subs()) if (!remote.has(s.id)) changes.push({ ...s, op: "add" });
+        for (const s of store.subs())
+          if (!remote.has(s.id)) {
+            const groups = delivery.target(s);
+            if (!groups.length) conflicts.push({ ...s, reason: "尚未选出中文字幕组" });
+            else changes.push({ ...s, groups, op: "add" });
+          }
       const hash = createHash("sha256")
         .update(JSON.stringify([direction, changes, conflicts, store.subs(), kv.get("mikan")?.token]))
         .digest("hex");
@@ -79,13 +98,14 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
       for (const change of changes) {
         const { id, groups, op } = change;
         if (op === "import") {
-          await subscribe({ id, groups, wait: store.sub(id)?.wait });
+          await subscribe({ id, groups, wait: store.sub(id)?.wait }, "pull");
           store.follow({ ...store.sub(id), source: "蜜柑", languages: change.languages });
         } else {
           if (op === "remove" || op === "replace") await net.write(id, null, false);
-          if (op !== "remove")
-            for (const g of groups.length ? groups : [null])
-              await net.write(id, g, true, change.languages?.[g]);
+          if (op !== "remove") {
+            for (const g of groups) await net.write(id, g, true, change.languages?.[g]);
+            delivery.confirmed(store.sub(id), groups);
+          }
         }
       }
       return { applied: changes.length, conflicts };
@@ -102,8 +122,7 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
         const candidates = (await search({ keyword: input.keyword })).items;
         for (const match of candidates.slice(0, 12)) {
           if ((await info(match.id)).subject === input.subject) {
-            if (!store.sub(match.id)) await subscribe({ id: match.id });
-            return { title: match.title };
+            return store.sub(match.id) ?? (await subscribe({ id: match.id }, "import"));
           }
         }
         ensure(false, "未找到对应的 Bangumi 条目，未导入");
@@ -121,5 +140,13 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
       store.set("authCheck", true);
     });
   }
-  return { status, mikan, account, check };
+  return {
+    status,
+    mikan,
+    account,
+    check,
+    exclusive,
+    delivery,
+    assertIdle: () => ensure(!busy, "账号同步进行中，请稍后重试"),
+  };
 }

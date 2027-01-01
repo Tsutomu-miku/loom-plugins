@@ -22,7 +22,7 @@ function releases(s) {
     .join("");
   return `<div class="an-line"><h2>版本对比</h2>${segment("view", titles, s.view)}</div>
  ${s.view === 2 ? "" : `<div class="an-eps">${s.view ? groups : eps}</div>`}
- <div class="an-line"><h2>${s.view ? "发布记录" : "第 " + (s.ep ?? "—") + " 集"}　<small>${rows.length} 个版本</small></h2>${badge("仅筛选 · 未下载")}</div>
+ <div class="an-line"><h2>${s.view ? "发布记录" : "第 " + (s.ep ?? "—") + " 集"}　<small>${rows.length} 个版本</small></h2>${badge("Loom 择优结果")}</div>
  <div class="an-row an-head"><span>${s.view ? "集数 · 字幕组" : "字幕组"}</span><span>字幕</span><span>清晰度</span><span>大小</span><span>择优结果</span></div>
  ${
    rows
@@ -66,7 +66,7 @@ export function detail(s) {
  </div><aside class="an-stack">${card("参与字幕组", groupButtons || "<p>暂无发布</p>", badge(x.groups.length + " 组"))}
  ${card(
    "我的订阅偏好",
-   `<p>简日双语 › 繁日双语 › 简中 › 繁中</p><form id="prefs"><label class="lm-field"><span class="lm-label">指定字幕组</span><select name="groups" class="lm-select"><option value="">跨组择优（推荐）</option>${sub?.groups.length > 1 ? '<option selected value="keep">保留已同步的多个组</option>' : ""}${x.groups.map((g) => `<option value="${g.id}" ${sub?.groups.length === 1 && sub.groups[0] === g.id ? "selected" : ""}>${e(g.name)}</option>`).join("")}</select></label>
+   `<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p>${e(sub?.delivery?.message ?? (sub ? "已在追" : "新增追番会自动同步到已登录的蜜柑"))}</p><form id="prefs"><label class="lm-field"><span class="lm-label">指定字幕组</span><select name="groups" class="lm-select"><option value="">跨组择优（推荐）</option>${sub?.groups.length > 1 ? '<option selected value="keep">保留已同步的多个组</option>' : ""}${x.groups.map((g) => `<option value="${g.id}" ${sub?.groups.length === 1 && sub.groups[0] === g.id ? "selected" : ""}>${e(g.name)}</option>`).join("")}</select></label>
  ${field("等待双语（小时）", "wait", sub?.wait, "number", `min="0" max="72" placeholder="跟随全局 · ${s.status.rule.wait}"`)}<button class="lm-btn">${sub ? "保存偏好" : "按偏好追番"}</button></form>${sub && s.status.bangumi === "connected" ? btn("collect:1", "同步为想看") + btn("collect:3", "同步为在看") : ""}`,
  )}</aside></div>`;
 }
