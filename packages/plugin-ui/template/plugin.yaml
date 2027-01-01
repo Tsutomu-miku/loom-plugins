@@ -1,0 +1,13 @@
+api_version: hub-plugin/v1
+id: __ID__
+name: __ID__
+version: 0.1.0
+description: Loom 工作台页面
+ui:
+  mode: module
+  dir: dist
+  entry: entry.js
+  styles: [style.css]
+  slots:
+    - { slot: sidebar.nav, id: __ID__.nav, label: __ID__, route: /p/__ID__, group: 工作台 }
+    - { slot: page, id: __ID__.page, label: __ID__, route: /p/__ID__, export: mountPage }

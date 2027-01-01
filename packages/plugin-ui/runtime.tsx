@@ -1,19 +1,19 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { LucideProvider } from "lucide-react";
-export interface SDK {
-  theme: "light" | "dark";
-  onThemeChange: (fn: (theme: string) => void) => () => void;
-  signal: AbortSignal;
-  stylesManaged: boolean;
-  embedded?: boolean;
-  apiResponse: (
-    path: string,
-    options?: { method: "POST"; body: unknown },
-    signal?: AbortSignal,
-  ) => Promise<Response>;
-  apiFetch: <T>(path: string, options?: { method: "POST"; body: unknown }) => Promise<T>;
-  toast: (text: string, options?: { tone: "error" | "success" | "info" }) => void;
+import type { SDK } from "@loom/plugin-sdk";
+export type * from "@loom/plugin-sdk";
+const SDKContext = createContext<SDK | null>(null);
+export function useSDK() {
+  const sdk = useContext(SDKContext);
+  if (!sdk) throw Error("Missing Loom SDK");
+  return sdk;
+}
+export function useToast(): SDK["toast"] {
+  const sdk = useSDK();
+  return (text, options) => {
+    if (!sdk.signal.aborted) sdk.toast(text, options);
+  };
 }
 const PortalContext = createContext<HTMLElement | null>(null);
 export function usePortalContainer() {
@@ -23,7 +23,7 @@ export function usePortalContainer() {
 }
 async function usePluginStyles(node: HTMLElement, sdk: SDK, id: string, url: string) {
   node.dataset.loomPlugin = id;
-  if (sdk.stylesManaged) return;
+  if (sdk.stylesManaged || sdk.signal.aborted) return;
   const href = new URL("./style.css", url);
   href.search = new URL(url).search;
   const existing = [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].find(
@@ -32,15 +32,24 @@ async function usePluginStyles(node: HTMLElement, sdk: SDK, id: string, url: str
   if (existing?.sheet) return;
   const sheet = existing ?? document.createElement("link");
   await new Promise<void>((resolve, reject) => {
-    sheet.addEventListener("load", () => resolve(), { once: true });
-    sheet.addEventListener(
-      "error",
-      () => {
-        sheet.remove();
-        reject(Error("插件样式加载失败"));
-      },
-      { once: true },
-    );
+    // One cancelled mount must not discard a shared in-flight stylesheet.
+    function cleanup() {
+      sheet.removeEventListener("load", loaded);
+      sheet.removeEventListener("error", failed);
+      sdk.signal.removeEventListener("abort", loaded);
+    }
+    function loaded() {
+      cleanup();
+      resolve();
+    }
+    function failed() {
+      cleanup();
+      sheet.remove();
+      reject(Error("插件样式加载失败"));
+    }
+    sheet.addEventListener("load", loaded);
+    sheet.addEventListener("error", failed);
+    sdk.signal.addEventListener("abort", loaded);
     if (!existing) {
       sheet.href = href.href;
       sheet.rel = "stylesheet";
@@ -62,11 +71,13 @@ export async function mountPlugin(node: HTMLElement, sdk: SDK, id: string, url: 
   const stop = sdk.onThemeChange(theme);
   const root = createRoot(app);
   root.render(
-    <PortalContext.Provider value={portalContainer}>
-      <LucideProvider size={16} strokeWidth={1.75}>
-        {content}
-      </LucideProvider>
-    </PortalContext.Provider>,
+    <SDKContext.Provider value={sdk}>
+      <PortalContext.Provider value={portalContainer}>
+        <LucideProvider size={16} strokeWidth={1.75}>
+          {content}
+        </LucideProvider>
+      </PortalContext.Provider>
+    </SDKContext.Provider>,
   );
   return () => {
     stop();

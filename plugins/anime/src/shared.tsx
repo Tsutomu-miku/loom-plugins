@@ -11,13 +11,23 @@ export const Context = createContext<{
   open: (s: Show) => void;
   tab: (n: number) => void;
   confirmAction: (c: Confirmation) => void;
-  run: <T>(key: string, path: string, body: unknown, message?: string) => Promise<T | undefined>;
+  run: <T>(
+    key: string,
+    path: string,
+    body: Record<string, unknown>,
+    message?: string,
+  ) => Promise<T | undefined>;
   busy: (key: string) => boolean;
 } | null>(null);
 export function useAnime() {
   return useContext(Context)!;
 }
-export function read<T>(sdk: SDK, path: string, signal: AbortSignal, body?: unknown): Promise<T> {
+export function read<T>(
+  sdk: SDK,
+  path: string,
+  signal: AbortSignal,
+  body?: Record<string, unknown>,
+): Promise<T> {
   return sdk.apiResponse("/" + path, body ? { method: "POST", body } : undefined, signal).then(async (r) => {
     const x = await r.json();
     if (!r.ok) throw Error(x.error || "读取失败");
@@ -29,7 +39,7 @@ export function useActions(sdk: SDK) {
     writes = useRef(new Set<string>()),
     [, render] = useState(0);
   const [modal, confirmAction] = useState<Confirmation>();
-  async function run<T>(key: string, path: string, body: unknown, message?: string) {
+  async function run<T>(key: string, path: string, body: Record<string, unknown>, message?: string) {
     if (writes.current.has(key)) return;
     writes.current.add(key);
     render((n) => n + 1);

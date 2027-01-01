@@ -12,7 +12,13 @@ const assets = join(loom, "web/dist/assets");
 const style = readdirSync(assets).find((x) => /^styles-.*\.css$/.test(x));
 const browser = await chromium.launch({ args: ["--no-proxy-server", "--disable-gpu"] });
 try {
-  for (const width of [1440, 390, 360]) {
+  for (const [width, theme] of [
+    [1440, "dark"],
+    [1440, "light"],
+    [390, "dark"],
+    [390, "light"],
+    [360, "dark"],
+  ]) {
     const page = await browser.newPage({
       viewport: { width, height: 844 },
       reducedMotion: width === 360 ? "reduce" : "no-preference",
@@ -117,12 +123,14 @@ try {
       return r.fulfill({ json: data[p.slice(1)] });
     });
     await page.goto("http://localhost/");
-    await page.evaluate(async () => {
+    await page.evaluate(async (theme) => {
+      document.documentElement.dataset.theme = theme;
       const { mountPage } = await import("/ui/entry.js");
       const node = document.getElementById("mount");
       window.bad = 0;
       function frame() {
-        if (node.firstChild && !window.getComputedStyle(node).getPropertyValue("--background")) window.bad++;
+        if (node.firstChild && !window.getComputedStyle(node).getPropertyValue("--loom-ui-ready"))
+          window.bad++;
         window.frame = window.requestAnimationFrame(frame);
       }
       frame();
@@ -130,9 +138,12 @@ try {
         fetch(path, { method: o?.method, body: JSON.stringify(o?.body), signal });
       window.dispose = await mountPage(node, {
         signal: new AbortController().signal,
-        theme: "dark",
+        theme,
         onThemeChange: (fn) => {
-          window.theme = fn;
+          window.theme = (value) => {
+            document.documentElement.dataset.theme = value;
+            fn(value);
+          };
           return () => delete window.theme;
         },
         toast: () => {},
@@ -144,7 +155,7 @@ try {
         },
         apiFetch: async (...args) => (await request(...args)).json(),
       });
-    });
+    }, theme);
     const tab = (i) => page.locator('nav [data-act="tab:' + i + '"]').click();
     const first = page.locator(".an-tile img.loaded").first();
     await first.waitFor();
@@ -153,8 +164,9 @@ try {
     await page.getByText("放送日历", { exact: true }).click();
     assert.equal(await first.getAttribute("src"), url);
     assert.equal(covers, 1);
-    await page.evaluate(() => window.theme("light"));
-    assert.equal(await page.locator("#mount").getAttribute("data-plugin-theme"), "light");
+    const next = theme === "light" ? "dark" : "light";
+    await page.evaluate((next) => window.theme(next), next);
+    assert.equal(await page.locator("#mount").getAttribute("data-plugin-theme"), next);
     const poster = page.locator(".an-poster").first();
     await Promise.all([page.waitForRequest("**/get_detail"), poster.click()]);
     await tab(1);
@@ -224,6 +236,7 @@ try {
     assert.deepEqual(errors, []);
     console.log(
       width,
+      theme,
       "CSP, delayed CSS, cached poster, theme, cancellation, paging, stale searches, write isolation, portals OK",
     );
     await page.close();
