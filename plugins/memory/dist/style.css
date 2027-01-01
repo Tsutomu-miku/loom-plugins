@@ -1,0 +1,588 @@
+@scope ([data-loom-plugin="memory"]) {
+/*! tailwindcss v4.3.5 | MIT License | https://tailwindcss.com */
+.container {
+  width: 100%;
+}
+.flex {
+  display: flex;
+}
+.inline-flex {
+  display: inline-flex;
+}
+.h-20 {
+  height: calc(4px * 20);
+}
+.w-full {
+  width: 100%;
+}
+.min-w-0 {
+  min-width: 0px;
+}
+.animate-in {
+  animation: memory-enter var(--tw-animation-duration,var(--tw-duration,.15s)) var(--ease-out) var(--tw-animation-delay,0s) var(--tw-animation-iteration-count,1) var(--tw-animation-direction,normal) var(--tw-animation-fill-mode,none);
+}
+.flex-col {
+  flex-direction: column;
+}
+.items-center {
+  align-items: center;
+}
+.justify-center {
+  justify-content: center;
+}
+.justify-end {
+  justify-content: flex-end;
+}
+.gap-1\.5 {
+  gap: calc(4px * 1.5);
+}
+.gap-2 {
+  gap: calc(4px * 2);
+}
+.overflow-hidden {
+  overflow: hidden;
+}
+.bg-card {
+  background-color: var(--card);
+}
+.bg-muted {
+  background-color: var(--muted);
+}
+.bg-muted-foreground {
+  background-color: var(--muted-foreground);
+}
+.p-0 {
+  padding: 0px;
+}
+.text-card-foreground {
+  color: var(--card-foreground);
+}
+.text-destructive {
+  color: var(--destructive);
+}
+.fade-in {
+  --tw-enter-opacity: 0;
+}
+.running {
+  animation-play-state: running;
+}
+:scope {
+  --loom-ui-ready: 1;
+  --background: var(--bg-surface);
+  --foreground: var(--text-primary);
+  --card: var(--bg-elevated);
+  --card-foreground: var(--foreground);
+  --popover: var(--bg-elevated);
+  --popover-foreground: var(--foreground);
+  --primary: var(--brand-primary);
+  --primary-foreground: var(--btn-primary-fg);
+  --secondary: var(--bg-hover);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--bg-selected);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--brand-soft);
+  --accent-foreground: var(--brand-fg);
+  --border: var(--border-subtle);
+  --input: var(--border-strong);
+  --ring: var(--brand-primary);
+  --destructive: var(--status-danger-fg);
+  --radius: var(--radius-control);
+  --tw-animation-duration: var(--dur-base);
+  --tw-animation-timing-function: var(--ease-out);
+}
+.ui-popup, .ui-dialog {
+  background: var(--popover);
+  color: var(--popover-foreground);
+  padding: 6px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-dialog);
+  z-index: 101;
+  animation-duration: var(--dur-fast);
+  animation-timing-function: var(--ease-out);
+}
+.ui-popup {
+  min-width: var(--radix-select-trigger-width, 140px);
+  max-width: min(360px, 92vw);
+  max-height: min(340px, var(--radix-popper-available-height, 70vh));
+  overflow: auto;
+}
+.ui-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  min-height: 34px;
+  border-radius: var(--radius);
+  padding: 6px 10px;
+  outline: none;
+  overflow-wrap: anywhere;
+}
+.ui-option[data-highlighted] {
+  background: var(--secondary);
+}
+.ui-option[data-state="checked"] {
+  color: var(--accent-foreground);
+  background: var(--accent);
+}
+.ui-select.lm-select {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background-image: none;
+  cursor: pointer;
+  padding-inline: 10px;
+}
+.ui-select > span:first-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ui-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: var(--bg-scrim);
+}
+.ui-dialog {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(90vw, 410px);
+  padding: 24px;
+}
+.ui-dialog h2 {
+  font-size: var(--text-reading);
+  margin: 0;
+}
+.ui-dialog p {
+  overflow-wrap: anywhere;
+  color: var(--muted-foreground);
+  margin: 12px 0 22px;
+}
+.ui-ghost.lm-btn {
+  background: transparent;
+  box-shadow: none;
+  border: none;
+}
+:scope button.ui-switch {
+  width: 38px;
+  height: 23px;
+  position: relative;
+  min-height: 23px;
+  min-width: 38px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--input);
+  padding: 3px;
+  cursor: pointer;
+  border: 0;
+}
+button.ui-switch[data-state="checked"] {
+  background: var(--primary);
+}
+.ui-switch > span {
+  display: block;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--radius-pill);
+  background: var(--log-fg);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.ui-switch[data-state="checked"] > span {
+  transform: translateX(15px);
+}
+.ui-scroll {
+  height: 4px;
+}
+.ui-spin {
+  animation: memory-loom-spin 0.9s var(--ease-out) infinite;
+}
+@keyframes memory-loom-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 767px) {
+  .ui-option {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :scope * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+.ui-thumb {
+  border-radius: var(--radius-pill);
+}
+:scope {
+  --tw-enter-blur: 0px;
+}
+.lm-segmented > button[data-state="on"] {
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-card);
+  border-color: var(--border);
+}
+button.ui-switch:after {
+  content: "";
+  position: absolute;
+  inset: -11px -3px;
+}
+.ui-badge {
+  border-radius: var(--radius-pill);
+  padding: 3px 9px;
+  width: fit-content;
+  font-size: var(--text-sm);
+  font-weight: 550;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+  overflow-wrap: anywhere;
+}
+.ui-badge.ok {
+  background: var(--status-ok-bg);
+  color: var(--status-ok-fg);
+}
+.ui-badge.warn {
+  background: var(--status-warn-bg);
+  color: var(--status-warn-fg);
+}
+.ui-badge.danger {
+  background: var(--status-danger-bg);
+  color: var(--status-danger-fg);
+}
+.ui-badge.ui-brand {
+  background: var(--brand-soft);
+  color: var(--brand-fg);
+}
+.ui-empty {
+  padding: 32px 16px;
+  color: var(--muted-foreground);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.ui-empty strong {
+  color: var(--foreground);
+  font-size: var(--text-card-title);
+}
+@keyframes memory-enter {
+  from {
+    opacity: var(--tw-enter-opacity,1);
+    transform: translate3d(var(--tw-enter-translate-x,0), var(--tw-enter-translate-y,0), 0) scale3d(var(--tw-enter-scale,1), var(--tw-enter-scale,1), var(--tw-enter-scale,1)) rotate(var(--tw-enter-rotate,0));
+    filter: blur(var(--tw-enter-blur));
+  }
+}
+
+
+[data-radix-scroll-area-viewport]{scrollbar-width:none;-ms-overflow-style:none;-webkit-overflow-scrolling:touch;}[data-radix-scroll-area-viewport]::-webkit-scrollbar{display:none}
+[data-radix-select-viewport]{scrollbar-width:none;-ms-overflow-style:none;-webkit-overflow-scrolling:touch;}[data-radix-select-viewport]::-webkit-scrollbar{display:none}
+.lm-memory-actions {
+  margin-top: 8px;
+}
+.lm-memory-tags {
+  margin-block: 6px;
+}
+.lm-memory-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lm-memory-search .lm-input {
+  width: auto;
+  flex: 1 1 140px;
+}
+.lm-memory-search .lm-input[name="q"] {
+  flex: 2 1 250px;
+}
+.lm-memory-page {
+  container: memory / inline-size;
+}
+
+.lm-memory-page .lm-tabs {
+  flex-wrap: wrap;
+}
+.lm-wiki-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 275px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.lm-wiki-directory,
+.lm-wiki-detail {
+  min-width: 0;
+}
+.lm-wiki-directory .lm-card-head {
+  flex-wrap: wrap;
+}
+.lm-wiki-directory .lm-field {
+  margin-block: 12px;
+}
+.lm-wiki-group {
+  display: grid;
+  gap: 3px;
+  margin-top: 14px;
+}
+.lm-wiki-group h3,
+.lm-wiki-group summary {
+  margin-block: 0 5px;
+  color: var(--text-muted);
+  font-size: var(--text-body);
+}
+.lm-wiki-page {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  overflow-wrap: anywhere;
+}
+.lm-wiki-page:hover,
+.lm-wiki-page[aria-current="page"] {
+  background: var(--bg-hover);
+}
+.lm-wiki-page[aria-current="page"] {
+  font-weight: 650;
+}
+.lm-wiki-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--brand-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font: inherit;
+}
+.lm-wiki-doc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.lm-wiki-doc-head h2 {
+  margin-block: 2px 0;
+  font-size: var(--text-page-title);
+  font-weight: 650;
+}
+.lm-wiki-tags {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.lm-wiki-summary {
+  margin: 12px 0;
+}
+.lm-wiki-body {
+  padding-top: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+.lm-wiki-body :is(h2, h3, h4, h5) {
+  font-weight: 650;
+  margin: 0.8rem 0 0.3rem;
+}
+.lm-wiki-body h2 {
+  font-size: var(--text-section-title);
+}
+.lm-wiki-body :is(p, blockquote) {
+  margin: 0 0 0.65rem;
+}
+.lm-wiki-body ul {
+  list-style: disc;
+  padding-inline-start: 1.5rem;
+  margin: 0 0 0.65rem;
+}
+.lm-wiki-body blockquote {
+  border-inline-start: 2px solid var(--border-subtle);
+  padding-inline-start: 10px;
+}
+.lm-wiki-backlinks {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.lm-wiki-backlinks h3 {
+  margin: 0 0 8px;
+}
+.lm-wiki-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.lm-wiki-source {
+  font-family: var(--font-mono);
+  resize: vertical;
+}
+.lm-wiki-revision {
+  border-top: 1px solid var(--border-subtle);
+  padding-block: 12px;
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+.lm-wiki-revision details {
+  margin-block: 8px 0;
+}
+.lm-wiki-revision pre,
+.lm-wiki-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  background: var(--bg-hover);
+  border-radius: var(--radius-control);
+}
+.lm-wiki-organize {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.lm-wiki-organize form {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+@container memory (max-width: 690px) {
+  .lm-wiki-layout,
+  .lm-wiki-organize,
+  .lm-wiki-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.lm-memory-panel {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.lm-wiki-page {
+  position: relative;
+  transition:
+    background-color var(--control-transition),
+    color var(--control-transition);
+}
+.lm-wiki-page::before {
+  content: "";
+  position: absolute;
+  inset-block: 6px;
+  inset-inline-start: 0;
+  width: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--brand-fg);
+  opacity: 0;
+  transform: scaleY(0.55);
+  transition:
+    opacity var(--control-transition),
+    transform var(--control-transition);
+}
+.lm-wiki-page[aria-current="page"] {
+  background: var(--brand-soft);
+}
+.lm-wiki-page[aria-current="page"]::before {
+  opacity: 1;
+  transform: none;
+}
+.lm-wiki-revision pre {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  box-shadow: var(--shadow-card);
+}
+.lm-wiki-diff-add {
+  color: var(--status-ok-fg);
+}
+.lm-wiki-diff-remove {
+  color: var(--status-danger-fg);
+}
+.lm-wiki-diff-position {
+  color: var(--text-muted);
+}
+
+.lm-wiki-layout {
+  gap: 22px;
+  grid-template-columns: minmax(220px, 26%) minmax(0, 1fr);
+}
+.lm-wiki-layout > .lm-card {
+  border: 0;
+  border-radius: var(--radius-dialog);
+}
+.lm-wiki-directory {
+  padding: 16px;
+  max-height: calc(100dvh - 235px);
+  overflow: auto;
+}
+.lm-wiki-group h3,
+.lm-wiki-group summary {
+  font-size: var(--text-sm);
+  margin: 4px 9px;
+  color: var(--text-muted);
+}
+.lm-wiki-page {
+  padding: 11px 12px;
+  transition:
+    background-color var(--control-transition),
+    color var(--control-transition);
+}
+.lm-wiki-page[aria-current="page"] {
+  color: var(--brand-fg);
+  background: var(--brand-soft);
+}
+.lm-wiki-detail {
+  padding: clamp(16px, 3vw, 36px);
+  min-height: 50dvh;
+}
+.lm-wiki-detail > * {
+  max-width: 740px;
+  margin-inline: auto;
+}
+.lm-wiki-body {
+  line-height: 1.85;
+  font-size: var(--text-reading);
+  padding-top: 24px;
+}
+.lm-wiki-body :is(h2, h3, h4) {
+  margin-block: 1.4em 0.6em;
+  font-size: var(--text-section-title);
+}
+.lm-wiki-body h2 {
+  font-size: var(--text-page-title);
+}
+.lm-wiki-body blockquote {
+  border-color: var(--brand-border);
+  padding: 12px 18px;
+  background: var(--brand-soft);
+}
+.lm-memory-page .lm-tag {
+  border: 0;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+.lm-memory-page .lm-row {
+  padding: 15px 12px;
+  border-color: var(--hairline);
+}
+.lm-memory-page [data-add] textarea {
+  min-height: 76px;
+}
+@container memory (max-width:690px) {
+  .lm-wiki-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lm-wiki-directory {
+    max-height: 32dvh;
+  }
+  .lm-wiki-page {
+    min-height: 44px;
+  }
+}
+.lm-wiki-detail fieldset {
+  border: none;
+}
+
+}

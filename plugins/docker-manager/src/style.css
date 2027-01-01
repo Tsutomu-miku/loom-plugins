@@ -1,0 +1,536 @@
+.docker-simple {
+  min-width: 0;
+  container: docker-manager / inline-size;
+}
+
+.docker-simple .dm-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.75;
+}
+
+.docker-simple .lm-btn > .dm-icon {
+  width: 13px;
+  height: 13px;
+}
+.docker-simple .lm-page-head {
+  min-height: 36px;
+}
+
+.docker-simple :is(.dm-kpis, .dm-group, .dm-resource) {
+  padding: 0;
+}
+
+.docker-simple .dm-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  box-shadow: var(--shadow-card);
+}
+
+.docker-simple .dm-kpi {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  padding: 13px 15px;
+}
+
+.docker-simple .dm-kpi + .dm-kpi {
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.docker-simple :is(.dm-kpi h2, .dm-group-head h2) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-body);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.docker-simple .dm-kpi h2,
+.docker-simple .dm-kpi-caption {
+  color: var(--text-secondary);
+}
+.docker-simple .dm-kpi h2 svg {
+  color: var(--brand-fg);
+}
+.docker-simple .dm-kpi-value {
+  font: 600 var(--text-page-title)/1.1 var(--font-mono);
+  letter-spacing: -0.05em;
+}
+.docker-simple .dm-kpi-caption {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+}
+
+.docker-simple .dm-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-muted);
+}
+.docker-simple .dm-dot.is-ok {
+  background: var(--status-ok-fg);
+}
+.docker-simple .dm-dot.is-warn {
+  background: var(--status-warn-fg);
+}
+.docker-simple .dm-dot.is-danger {
+  background: var(--status-danger-fg);
+}
+
+.docker-simple
+  :is(
+    .dm-filters,
+    .dm-nav-row,
+    .dm-group-head,
+    .dm-line,
+    .dm-tabs,
+    .dm-tools,
+    .dm-stack-actions,
+    .dm-log-controls
+  ) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.docker-simple .dm-nav-row {
+  justify-content: space-between;
+  gap: 8px;
+}
+.docker-simple .dm-tabs {
+  gap: 1px;
+}
+.docker-simple .dm-tabs .lm-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.docker-simple .dm-filters {
+  margin-bottom: 12px;
+}
+.docker-simple .dm-search {
+  flex: 1 1 180px;
+  max-width: 300px;
+  min-width: 0;
+}
+.docker-simple .dm-filter {
+  width: auto;
+  max-width: 100%;
+}
+.docker-simple .dm-panel {
+  display: grid;
+  gap: 12px;
+}
+.docker-simple .dm-group-head {
+  justify-content: space-between;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.docker-simple .dm-group-head h2 {
+  flex: 1 1 auto;
+}
+.docker-simple .dm-group-head h2 svg {
+  color: var(--text-secondary);
+}
+.docker-simple .dm-group-count,
+.docker-simple .dm-muted {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.docker-simple .dm-group-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.docker-simple .dm-muted {
+  display: block;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+
+.docker-simple :is(.dm-container-row, .dm-resource-row) {
+  display: grid;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  grid-template-columns:
+    20px minmax(0, 1fr) minmax(0, 0.95fr) minmax(70px, 0.55fr) minmax(95px, 0.62fr)
+    38px minmax(120px, 186px);
+}
+.docker-simple :is(.dm-container-row, .dm-resource-row) + :is(.dm-container-row, .dm-resource-row) {
+  border-top: 1px solid var(--border-subtle);
+}
+.docker-simple :is(.dm-container-row, .dm-resource-row) {
+  transition:
+    background-color var(--control-transition),
+    border-color var(--control-transition);
+}
+.docker-simple :is(.dm-container-row, .dm-resource-row):is(:hover, :focus-within) {
+  background: var(--bg-hover);
+}
+.docker-simple :is(.dm-container-row, .dm-resource-row) > * {
+  min-width: 0;
+}
+.docker-simple .dm-container-name strong,
+.docker-simple .dm-resource-row strong {
+  font-size: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.docker-simple .dm-container-name .dm-line:first-child {
+  flex-wrap: nowrap;
+}
+.docker-simple .dm-container-name .dm-line + .dm-line {
+  margin-top: 3px;
+}
+.docker-simple :is(.dm-container-image code, .dm-container-usage, .dm-port) {
+  font: var(--text-xs)/1.35 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.docker-simple .dm-container-image code {
+  color: var(--text-secondary);
+}
+.docker-simple :is(.dm-container-name strong, .dm-container-image code) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.docker-simple .dm-container-usage {
+  color: var(--text-secondary);
+}
+.docker-simple .dm-container-actions {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  justify-content: end;
+}
+.docker-simple .dm-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 25px;
+  height: 25px;
+  min-height: 25px;
+  padding: 0;
+}
+.docker-simple .dm-container-actions .dm-icon-button:not(:hover):not(:focus-visible) {
+  border-color: transparent;
+  background: transparent;
+}
+.docker-simple .dm-static-lock,
+.docker-simple .dm-previous {
+  color: var(--status-warn-fg);
+}
+.docker-simple .dm-tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.docker-simple .dm-port {
+  white-space: nowrap;
+}
+.docker-simple .dm-resource-row {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.7fr) minmax(0, 0.9fr) auto;
+}
+.docker-simple .dm-resource-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.docker-simple .dm-resource-actions {
+  justify-self: end;
+}
+.docker-simple .dm-empty {
+  margin: 0;
+  padding: 14px;
+  color: var(--text-secondary);
+}
+
+.docker-simple :is(.dm-dialog-body, .dm-log, .dm-file-path) {
+  overflow-wrap: anywhere;
+}
+.docker-simple :is(.dm-diagnostics-status, .dm-log-status > p) {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+}
+.docker-simple .dm-log-controls {
+  margin-block: 7px 9px;
+}
+.docker-simple .dm-log-search {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.docker-simple .dm-log-option {
+  gap: 5px;
+  align-items: center;
+  font-size: var(--text-sm);
+}
+.docker-simple .dm-log {
+  min-height: 52px;
+  max-height: min(32vh, 310px);
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  font: var(--text-sm)/1.5 var(--font-mono);
+  white-space: pre-wrap;
+}
+.docker-simple .dm-log-stream {
+  min-height: 110px;
+}
+.docker-simple .dm-log-loading .lm-skeleton {
+  width: min(165px, 70%);
+  margin-top: 8px;
+}
+.docker-simple .dm-copy-field {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.docker-simple .dm-form {
+  display: grid;
+  gap: 10px;
+}
+.docker-simple .dm-detail-section {
+  padding-block: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.docker-simple :is(.dm-detail-section h3, .dm-log-health h3, .dm-file-path) {
+  margin: 5px 0 8px;
+  font-size: var(--text-body);
+}
+.docker-simple .dm-keyvalues {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.docker-simple .dm-keyvalues > div {
+  display: grid;
+  grid-template-columns: minmax(80px, 0.6fr) minmax(0, 1.4fr);
+  gap: 8px;
+}
+.docker-simple .dm-keyvalues dt {
+  color: var(--text-secondary);
+}
+.docker-simple .dm-keyvalues dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+@container docker-manager (max-width: 970px) {
+  .docker-simple .dm-container-row {
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) minmax(72px, 0.6fr) 38px;
+    grid-template-areas: "pick name image status protection" ". name usage actions actions";
+  }
+  .docker-simple .dm-pick {
+    grid-area: pick;
+  }
+  .docker-simple .dm-container-name {
+    grid-area: name;
+  }
+  .docker-simple .dm-container-image {
+    grid-area: image;
+  }
+  .docker-simple .dm-container-progress {
+    grid-area: status;
+  }
+  .docker-simple .dm-container-usage {
+    grid-area: usage;
+  }
+  .docker-simple .dm-container-permission {
+    grid-area: protection;
+  }
+  .docker-simple .dm-container-actions {
+    grid-area: actions;
+  }
+}
+
+@container docker-manager (max-width: 610px) {
+  .docker-simple .dm-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .docker-simple .dm-kpi:nth-child(3) {
+    border-inline-start: 0;
+  }
+  .docker-simple .dm-kpi:nth-child(n + 3) {
+    border-top: 1px solid var(--border-subtle);
+  }
+  .docker-simple .dm-kpi {
+    padding: 10px 12px;
+  }
+  .docker-simple .dm-container-row {
+    grid-template-columns: 20px minmax(0, 1fr) minmax(0, 0.6fr) 38px;
+    grid-template-areas: "pick name name protection" ". image image image" ". status usage usage" ". actions actions actions";
+    gap: 5px 8px;
+  }
+  .docker-simple .dm-container-actions {
+    justify-content: start;
+  }
+  .docker-simple .dm-icon-button {
+    width: 29px;
+    height: 28px;
+    min-height: 28px;
+  }
+  .docker-simple .dm-resource-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .docker-simple .dm-resource-meta {
+    grid-column: 1;
+  }
+  .docker-simple .dm-resource-actions {
+    grid-column: 2;
+  }
+  .docker-simple .dm-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+.docker-simple .dm-kpis {
+  background: none;
+  gap: 16px;
+  box-shadow: none;
+}
+.docker-simple .dm-kpis .dm-kpi {
+  border: 0;
+  border-radius: var(--radius-dialog);
+  gap: 11px;
+  padding: 18px;
+}
+.docker-simple .dm-kpi h2 svg {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: var(--radius-card);
+  background: var(--brand-soft);
+}
+.docker-simple .dm-kpi:nth-child(3) svg {
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+}
+.docker-simple .dm-kpi-value {
+  font: 650 var(--text-kpi)/1.15 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+}
+.docker-simple .dm-kpi-caption {
+  font-size: var(--text-sm);
+}
+.docker-simple .dm-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.docker-simple .dm-filters {
+  margin: 0;
+  gap: 10px;
+}
+.docker-simple .dm-search {
+  max-width: none;
+  border-radius: var(--radius-card);
+}
+.docker-simple .dm-group {
+  border: 0;
+  overflow: hidden;
+  border-radius: var(--radius-dialog);
+}
+.docker-simple .dm-group-head {
+  padding: 14px 18px;
+  background: var(--bg-hover);
+  border: none;
+}
+.docker-simple .dm-container-list {
+  padding: 4px 8px;
+}
+.docker-simple .dm-container-list .dm-container-row {
+  padding-block: 15px;
+  border-radius: var(--radius-control);
+  border: none;
+}
+.docker-simple .dm-container-row + .dm-container-row {
+  background-image: linear-gradient(var(--hairline), var(--hairline));
+  background-position: center top;
+  background-size: calc(100% - 24px) 1px;
+  background-repeat: no-repeat;
+}
+.docker-simple .dm-container-row .lm-btn {
+  border: none;
+  background: var(--bg-hover);
+}
+@media (max-width: 767px) {
+  .docker-simple .dm-kpis {
+    gap: 9px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .docker-simple .dm-kpis .dm-kpi {
+    padding: 12px;
+    gap: 7px;
+  }
+  .docker-simple .dm-kpi-value {
+    font-size: var(--text-page-title);
+  }
+  .docker-simple .dm-tabs {
+    flex-wrap: wrap;
+  }
+  .docker-simple .dm-tabs button {
+    padding-inline: 6px;
+    min-height: 44px;
+  }
+  .docker-simple .dm-tabs button svg {
+    display: none;
+  }
+  .docker-simple .dm-search {
+    flex-basis: 100%;
+  }
+  .docker-simple .dm-group-head {
+    padding: 10px;
+  }
+}
+.dm-pick {
+  display: grid;
+  place-content: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--brand-fg);
+}
+.dm-pick:disabled {
+  opacity: 0.4;
+}
+.dm-panel {
+  margin-top: 12px;
+}
+.ui-dialog p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .docker-simple .dm-icon-button {
+    width: 40px;
+    height: 44px;
+  }
+}

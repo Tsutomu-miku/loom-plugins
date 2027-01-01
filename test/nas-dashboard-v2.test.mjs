@@ -10,10 +10,10 @@ import { diskIo, isDataRaidDegraded, parseDiskstats, readArrays } from "../plugi
 import { openHistory } from "../plugins/nas-dashboard/history.mjs";
 import { apply } from "../plugins/nas-dashboard/host.mjs";
 import { openTelemetry } from "../plugins/nas-dashboard/telemetry.mjs";
-import { chartModel, heroView, performanceView } from "../plugins/nas-dashboard/ui/charts.js";
-import { serviceIcon } from "../plugins/nas-dashboard/ui/service-icons.js";
-import { overviewCards, serviceCards } from "../plugins/nas-dashboard/ui/services.js";
-import { storageOverview } from "../plugins/nas-dashboard/ui/storage.js";
+import { chartModel, heroView, performanceView } from "../scripts/render-components.mjs";
+import { serviceIcon } from "../scripts/render-components.mjs";
+import { overviewCards, serviceCards } from "../scripts/render-components.mjs";
+import { storageOverview } from "../scripts/render-components.mjs";
 
 const counters = (name, read, sectorsRead, readMs, write, sectorsWritten, writeMs, inFlight, busy) =>
   `  8 0 ${name} ${read} 0 ${sectorsRead} ${readMs} ${write} 0 ${sectorsWritten} ${writeMs} ${inFlight} ${busy} 0`;
@@ -277,11 +277,11 @@ test("drive bays distinguish zero from missing rates and label measured capacity
   assert.match(html, /在线|Online/);
   assert.match(html, /Bay 2 · sdb.*35°C/);
   assert.match(html, /&lt;drive&gt;/);
-  assert.match(html, /↓0 B\/s/);
-  assert.match(html, /↑—/);
+  assert.match(html, /aria-label="Read".*?<\/svg>0 B\/s/);
+  assert.match(html, /aria-label="Write".*?<\/svg>—/);
   assert.match(html, /Reserved 200 B/);
   assert.doesNotMatch(html, /<progress|<table/);
-  assert.match(html, /data-tab value="storage"/);
+  assert.match(html, /value="storage"/);
 });
 
 test("connector cards merge with matching shortcuts and consume their summary once", () => {

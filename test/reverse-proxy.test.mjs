@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { notifier } from "../plugins/reverse-proxy/alerts.mjs";
-import { cloudPanel, trafficBanner } from "../plugins/nas-dashboard/ui/cloud.js";
-import { overviewCards, serviceCards } from "../plugins/nas-dashboard/ui/services.js";
+import { cloudPanel, trafficBanner } from "../scripts/render-components.mjs";
+import { overviewCards, serviceCards } from "../scripts/render-components.mjs";
 
 const gb = 1_000_000_000;
 const sample = {
@@ -81,6 +81,6 @@ test("dashboard shortcuts use approved public proxy paths and LAN URLs by access
   assert.match(view("public", [port]), /href="https:\/\/edge\.example\.test:8443\/" target="_blank" rel="noopener noreferrer"/);
   assert.match(view("public", [port]), /Public :8443/);
   assert.match(view("lan", [port]), /href="http:\/\/192.168.1.20:8096\//);
-  assert.match(view("public", [{ ...port, proxyGated: true }]), /data-proxy-app value="media"/);
+  assert.match(view("public", [{ ...port, proxyGated: true }]), /data-proxy-app="" value="media"/);
   assert.doesNotMatch(view("public", [{ ...port, proxyAvailable: false }]), /href=/);
 });

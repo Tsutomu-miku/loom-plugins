@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: loom-bot
 name: Loom Bot
-version: 0.2.10
+version: 0.3.0
 description: 使用 Codex 或 DSH 延续对话并调用 Loom 插件。
 tags: [ai, collaboration]
 provides: [bot-history]
@@ -16,7 +16,8 @@ config_schema:
     mcpAllowWrite: { type: boolean, default: true }
 ui:
   mode: module
-  dir: ui
+  dir: dist
+  styles: [style.css]
   entry: entry.js
   slots:
     - { slot: sidebar.nav, id: loom-bot.nav, label: Loom Bot, group: AI 协作, route: /p/loom-bot, icon: Bot, order: 10 }

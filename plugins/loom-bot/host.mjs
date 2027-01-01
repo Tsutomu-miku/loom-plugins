@@ -5,7 +5,7 @@ import { availableActions } from "./action-index.mjs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { approvalText, weixinText } from "./ui/approval-text.js";
+import { approvalText, weixinText } from "./approval-text.js";
 import { saveClip } from "./clip.mjs";
 import { externalText } from "./external-text.mjs";
 import { memoryContext } from "./memory-context.mjs";
