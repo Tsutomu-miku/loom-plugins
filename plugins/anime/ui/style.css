@@ -194,7 +194,7 @@
     transition: transform var(--dur-base) var(--ease-out);
   }
   .an-cover img:not([src]) {
-    display: none;
+    visibility: hidden;
   }
   .an-tile {
     position: relative;

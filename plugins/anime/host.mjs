@@ -104,7 +104,18 @@ export function apply(ctx) {
     });
   }
   route("GET", "/status", (l) => l.status());
-  route("GET", "/poster/:id", async (l, _, r) => ({ image: await l.poster(Number(r.params.id)) }));
+  ctx.registerRoute({
+    method: "GET",
+    path: "/poster/:id",
+    auth: "admin",
+    async handler({ params }) {
+      try {
+        return await get().poster(Number(params.id));
+      } catch {
+        return { status: 404, body: { error: "海报暂不可用" } };
+      }
+    },
+  });
   route("POST", "/lock", (l, x) => l.lock(x));
   route("POST", "/account", (l, x) => l.sync.account(x));
   route("POST", "/refresh", (l) => {
