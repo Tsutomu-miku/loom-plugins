@@ -93,6 +93,7 @@ flowchart LR
 
 ```bash
 npm ci
+npm run typecheck
 npm run build
 npm run lint
 npm test
@@ -102,6 +103,7 @@ npm test
 
 ```bash
 node scripts/check-workbench.mjs ../loom
+node scripts/check-anime.mjs ../loom
 ```
 
 > 仓库目录说明：`src/` 存放需打包的插件源码（如 `src/channels/`），`scripts/build.mjs` 将产物同步至 `plugins/<id>/` 以便 Loom 直接通过 GitHub 链接零构建热装。
@@ -112,7 +114,11 @@ node scripts/check-workbench.mjs ../loom
 
 本项目基于 **[MIT License](LICENSE)** 开源。
 
-## 插件界面与提交检查
+## 新插件界面
+
+新插件使用 [React 插件底座](packages/plugin-ui/README.md)，参考 `plugins/anime/src`。宿主按 `plugin.yaml` 加载 `dist`，不在 NAS 上安装前端依赖。
+
+## 现有原生 JS 插件维护
 
 - 从 `src/ui/styles.js` 复用界面组件。运行 `npm run build` 同步生成文件，渠道插件从 `src/channels` 构建。
 - 标准页用 `.lm-page`、`pageHead` 和 `.lm-card`。设置页传入 `embedded: sdk.embedded`，用 `settingRow` 和 `toggleSwitch` 展示配置。分栏工作区和画布保留自己的布局。

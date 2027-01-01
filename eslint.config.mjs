@@ -1,7 +1,16 @@
+import tseslint from "typescript-eslint";
 import globals from "globals";
 
 export default [
-  { ignores: ["plugins/**/generated-*", "plugins/{channels,scheduler}/host.mjs", "plugins/channels/ui/entry.js"] },
+  ...tseslint.configs.recommended.map((config) => ({ ...config, files: ["**/*.ts", "**/*.tsx"] })),
+  {
+    ignores: [
+      "plugins/**/dist/**",
+      "plugins/**/generated-*",
+      "plugins/{channels,scheduler}/host.mjs",
+      "plugins/channels/ui/entry.js",
+    ],
+  },
   {
     files: ["**/*.{js,mjs}"],
     languageOptions: { globals: globals.nodeBuiltin },
