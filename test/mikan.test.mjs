@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { feeds, parseRelease, selectEpisodes } from "../plugins/connectors/mikan.mjs";
-import { mikanLibrary } from "../plugins/connectors/mikan-library.mjs";
+import { parseRelease, selectEpisodes } from "../plugins/anime/mikan.mjs";
 
 const now = Date.parse("2027-01-01T10:00:00Z"),
   hour = 3600000;
@@ -13,7 +12,6 @@ const row = (title, id = 1, age = 8) => ({
   publishedAt: new Date(now - age * hour).toISOString(),
   title,
 });
-const show = { id: 22, title: "正片 第二季", subjectId: 42 };
 const raw = [
   row("Test S02E01 [繁中]", 12),
   row("Test [01][简体内嵌]", 13),
@@ -68,105 +66,4 @@ test("one choice per series/episode, waits for bilingual, blocks late backfill",
   assert.equal(select([{ ...raw[0], bangumiId: 99 }]).length, 0);
   assert.equal(select([raw[0], row("Test [01][简日]", 16, 1)], { since: now - 3 * hour }).length, 0);
   assert.equal(select(raw, { done: { 1: 14 } }).length, 1);
-});
-test("calendar requires enough votes, current dates, unique title and matching Bangumi subject link", async () => {
-  const entry = {
-    type: 2,
-    name_cn: show.title,
-    air_date: "2026-12-31",
-    id: 42,
-    rating: { score: 8.5, total: 105 },
-  };
-  const season = [{ ...show, type: "TV" }];
-  let url = "https://bgm.tv/subject/42";
-  const src = feeds(async (path) =>
-    path.includes("/calendar")
-      ? [{ items: [entry] }]
-      : path.endsWith("/22")
-        ? { ...show, bangumiUrl: url }
-        : { items: season },
-  );
-  const rank = () => src.ranked({ minScore: 8, minVotes: 100 }, now);
-  assert.equal((await rank())[0].id, 22);
-  url = "https://bgm.tv/subject/43";
-  assert.deepEqual(await rank(), []);
-  url = "https://bgm.tv/subject/42";
-  entry.rating.total = 90;
-  assert.deepEqual(await rank(), []);
-  entry.rating.total = 150;
-  entry.air_date = "2027-01-05";
-  assert.deepEqual(await rank(), []);
-  entry.air_date = "2026-12-29";
-  season.push({ ...season[0], id: 23 });
-  assert.deepEqual(await rank(), []);
-});
-
-function fixture() {
-  const kv = new Map(),
-    posts = [],
-    signal = new AbortController().signal;
-  const data = { time: now, rows: [...raw], job: {}, status: { login_status: { state: "valid" } } };
-  const entry = {
-    record: { id: "a" },
-    driver: {
-      async request(url, { json }) {
-        let result = data.status;
-        if (url.endsWith("/manual_status")) result = data.job;
-        if (url.endsWith("/manual_submit")) {
-          posts.push(json);
-          result = data.job = { id: String(posts.length), status: "running" };
-        }
-        return { body: { success: true, data: result } };
-      },
-    },
-  };
-  const check = mikanLibrary({ kv }, () => data.time, {
-    detail: async () => show,
-    ranked: async () => [show],
-    releases: async () => data.rows,
-  });
-  const run = (op, input = {}, dry = false) => check("mikan_" + op, entry, input, signal, dry);
-  return { data, kv, run, posts };
-}
-test("default opt-in, automatic follows only new episodes, cancel prevents re-add", async () => {
-  const { run, data, posts, kv } = fixture();
-  assert.equal((await run("sync")).idle, true);
-  await run("subscribe", { mikanId: 22 }, true);
-  assert.equal(kv.size, 0);
-  await run("rule", { enabled: true });
-  assert.deepEqual((await run("sync")).added, [show.title]);
-  assert.equal(posts.length, 0);
-  data.time += 2 * hour;
-  data.rows.push(row("Test [03][简日]", 17, -1));
-  assert.equal((await run("sync", {}, true)).queued.length, 1);
-  assert.equal(posts.length, 0);
-  await run("sync");
-  assert.deepEqual(posts, [{ links: "magnet:?xt=urn:btih:" + data.rows.at(-1).hash, force: false }]);
-  assert.equal((await run("sync")).pending, true);
-  data.job = { ...data.job, status: "success", results: [{ index: 1, status: "success" }] };
-  assert.equal((await run("sync")).submitted, 1);
-  data.rows.push(row("Test [03][简日]", 18, -1));
-  await run("sync");
-  assert.equal(posts.length, 1);
-  await run("unsubscribe", { mikanId: 22 });
-  data.time += 7 * hour;
-  assert.deepEqual((await run("sync")).added, []);
-  assert.deepEqual((await run("list")).subscriptions, []);
-});
-test("manual backfill only on request, no login no POST, lost receipt pins exact hash", async () => {
-  const { run, data, posts } = fixture();
-  await run("subscribe", { mikanId: 22, fromEpisode: 1 });
-  data.status.login_status.state = "invalid";
-  await assert.rejects(run("sync"), /login_required/);
-  assert.equal(posts.length, 0);
-  data.status.login_status.state = "valid";
-  await run("sync");
-  assert.equal(posts.length, 1);
-  data.rows.push(row("Test [01][简日]", 50));
-  data.job = { id: "unrelated", status: "success", results: [{ index: 1, status: "success" }] };
-  assert.equal((await run("sync")).failures[0].reason, "unknown_receipt");
-  assert.deepEqual(posts[0], posts[1]);
-  data.job = { ...data.job, status: "success", results: [{ index: 1, status: "duplicated" }] };
-  assert.equal((await run("sync")).duplicates, 1);
-  assert.equal(posts.length, 2);
 });

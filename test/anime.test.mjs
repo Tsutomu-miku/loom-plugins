@@ -1,0 +1,247 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { apply } from "../plugins/anime/host.mjs";
+import { library } from "../plugins/anime/library.mjs";
+import { choose, normalize } from "../plugins/anime/store.mjs";
+const now = Date.now(),
+  hour = 3600000;
+const release = (id = 1, language = "简中", time = now - hour) => ({
+  id,
+  bangumiId: 22,
+  subtitleGroupId: id,
+  subtitleGroupName: "组" + id,
+  hash: "b".repeat(40),
+  title: "番剧 [01][" + language + "]",
+  publishedAt: new Date(time).toISOString(),
+  torrentUrl: "http://mikanani.me/Download/20261231/" + "b".repeat(40) + ".torrent",
+});
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), "anime-"));
+  const model = { writes: [], notifications: [], items: [], subject: 42, expired: false };
+  const ctx = {
+    kv: new Map(),
+    dataDir: dir,
+    getService: () => ({ send: (x) => model.notifications.push(x) }),
+  };
+  const item = {
+    id: 22,
+    title: "番剧",
+    type: "TV",
+    startDate: new Date(now - hour * 48).toISOString(),
+    updatedAt: new Date().toISOString(),
+    subtitleGroups: [
+      { id: 1, name: "组1" },
+      { id: 2, name: "组2" },
+    ],
+  };
+  const call = async (url, { body, headers, redirect }) => {
+    const u = new URL(url),
+      p = u.pathname;
+    assert.equal(redirect, "manual");
+    if (p === "/Account/Login") {
+      if (!body)
+        return new Response('<input name="__RequestVerificationToken" value="anti">', {
+          headers: { "set-cookie": "xs=abc; Path=/" },
+        });
+      assert.equal(headers.Cookie, "xs=abc");
+      assert.deepEqual(Object.fromEntries(body), {
+        UserName: "user",
+        Password: "pw-test",
+        RememberMe: "true",
+        __RequestVerificationToken: "anti",
+      });
+      return new Response(null, {
+        status: 302,
+        headers: { "set-cookie": "session=secret-cookie; Secure; HttpOnly" },
+      });
+    }
+    if (p.startsWith("/Home/")) {
+      assert.match(headers.Cookie, /session=secret-cookie/);
+      if (model.expired) return new Response(null, { status: 302 });
+      if (p === "/Home/MyBangumi") return new Response('<a href="/RSS/MyBangumi?token=private-token">');
+      if (p === "/Home/AntiforgeryToken") return Response.json({ token: "post-csrf" });
+      assert.equal(headers.RequestVerificationToken, "post-csrf");
+      model.writes.push([p, JSON.parse(body)]);
+      return Response.json({ success: true });
+    }
+    assert.equal(headers.Cookie, undefined);
+    if (p === "/api/v1/subscriptions") {
+      assert.equal(u.searchParams.get("token"), "private-token");
+      return Response.json({ items: model.items });
+    }
+    if (p === "/v0/me" || p.includes("collections")) {
+      assert.equal(headers.Authorization, "Bearer private-bgm");
+      if (body) {
+        model.writes.push([p, JSON.parse(body)]);
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(
+        p === "/v0/me" ? { id: 8 } : { total: 1, data: [{ subject_id: 42, subject: { name_cn: "番剧" } }] },
+      );
+    }
+    assert.equal(headers.Authorization, undefined);
+    if (p.endsWith("/episodes"))
+      return Response.json({
+        items: [release(Number(u.searchParams.get("page")), model.lang || "简中")],
+        hasMore: u.searchParams.get("page") === "1",
+      });
+    if (p === "/api/v1/bangumi/22")
+      return Response.json({ ...item, bangumiUrl: "https://bgm.tv/subject/42" });
+    if (p === "/v0/subjects/42")
+      return Response.json({
+        id: model.subject,
+        type: 2,
+        rating: { score: 8.2, total: 112, rank: 101 },
+        tags: [{ name: "漫画改" }],
+      });
+    if (p === "/v0/subjects/42/subjects")
+      return Response.json([{ id: 21, name_cn: "第一季", relation: "前传" }]);
+    if (p === "/api/v1/bangumi" || p === "/api/v1/search")
+      return Response.json({ items: [{ ...item, startDate: model.date ?? item.startDate }] });
+    throw Error("unexpected request " + p);
+  };
+  const l = library(ctx, new AbortController().signal, call);
+  t.after(async () => {
+    await l.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  return { ctx, l, call, model };
+}
+test("per-episode state transitions, scoped groups and durable locks", async (t) => {
+  const rows = [release(), release(2, "繁日双语"), release(3, "简日双语")].map((r) => normalize(r, 22));
+  const pick = (rows, time = now, opts = {}, locks) => choose(rows, { id: 22, ...opts }, time, locks)[0];
+  assert.equal(pick([rows[0]]).status, "waiting_bilingual");
+  assert.equal(pick([rows[0]], now + 5 * hour).status, "selected");
+  assert.equal(pick([rows[0]], now, { wait: 0 }).status, "selected");
+  assert.equal(pick(rows).release, 3);
+  assert.equal(pick(rows, now, { groups: [2] }).release, 2);
+  assert.equal(pick(rows, now, {}, { 1: 1 }).release, 1);
+  assert.equal(pick([normalize(release(4, "EN"), 22)]).status, "skipped");
+  const { l, ctx, call } = fixture(t);
+  await l.subscribe({ id: 22 });
+  assert.equal((await l.detail({ id: 22 })).rows.length, 2);
+  l.lock({ id: 22, episode: 1 });
+  const db = library(ctx, new AbortController().signal, call);
+  const [x] = db.listing().items[0].picks;
+  assert.ok(x.locked);
+  assert.equal(x.status, "selected");
+  assert.match(x.magnet, /^magnet:/);
+  assert.match(x.torrent, /^https:\/\/mikanani.me/);
+  await db.close();
+});
+test("form CSRF, encrypted-store boundary, revision conflicts, imports, write-back, logout and expiry", async (t) => {
+  const { l, ctx, model } = fixture(t);
+  const login = () => l.sync.account({ op: "login", username: "user", password: "pw-test" });
+  await login();
+  assert.doesNotMatch(JSON.stringify(ctx.kv.get("mikan")), /pw-test/);
+  model.items = [{ bangumiId: 22, bangumiTitle: "番剧", subtitleGroupName: "组1" }];
+  const pull = await l.sync.mikan();
+  assert.equal(l.listing().items.length, 0);
+  assert.doesNotMatch(JSON.stringify(pull), /secret-cookie|private-token/);
+  model.items = [];
+  await assert.rejects(l.sync.mikan(pull), /变化/);
+  model.items = [{ bangumiId: 22, bangumiTitle: "番剧", subtitleGroupName: "组1" }];
+  await l.sync.mikan(pull);
+  assert.deepEqual(l.listing().items[0].groups, [1]);
+  model.items = [];
+  const push = await l.sync.mikan({ direction: "both" });
+  assert.deepEqual(model.writes, []);
+  await l.sync.mikan(push);
+  assert.deepEqual(model.writes[0], ["/Home/SubscribeBangumi", { BangumiID: 22, SubtitleGroupID: 1 }]);
+  model.items = [{ bangumiId: 22, bangumiTitle: "番剧", subtitleGroupId: 2 }];
+  assert.equal((await l.sync.mikan({ direction: "both" })).conflicts.length, 1);
+  l.unsubscribe({ id: 22 });
+  const remove = await l.sync.mikan({ direction: "push" });
+  await l.sync.mikan(remove);
+  assert.equal(model.writes[1][0], "/Home/UnsubscribeBangumi");
+  model.expired = true;
+  await assert.rejects(l.sync.mikan(), /失效/);
+  assert.equal(l.status().mikan, "expired");
+  assert.equal(model.notifications.length, 1);
+  model.expired = false;
+  await login();
+  await l.sync.account({ op: "logout", name: "mikan" });
+  assert.equal(l.status().mikan, "offline");
+  assert.doesNotMatch(
+    readFileSync(join(ctx.dataDir, "anime.sqlite-wal")).toString(),
+    /pw-test|secret-cookie|private-token/,
+  );
+});
+test("Bangumi rules verify identity, score, votes, tags, types, opt-in, dry run and manual exclusion", async (t) => {
+  const { l } = fixture(t);
+  await l.index();
+  assert.equal((await l.preview()).matches.length, 1);
+  for (const rule of [
+    { minScore: 9 },
+    { minVotes: 113 },
+    { excludeTags: ["漫画改"] },
+    { excludeTypes: ["TV"] },
+  ])
+    assert.deepEqual((await l.preview(rule)).matches, []);
+  await l.tick();
+  assert.equal(l.listing().items.length, 0);
+  l.configure({ enabled: true });
+  await l.tick();
+  assert.equal(l.listing().items.length, 1);
+  l.unsubscribe({ id: 22 });
+  await l.tick();
+  assert.equal(l.listing().items.length, 0);
+  await l.sync.account({ op: "bind", token: "private-bgm" });
+  assert.equal((await l.sync.account({ op: "collections" })).items.length, 2);
+  await l.sync.account({ op: "import", subject: 42, keyword: "番剧" });
+  await l.sync.account({ op: "collect", id: 22, type: 3 });
+});
+test("unverified subject and untagged subtitles never qualify", async (t) => {
+  for (const opts of [{ subject: 43 }, { lang: "EN" }, { date: "2005-04-15" }]) {
+    const { model, l } = fixture(t);
+    Object.assign(model, opts);
+    await l.index();
+    assert.deepEqual((await l.preview()).matches, []);
+  }
+});
+test("Bot and admin routes share state, no credential action, write dry-runs inert", async (t) => {
+  const { ctx, call } = fixture(t);
+  const actions = {},
+    routes = {};
+  let dispose;
+  t.mock.method(globalThis, "fetch", call);
+  apply({
+    ...ctx,
+    registerRoute: (r) => (routes[r.path] = r),
+    registerAction: (a) => (actions[a.id] = a),
+    onActivate: () => {},
+    onDispose: (fn) => (dispose = fn),
+  });
+  try {
+    assert.equal(Object.keys(actions).length, 10);
+    assert.equal(routes["/account"].auth, "admin");
+    const run = async (key, input = {}, dry_run = false) => {
+      const r = await actions[key].handler({ input, dry_run });
+      assert.equal(r.ok, true, r.summary);
+      return r.data;
+    };
+    for (const key of [
+      "browse_season",
+      "get_detail",
+      "list_subgroup",
+      "list_subscriptions",
+      "search",
+      "preview_bangumi_rules",
+    ])
+      await run(key, { id: 22, keyword: "番剧" });
+    await run("configure_bangumi_rules", { enabled: true }, true);
+    await run("subscribe", { id: 22 }, true);
+    assert.equal((await run("list_subscriptions")).items.length, 0);
+    await run("subscribe", { id: 22 });
+    assert.equal((await routes["/list_subscriptions"].handler({})).body.items.length, 1);
+    await run("unsubscribe", { id: 22 });
+    await routes["/account"].handler({ body: { op: "login", username: "user", password: "pw-test" } });
+    await run("sync_mikan", { direction: "pull" }, true);
+    assert.equal((await routes["/status"].handler({})).body.rule.enabled, false);
+  } finally {
+    await dispose();
+  }
+});
