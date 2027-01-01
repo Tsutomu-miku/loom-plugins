@@ -85,16 +85,34 @@ export function discover(s) {
      .join("") + btn("latest", "全部发布动态   →", "an-link"),
    badge("按番组聚合"),
  )}
- ${card("高分自动追番", `<p>Bangumi ≥ ${rule.minScore} 分　·　≥ ${rule.minVotes} 人<br>开播 90 天内 · 至少一组中文字幕</p>${btn("tab:3", "预览匹配结果", "lm-btn an-wide")}`, badge(rule.enabled ? "已开启" : "未开启"))}
+ ${card("高分自动追番", `<p>Bangumi ≥ ${rule.minScore} 分　·　≥ ${rule.minVotes} 人<br>新开播或近期仍更新 · 至少一组中文字幕</p>${btn("tab:3", "预览匹配结果", "lm-btn an-wide")}`, badge(rule.enabled ? "已开启" : "未开启"))}
  ${card("从蜜柑迁入", `<p>登录后新增追番自动同步，存量订阅可对比导入。</p>${btn("tab:4", "账号与同步   →", "an-link")}`)}</aside></div>`;
 }
 export function following(s) {
   const { items, blocked } = s.list;
-  const attention = (x) => Number(!!x.delivery && x.delivery.state !== "verified");
-  items.sort((a, b) => attention(b) - attention(a) || b.since - a.since);
-  return `<div class="an-line"><h1>在追</h1>${btn("tab:4", "同步订阅")}</div><div class="an-layout"><div class="an-stack">${items.map((x) => card(e(x.title), mini(x, `${x.groups.length ? "指定 " + x.groups.length + " 组" : "跨组择优"} · 已选 ${x.picks.filter((p) => p.status === "selected").length} 集 · 等待 ${x.picks.filter((p) => p.status === "waiting_bilingual").length} 集`), badge(x.source) + (x.delivery ? badge(x.delivery.message) : "") + (["manual", "retry", "checking"].includes(x.delivery?.state) && s.status.mikan === "connected" ? btn("retry:" + x.id, "核对并补写蜜柑") : ""))).join("") || emptyState({ title: "还没有在追的番剧", description: "从放送日历选一部，或登录蜜柑导入已有订阅。", action: btn("tab:0", "发现新番", primary) })}</div>
- <aside class="an-stack">${card("字幕偏好", "<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p>单语先出默认等 " + s.status.rule.wait + " 小时。蜜柑按组提供 RSS，MP 的实际下载由其过滤规则决定。</p>")}${card("防复订名单", blocked.map((x) => btn("open:" + x.id, x.title)).join("") || "<p>手动退订后自动加入。重新追番即可移除。</p>", badge(blocked.length))}</aside></div>`;
+  const now = new Date(Date.now() + 28800000);
+  const season = "冬春夏秋"[Math.floor(now.getUTCMonth() / 3)];
+  const needs = (x) => x.delivery && x.delivery.state !== "verified";
+  const active = (x) =>
+    x.updated && x.seasons?.some((v) => v.year === now.getUTCFullYear() && v.season === season);
+  const shown = items.filter([() => true, active, needs][s.scope]).sort((a, b) => b.since - a.since);
+  const row = (x) => {
+    const retry =
+      ["manual", "retry", "checking"].includes(x.delivery?.state) && s.status.mikan === "connected";
+    const hint = `${x.groups.length ? "指定 " + x.groups.length + " 组" : "跨组择优"} · 已选 ${x.selected ?? 0} 集${x.waiting ? " · " + x.waiting + " 集等双语" : ""}`;
+    return `<article class="an-follow-row" data-show="${x.id}">${mini(x, hint)}<div class="an-meta">${badge(x.delivery?.message || x.source)}${retry ? btn("retry:" + x.id, "核对并补写") : x.delivery?.state === "conflict" ? btn("tab:4", "查看差异") : ""}</div></article>`;
+  };
+  return `<div class="an-line"><h1>在追 <small>${items.length} 部</small></h1>${btn("tab:4", "同步订阅")}</div><div class="an-layout"><div class="an-stack">
+ ${segment("scope", ["全部", "本季更新", "待处理 · " + items.filter(needs).length], s.scope)}
+ <section class="lm-card an-list">${shown.map(row).join("") || emptyState(items.length ? { title: "这里没有匹配的番剧", description: "可以切换到全部查看在追清单。", action: btn("scope:0", "查看全部") } : { title: "还没有在追的番剧", description: "从放送日历选一部，或登录蜜柑导入已有订阅。", action: btn("tab:0", "发现新番", primary) })}</section></div>
+ <aside class="an-stack">${card("字幕偏好", "<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p>单语先出默认等 " + s.status.rule.wait + " 小时。蜜柑按组提供 RSS，MP 的实际下载由其过滤规则决定。</p>")}${card("防复订名单", blocked.map((x) => `<div class="an-line" data-blocked="${x.id}">${btn("open:" + x.id, x.title, "an-link")}${btn("unblock:" + x.id, "移出名单")}<small>${e(x.delivery?.message)}</small></div>`).join("") || "<p>手动退订后自动加入。重新追番即可移除。</p>", badge(blocked.length))}</aside></div>`;
 }
+export function skeleton(title, item) {
+  const ghost = '<span class="lm-skeleton an-ghost"></span>';
+  return `${item ? `<section class="lm-card an-hero">${cover(item)}<div class="an-info"><h1>${e(item.title)}</h1><small>${e(item.original)}</small>${ghost}</div></section>` : `<h1>${e(title)}</h1>`}
+ <div class="an-layout" aria-hidden="true"><div class="lm-card an-stack">${ghost.repeat(4)}</div><div class="lm-card an-stack">${ghost.repeat(2)}</div></div>`;
+}
+
 export function groups(s) {
   const grouped = new Map();
   for (const x of s.catalog.items)
@@ -118,7 +136,7 @@ export function results({ matches, unchecked }) {
 }
 export function rules(s) {
   const r = s.status.rule;
-  return `<div><h1>自动规则</h1><small>每半小时检查本季开播 90 天内的新番，预览不会新增订阅。</small></div><div class="an-columns">
+  return `<div><h1>自动规则</h1><small>每半小时检查本季新番与仍在更新的跨季番，预览不会新增订阅。</small></div><div class="an-columns">
  ${card(
    "Bangumi 高分追番",
    `<form id="rules">${toggleSwitch({ name: "enabled", label: "自动加入在追", checked: r.enabled, description: "新增订阅选定字幕组后自动写入已登录的蜜柑账号" })}<div class="an-pair">${field("最低评分", "minScore", r.minScore, "number", 'min="0" max="10" step="0.1" required')}${field("最少评分人数", "minVotes", r.minVotes, "number", 'min="0" required')}</div>
@@ -133,9 +151,9 @@ export function accounts(s) {
   const diff = s.diff;
   const buttons = `<div class="an-controls">${btn("sync:pull", "蜜柑 → Loom")}${btn("sync:push", "Loom → 蜜柑")}${btn("sync:both", "双向合并")}</div>`;
   return `<div><h1>账号与同步</h1><small>两个账号独立连接，公开番表和评分无需登录。</small></div><div class="an-columns">
- ${card("蜜柑计划", `<p>登录后新增追番会自动写入蜜柑。跨组择优等选定中文字幕组后写入一个组，MP 读取该组的 RSS。已有订阅的换组和退订需确认差异。仅加密保存会话及 RSS 令牌。</p>${mikan !== "connected" ? `<form id="login">${field("用户名", "username", "", "text", 'autocomplete="username" required')}${field("密码", "password", "", "password", 'autocomplete="current-password" required')}<button class="${primary}">${mikan === "expired" ? "重新登录" : "登录蜜柑"}</button></form>` : buttons + btn("logout:mikan", "退出登录")}`, status(mikan))}
- ${card("Bangumi", `<p>绑定后可对照「在看」「想看」，逐部导入。收藏写回可在已追番剧详情中选择。</p>${bangumi !== "connected" ? `<form id="bind">${field("个人访问令牌", "token", "", "password", 'autocomplete="off" required')}<button class="lm-btn">验证并绑定</button></form>` : btn("collections", "对照收藏") + btn("logout:bangumi", "解除绑定")}`, status(bangumi))}</div>
- ${card("同步差异", diff ? diff.changes.map((x) => `<p>${{ remove: "蜜柑退订", add: "写入蜜柑", import: "导入本地", replace: "替换蜜柑字幕组" }[x.op]} · ${e(x.title)} · ${e(x.groups.join(", ") || "跨组")}</p>`).join("") + diff.conflicts.map((x) => `<p>跳过 ${e(x.title)} · ${e(x.reason)}</p>`).join("") + (diff.changes.length ? btn("apply", "确认同步 " + diff.changes.length + " 项", primary) : "<p>没有待同步的变更</p>") : "<p>选择方向后先对比清单。双向合并保留两端独有的订阅，字幕组冲突留给你决定。仅明确退订过的番剧会列入蜜柑退订预览。</p>", badge("先预览，再写入"))}
- ${s.collections ? card("Bangumi 收藏", s.collections.map((x, i) => `<div class="an-line"><span>${x.type === 1 ? "想看" : "在看"} · ${e(x.name)}</span>${btn("import:" + i, "核对并导入")}</div>`).join("")) : ""}`;
+ ${card("蜜柑计划", `<p>登录后新增追番会自动写入蜜柑。跨组择优等选定中文字幕组后写入一个组，MP 读取该组的 RSS。在详情里换组或确认退订将同步蜜柑。远端有其他变动时需先核对差异。仅加密保存会话及 RSS 令牌。</p>${mikan !== "connected" ? `<form id="login">${field("用户名", "username", "", "text", 'autocomplete="username" required')}${field("密码", "password", "", "password", 'autocomplete="current-password" required')}<button class="${primary}">${mikan === "expired" ? "重新登录" : "登录蜜柑"}</button></form>` : buttons + btn("logout:mikan", "退出登录")}`, status(mikan) + (s.status.mikanUser ? badge(s.status.mikanUser) : ""))}
+ ${card("Bangumi", `<p>绑定后可对照「在看」「想看」，逐部导入。收藏写回可在已追番剧详情中选择。</p>${bangumi !== "connected" ? `<form id="bind">${field("个人访问令牌", "token", "", "password", 'autocomplete="off" required')}<button class="lm-btn">验证并绑定</button></form>` : btn("collections", "对照收藏") + btn("logout:bangumi", "解除绑定")}`, status(bangumi) + (s.status.bangumiId ? badge("ID " + s.status.bangumiId) : ""))}</div>
+ <div id="sync-diff">${card("同步差异", diff ? diff.changes.map((x) => `<p>${{ remove: "蜜柑退订", add: "写入蜜柑", import: "导入本地", replace: "替换蜜柑字幕组" }[x.op]} · ${e(x.title)} · ${e((x.groupNames ?? []).join("、") || "跨组")}</p>`).join("") + diff.conflicts.map((x) => `<p>跳过 ${e(x.title)} · ${e(x.reason)}</p>`).join("") + (diff.changes.length ? btn("apply", "确认同步 " + diff.changes.length + " 项", primary) : "<p>没有待同步的变更</p>") : "<p>选择方向后先对比清单。双向合并保留两端独有的订阅，字幕组冲突留给你决定。仅明确退订过的番剧会列入蜜柑退订预览。</p>", badge("先预览，再写入"))}
+ </div><div id="collections">${s.collections ? card("Bangumi 收藏", s.collections.map((x, i) => `<div class="an-line"><span>${x.type === 1 ? "想看" : "在看"} · ${e(x.name)}</span>${btn("import:" + i, "核对并导入")}</div>`).join("")) : ""}</div>`;
 }
 export { cover, card, segment, badge, field, date, day, primary };

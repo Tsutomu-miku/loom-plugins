@@ -78,7 +78,7 @@ export function apply(ctx) {
     });
   }
   for (const [key, name, properties, required, run, risk = "read"] of defs) {
-    route("POST", "/" + key, run);
+    route("POST", "/" + key, key === "subscribe" ? (l, x) => l.panel(x) : run);
     ctx.registerAction({
       id: key,
       name,
@@ -108,6 +108,7 @@ export function apply(ctx) {
       },
     });
   }
+  route("GET", "/following", (l) => l.following());
   route("GET", "/status", (l) => l.status());
   ctx.registerRoute({
     method: "GET",
@@ -122,7 +123,8 @@ export function apply(ctx) {
     },
   });
   route("POST", "/retry", (l, x) => l.retry(x));
-  route("POST", "/lock", (l, x) => l.lock(x));
+  route("POST", "/lock", (l, x) => l.lock(x, true));
+  route("POST", "/unblock", (l, x) => l.unblock(x));
   route("POST", "/account", (l, x) => l.sync.account(x));
   route("POST", "/refresh", (l) => {
     void l.index().catch(() => {});

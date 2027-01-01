@@ -11,6 +11,7 @@ function releases(s) {
       ? b.publishedAt.localeCompare(a.publishedAt)
       : Number(b.id === pick?.release) - Number(a.id === pick?.release) || b.rank - a.rank,
   );
+  const winners = new Map(x.picks.map((t) => [t.release, t]));
   const groups = x.groups
     .map((g) => btn("group:" + g.id, g.name, g.id === s.group ? "an-active" : ""))
     .join("");
@@ -26,8 +27,9 @@ function releases(s) {
  <div class="an-row an-head"><span>${s.view ? "集数 · 字幕组" : "字幕组"}</span><span>字幕</span><span>清晰度</span><span>大小</span><span>择优结果</span></div>
  ${
    rows
+     .slice(0, s.limit)
      .map((row) => {
-       const p = x.picks.find((t) => t.release === row.id),
+       const p = winners.get(row.id),
          text = p?.locked
            ? "已锁定"
            : p?.status === "waiting_bilingual"
@@ -39,13 +41,14 @@ function releases(s) {
                  : x.sub?.groups.length && !x.sub.groups.includes(row.subtitleGroupId)
                    ? "未指定"
                    : "备选";
-       return `<details><summary class="an-row ${p ? "an-preferred" : ""}"><span>${s.view ? e(row.episode ?? "—") + " · " : ""}${e(row.subtitleGroupName)}</span><span>${e(row.language || "未标明")}</span><span>${e(row.title.match(/(?:720|1080|2160)p|4K/i)?.[0] || "—")}</span><span>${e(row.size)}</span><span>${text} ﹀</span></summary>
-  <div class="an-full"><p>${e(row.title)}</p><div class="an-controls"><small>${date(row.publishedAt)}</small>${row.rank && row.magnet ? btn("copy:" + row.id, "复制磁链") + (row.torrent ? `<a class="lm-btn" href="${e(row.torrent)}" rel="noreferrer" download>下载种子</a>` : "") : "仅展示，不参与择优"}</div></div></details>`;
+       return `<details data-release="${row.id}"><summary class="an-row ${p ? "an-preferred" : ""}"><span>${s.view ? e(row.episode ?? "—") + " · " : ""}${e(row.subtitleGroupName)}</span><span>${e(row.language || "未标明")}</span><span>${e(row.title.match(/(?:720|1080|2160)p|4K/i)?.[0] || "—")}</span><span>${e(row.size)}</span><span>${text} ﹀</span></summary>
+  <div class="an-full"><p>${e(row.title)}</p><div class="an-controls"><small>${date(row.publishedAt)}</small>${row.rank && row.magnet ? (x.sub && row.episode && !p?.locked ? btn("lock:" + row.episode + ":" + row.id, "选此版本") : "") + btn("copy:" + row.id, "复制磁链") + (row.torrent ? `<a class="lm-btn" href="${e(row.torrent)}" rel="noreferrer" download>下载种子</a>` : "") : "仅展示，不参与择优"}</div></div></details>`;
      })
      .join("") || "<p>暂无单集发布，可按发布时间查看全部资源。</p>"
  }
+ ${rows.length > s.limit ? btn("more", "再显示 " + Math.min(50, rows.length - s.limit) + " 条") : ""}
  ${!s.view && pick?.status === "waiting_bilingual" ? `<p>等待双语至 ${e(new Date(pick.due).toLocaleString())}</p>${x.sub ? btn("lock:" + s.ep, "不等了，立即锁定", primary) : ""}` : ""}
- <small>展开单行可查看完整标题和链接。简日双语优先，同级取最早发布。</small>`;
+ <small>手选版本只锁定本集，不改变蜜柑订阅组。简日双语优先，同级取最早发布。</small>`;
 }
 export function detail(s) {
   const x = s.detail,
@@ -66,8 +69,8 @@ export function detail(s) {
  </div><aside class="an-stack">${card("参与字幕组", groupButtons || "<p>暂无发布</p>", badge(x.groups.length + " 组"))}
  ${card(
    "我的订阅偏好",
-   `<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p>${e(sub?.delivery?.message ?? (sub ? "已在追" : "新增追番会自动同步到已登录的蜜柑"))}</p><form id="prefs"><label class="lm-field"><span class="lm-label">指定字幕组</span><select name="groups" class="lm-select"><option value="">跨组择优（推荐）</option>${sub?.groups.length > 1 ? '<option selected value="keep">保留已同步的多个组</option>' : ""}${x.groups.map((g) => `<option value="${g.id}" ${sub?.groups.length === 1 && sub.groups[0] === g.id ? "selected" : ""}>${e(g.name)}</option>`).join("")}</select></label>
- ${field("等待双语（小时）", "wait", sub?.wait, "number", `min="0" max="72" placeholder="跟随全局 · ${s.status.rule.wait}"`)}<button class="lm-btn">${sub ? "保存偏好" : "按偏好追番"}</button></form>${sub && s.status.bangumi === "connected" ? btn("collect:1", "同步为想看") + btn("collect:3", "同步为在看") : ""}`,
+   `<p>简日双语 › 繁日双语 › 简中 › 繁中</p><p data-delivery>${e(sub?.delivery?.message ?? (sub ? "已在追" : "新增追番会自动同步到已登录的蜜柑"))}</p><form id="prefs"><label class="lm-field"><span class="lm-label">指定字幕组</span><select name="groups" class="lm-select"><option value="">跨组择优（推荐）</option>${sub?.groups.length > 1 ? '<option selected value="keep">保留已同步的多个组</option>' : ""}${x.groups.map((g) => `<option value="${g.id}" ${sub?.groups.length === 1 && sub.groups[0] === g.id ? "selected" : ""}>${e(g.name)}</option>`).join("")}</select></label>
+ ${field("等待双语（小时）", "wait", sub?.wait, "number", `min="0" max="72" placeholder="跟随全局 · ${s.status.rule.wait}"`)}<button class="lm-btn">${sub ? "保存偏好并同步" : "按偏好追番"}</button></form>${sub && s.status.bangumi === "connected" ? btn("collect:1", "同步为想看") + btn("collect:3", "同步为在看") : ""}`,
  )}</aside></div>`;
 }
 export { releases };

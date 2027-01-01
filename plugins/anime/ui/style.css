@@ -341,19 +341,198 @@
   .an-full p {
     margin-bottom: 8px;
   }
-  [role="status"] {
-    position: fixed;
-    z-index: 8;
-    top: 68px;
-    right: 24px;
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-card);
-    color: var(--brand-fg);
-    padding: 12px 18px;
-    border-radius: var(--radius-card);
-    max-width: 85vw;
+  .an-page [hidden] {
+    display: none !important;
+  }
+  .an-page header {
+    position: relative;
+  }
+  .an-feedback,
+  #read-note {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    align-items: center;
+    color: var(--text-secondary);
+    font-size: var(--text-sm);
     overflow-wrap: anywhere;
   }
+  .an-feedback,
+  #search[aria-busy] + #read-note {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 5;
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-card);
+    border-radius: var(--radius-card);
+    padding: 10px 16px;
+    max-width: 100%;
+  }
+  .an-feedback {
+    position: fixed;
+    top: auto;
+    bottom: 88px;
+    right: 18px;
+    max-width: min(420px, 90vw);
+    z-index: 9;
+  }
+  .an-ghost {
+    display: block;
+    height: 42px;
+    border-radius: var(--radius-control);
+    background: var(--bg-hover);
+  }
+  .an-ghost:nth-child(even) {
+    width: 72%;
+  }
+  .an-busy,
+  .an-page button[aria-busy="true"] {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .an-page button[aria-busy="true"] {
+    cursor: progress;
+    justify-content: center;
+    opacity: 1;
+  }
+  .an-busy::before,
+  .an-page .an-plus.is-syncing::before,
+  .an-page button[aria-busy="true"]::before {
+    content: "";
+    display: inline-block;
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    flex: none;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: var(--radius-pill);
+    animation: an-spin 900ms var(--ease-out) infinite;
+  }
+  @keyframes an-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .an-busy::before,
+    .an-page button[aria-busy="true"]::before,
+    .an-page .an-plus.is-syncing::before,
+    .an-ghost {
+      animation: none;
+    }
+  }
+  .an-page .an-plus[aria-busy="true"],
+  .an-page .an-plus.is-syncing {
+    font-size: 0;
+    gap: 0;
+    background: var(--brand-primary);
+  }
+  .an-page .an-plus[data-act^="open:"] {
+    background: var(--brand-primary);
+    color: var(--btn-primary-fg);
+  }
+  .an-plus.is-syncing {
+    display: grid;
+    place-items: center;
+  }
+  #read-note.an-quiet {
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    height: 2px;
+    background: var(--an-wash);
+    overflow: hidden;
+  }
+  #read-note.an-quiet .an-busy {
+    font-size: 0;
+    color: var(--brand-primary);
+  }
+  #read-note.an-quiet .an-busy::before {
+    width: 100%;
+    border-radius: var(--radius-pill);
+    height: 2px;
+    animation: none;
+  }
+  .an-plus,
+  .an-meta,
+  .an-follow-row {
+    transition:
+      background var(--control-transition),
+      color var(--control-transition);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    #show-detail:not([hidden]),
+    .an-feedback:not([hidden]) {
+      animation: an-enter var(--dur-base) var(--ease-out);
+    }
+  }
+  @keyframes an-enter {
+    from {
+      opacity: 0.45;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .an-list {
+    padding: 4px 12px;
+  }
+  .an-follow-row,
+  .an-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .an-follow-row {
+    padding: 12px 8px;
+    position: relative;
+    border-radius: var(--radius-control);
+  }
+  .an-follow-row:hover {
+    background: var(--bg-hover);
+  }
+  .an-follow-row + .an-follow-row::before {
+    content: "";
+    position: absolute;
+    inset: 0 8px auto 62px;
+    height: 1px;
+    background: var(--hairline);
+  }
+  .an-meta {
+    flex-wrap: wrap;
+    justify-content: end;
+    flex-shrink: 0;
+    max-width: 48%;
+  }
+  .an-meta .an-tag {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #collections:empty {
+    display: none;
+  }
+  #search input:focus {
+    border-color: var(--brand-primary);
+  }
+  @media (max-width: 767px) {
+    .an-follow-row {
+      display: grid;
+      gap: 4px;
+    }
+    .an-meta {
+      max-width: 100%;
+      padding-left: 54px;
+      justify-content: start;
+    }
+    #read-note button,
+    .an-link {
+      min-height: 44px;
+    }
+  }
+
   @media (max-width: 1023px) {
     .an-layout {
       grid-template-columns: minmax(0, 1fr);

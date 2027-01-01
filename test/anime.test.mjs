@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply } from "../plugins/anime/host.mjs";
+import { deliveryService } from "../plugins/anime/delivery.mjs";
 import { library } from "../plugins/anime/library.mjs";
 import { choose, normalize } from "../plugins/anime/store.mjs";
 const now = Date.now(),
@@ -67,6 +68,8 @@ function fixture(t) {
       assert.equal(headers.RequestVerificationToken, "post-csrf");
       const payload = JSON.parse(body);
       model.writes.push([p, payload]);
+      if (model.echo && p === "/Home/UnsubscribeBangumi")
+        model.items = model.items.filter((x) => x.bangumiId !== payload.BangumiID);
       if (model.echo && p === "/Home/SubscribeBangumi")
         model.items.push({
           bangumiId: payload.BangumiID,
@@ -114,7 +117,9 @@ function fixture(t) {
     if (p === "/v0/subjects/42/subjects")
       return Response.json([{ id: 21, name_cn: "第一季", relation: "前传" }]);
     if (p === "/api/v1/bangumi" || p === "/api/v1/search")
-      return Response.json({ items: [{ ...item, startDate: model.date ?? item.startDate }] });
+      return Response.json({
+        items: [{ ...item, seasons: model.seasons, startDate: model.date ?? item.startDate }],
+      });
     throw Error("unexpected request " + p);
   };
   const l = library(ctx, new AbortController().signal, call);
@@ -168,6 +173,7 @@ test("form CSRF, encrypted-store boundary, revision conflicts, imports, write-ba
   model.items = [{ bangumiId: 22, bangumiTitle: "番剧", subtitleGroupId: 2 }];
   assert.equal((await l.sync.mikan({ direction: "both" })).conflicts.length, 1);
   l.unsubscribe({ id: 22 });
+  await l.waitForDelivery(22);
   const remove = await l.sync.mikan({ direction: "push" });
   await l.sync.mikan(remove);
   assert.equal(model.writes[1][0], "/Home/UnsubscribeBangumi");
@@ -232,6 +238,7 @@ test("Bot and admin routes share state, no credential action, write dry-runs ine
   try {
     assert.equal(Object.keys(actions).length, 10);
     assert.equal(routes["/account"].auth, "admin");
+    assert.equal(routes["/following"].auth, "admin");
     assert.equal(routes["/poster/:id"].auth, "admin");
     const run = async (key, input = {}, dry_run = false) => {
       const r = await actions[key].handler({ input, dry_run });
@@ -252,6 +259,10 @@ test("Bot and admin routes share state, no credential action, write dry-runs ine
     assert.equal((await run("list_subscriptions")).items.length, 0);
     await run("subscribe", { id: 22 });
     assert.equal((await routes["/list_subscriptions"].handler({})).body.items.length, 1);
+    const summary = (await routes["/following"].handler({})).body.items[0];
+    assert.equal(summary.id, 22);
+    assert.equal(summary.selected + summary.waiting, 1);
+    assert.equal("picks" in summary, false);
     await run("unsubscribe", { id: 22 });
     await routes["/account"].handler({ body: { op: "login", username: "user", password: "pw-test" } });
     await run("sync_mikan", { direction: "pull" }, true);
@@ -374,10 +385,82 @@ test("panel, Bot and Bangumi imports publish, dry runs do not", async (t) => {
     assert.equal(panel.body.delivery.state, "verified");
     assert.equal(model.writes.length, 1);
     l.unsubscribe({ id: 22 });
+    await l.waitForDelivery(22);
+    const prior = model.writes.length;
     model.items = [];
     await l.sync.account({ op: "import", subject: 42, keyword: "番剧" });
-    assert.equal(model.writes.length, 2);
+    assert.equal(model.writes.length, prior + 1);
   } finally {
     await dispose();
   }
+});
+
+test("panel commits before network, verifies replacement, explicit episode choice and removal", async (t) => {
+  const { l, model } = await connected(t);
+  await l.season();
+  const start = performance.now();
+  const saved = l.panel({ id: 22 });
+  assert.equal(saved.delivery.state, "syncing");
+  assert.equal(l.following().items[0].id, 22);
+  assert.equal(model.writes.length, 0);
+  t.diagnostic("Local subscribe plus list read (ms) " + (performance.now() - start).toFixed(1));
+  await l.waitForDelivery(22);
+  assert.equal(l.following().items[0].delivery.state, "verified");
+  assert.equal(l.panel({ id: 22, groups: [1] }).delivery.state, "syncing");
+  await l.waitForDelivery(22);
+  assert.deepEqual(
+    model.items.map((x) => x.subtitleGroupId),
+    [1],
+  );
+  assert.equal(l.lock({ id: 22, episode: 1, releaseId: 2 })[0].release, 2);
+  assert.throws(() => l.lock({ id: 22, episode: 2, releaseId: 2 }));
+  assert.equal(l.unsubscribe({ id: 22 }).delivery.state, "syncing");
+  await l.waitForDelivery(22);
+  assert.deepEqual(model.items, []);
+  assert.equal(l.following().blocked[0].delivery.state, "verified");
+  l.unblock({ id: 22 });
+  assert.deepEqual(l.following().blocked, []);
+  assert.equal(l.following().items.length, 0);
+});
+test("drifted remote is preserved and lost unsubscribe response is verified only", async (t) => {
+  const { l, model } = await connected(t);
+  await l.subscribe({ id: 22, groups: [1] });
+  model.items[0].subtitleGroupId = 2;
+  l.unsubscribe({ id: 22 });
+  await l.waitForDelivery(22);
+  assert.equal(l.following().blocked[0].delivery.state, "conflict");
+  assert.equal(model.writes.length, 1);
+  const other = await connected(t);
+  await other.l.subscribe({ id: 22 });
+  other.model.lost = true;
+  other.l.unsubscribe({ id: 22 });
+  await other.l.waitForDelivery(22);
+  assert.equal(other.l.following().blocked[0].delivery.state, "checking");
+  await other.l.tick();
+  assert.equal(other.model.writes.length, 2);
+  assert.equal(other.l.following().blocked[0].delivery.state, "verified");
+});
+test("currently airing cross-season shows remain eligible", async (t) => {
+  const date = new Date(Date.now() + 8 * hour);
+  const { l } = await connected(t, {
+    date: "2024-10-01",
+    seasons: [{ year: date.getUTCFullYear(), season: "冬春夏秋"[Math.floor(date.getUTCMonth() / 3)] }],
+  });
+  await l.index();
+  assert.equal((await l.preview()).matches.length, 1);
+});
+
+test("only consecutive higher-ranked new episodes upgrade the verified cross-group feed", () => {
+  const picks = [
+    { episode: 1, status: "selected", groupId: 11, rank: 2 },
+    { episode: 2, status: "selected", groupId: 22, rank: 4 },
+  ];
+  const d = deliveryService({ store: { picks: () => picks } });
+  const sub = { id: 22, groups: [], delivery: { groups: [11], state: "verified" } };
+  assert.deepEqual(d.target(sub), [11]);
+  picks.push({ ...picks[1], episode: 3, historical: true });
+  assert.deepEqual(d.target(sub), [11]);
+  picks[2].historical = false;
+  assert.deepEqual(d.target(sub), [22]);
+  assert.deepEqual(d.target({ ...sub, groups: [11] }), [11]);
 });
