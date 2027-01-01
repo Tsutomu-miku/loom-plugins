@@ -8,7 +8,10 @@ export function choose(items, sub, now, locks = {}) {
   // overrides the group filter for this episode only.
   const indexed = new Map(items.map((row) => [row.id, row]));
   const rows = items.filter(
-    (x) => !sub.groups?.length || sub.groups.includes(x.subtitleGroupId) || locks[x.episode] === x.id,
+    (x) =>
+      (sub.groups?.length
+        ? sub.groups.includes(x.subtitleGroupId)
+        : !sub.blockedGroups?.includes(x.subtitleGroupId)) || locks[x.episode] === x.id,
   );
   const choices = selectEpisodes(rows, { ...sub, since: 0 }, now);
   const byEpisode = new Map();
@@ -164,6 +167,29 @@ export function openStore(dir) {
         run("DELETE FROM releases WHERE show=?", id);
         for (const row of rows) insert.run(id, row.id, JSON.stringify(row));
       });
+    },
+    latest: () =>
+      new Map(
+        db
+          .prepare(
+            "SELECT p.show,p.value FROM picks p JOIN (SELECT show,max(episode) episode FROM picks GROUP BY show) latest USING(show,episode)",
+          )
+          .all()
+          .map((row) => [row.show, JSON.parse(row.value)]),
+      ),
+    coverage(ids) {
+      const counts = new Map();
+      const rows = db.prepare("SELECT value FROM releases WHERE show=?");
+      for (const id of ids) {
+        const groups = new Set();
+        for (const row of rows.iterate(id)) {
+          const x = JSON.parse(row.value);
+          if (x.magnet && (x.rank >= 3 || (!x.rank && parseRelease(x.title)?.rank >= 3)))
+            groups.add(x.subtitleGroupId);
+        }
+        for (const g of groups) counts.set(g, (counts.get(g) ?? 0) + 1);
+      }
+      return Object.fromEntries(counts);
     },
     counts: () =>
       new Map(

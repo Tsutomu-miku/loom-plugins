@@ -1,17 +1,44 @@
-import { usePluginStyles, confirmDialog } from "./generated-styles.js";
-import { tabs, discover, following, groups, rules, accounts, results, btn, e, skeleton } from "./views.js";
-import { detail, releases } from "./detail.js";
+import {
+  usePluginStyles,
+  confirmDialog,
+  keepTabPanel,
+  playPluginMotion,
+  pageHead,
+  popoverMenu,
+} from "./generated-styles.js";
+import {
+  tabs,
+  discover,
+  following,
+  groups,
+  rules,
+  accounts,
+  results,
+  btn,
+  e,
+  skeleton,
+  deliveryLabel,
+  progress,
+} from "./views.js";
+import { icon } from "./icons.js";
+import { detail, releases, deliveryText } from "./detail.js";
 
 export function mountPage(container, sdk) {
   usePluginStyles(container, sdk, "anime", import.meta.url);
   const root = document.createElement("div");
   container.append(root);
   root.className = "lm-page an-page";
-  root.innerHTML = `<header class="an-line"><nav class="lm-tabs"></nav><form id="search"><input class="lm-input" aria-label="搜索番剧" name="keyword" placeholder="搜索番名、别名" required maxlength="80"><button aria-label="搜索">⌕</button></form><div id="read-note" aria-live="polite" hidden></div></header><div class="an-feedback" role="status" hidden></div><div class="an-stack" id="anime-content"></div><div class="an-stack" id="show-detail" hidden></div>`;
+  root.innerHTML =
+    pageHead({
+      title: "追番",
+      embedded: sdk.embedded,
+      actions: `<nav class="lm-tabs" aria-label="追番导航"></nav><form id="search"><button aria-label="搜索">${icon("search")}</button><input class="lm-input" aria-label="搜索" name="keyword" placeholder="搜索番剧" maxlength="80"><button type="button" aria-label="清除搜索" data-act="reset" hidden>${icon("x")}</button></form>`,
+    }) +
+    `<div id="read-note" aria-live="polite" hidden></div><div class="an-feedback" role="status" hidden></div><div class="an-stack" id="anime-content"></div><div class="an-stack" id="show-detail" hidden></div>`;
   const q = (selector) => root.querySelector(selector),
     main = q("#anime-content"),
     note = q("[role=status]");
-  const s = { tab: 0, mode: 0, filter: 0, scope: 0, limit: 50 },
+  const s = { tab: 0, mode: 0, filter: 0, scope: 0, sort: 0, query: "", kind: 0, limit: 50 },
     api = (name, body = {}) => sdk.apiFetch("/" + name, { method: "POST", body });
   const life = new AbortController(),
     { signal } = life;
@@ -33,36 +60,78 @@ export function mountPage(container, sdk) {
   const writes = new Map();
   const details = new Map();
   const images = new Map();
+  const fetching = new Map(),
+    menus = new Map();
+  function attach(img, url, cached) {
+    if (!img.isConnected || signal.aborted) return;
+    img.onload = () => img.classList.add("loaded");
+    img.onerror = () => img.removeAttribute("src");
+    img.src = url;
+    if (cached || (img.complete && img.naturalWidth)) img.classList.add("loaded");
+  }
+  async function poster(img) {
+    const id = img.dataset.cover;
+    if (images.has(id)) return attach(img, images.get(id), true);
+    if (!fetching.has(id))
+      fetching.set(
+        id,
+        sdk
+          .apiResponse("/poster/" + id, undefined, signal)
+          .then((r) => r.blob())
+          .then((blob) => {
+            if (signal.aborted) return;
+            const url = URL.createObjectURL(blob);
+            images.set(id, url);
+            if (images.size > 120) {
+              const oldest = images.keys().next().value;
+              URL.revokeObjectURL(images.get(oldest));
+              images.delete(oldest);
+            }
+            return url;
+          })
+          .catch(() => null)
+          .finally(() => fetching.delete(id)),
+      );
+    const url = await fetching.get(id);
+    if (url) attach(img, url, false);
+  }
   const observer = new IntersectionObserver(
     (items) => {
       for (const { target, isIntersecting } of items)
         if (isIntersecting) {
           observer.unobserve(target);
-          const key = target.dataset.cover;
-          if (!images.has(key))
-            images.set(
-              key,
-              sdk
-                .apiResponse("/poster/" + key, undefined, signal)
-                .then((r) => r.blob())
-                .catch(() => null),
-            );
-          images.get(key).then((blob) => {
-            if (!blob) {
-              images.delete(key);
-              return;
-            }
-            if (!signal.aborted && target.isConnected) {
-              const url = URL.createObjectURL(blob);
-              target.onload = target.onerror = () => URL.revokeObjectURL(url);
-              target.src = url;
-            }
-          });
-          if (images.size > 120) images.delete(images.keys().next().value);
+          void poster(target);
         }
     },
-    { rootMargin: "80px" },
+    { rootMargin: "120px" },
   );
+  function render(node, html, enter = false) {
+    const replacement = node.cloneNode(false);
+    replacement.innerHTML = html;
+    const old = new Map([...node.querySelectorAll("img.loaded")].map((el) => [el.dataset.cover, el]));
+    for (const img of replacement.querySelectorAll("img[data-cover]")) {
+      const id = img.dataset.cover;
+      if (old.has(id)) {
+        img.replaceWith(old.get(id));
+        old.delete(id);
+      } else if (images.has(id)) {
+        img.src = images.get(id);
+        img.classList.add("loaded");
+      }
+    }
+    node.after(replacement);
+    const reuse = replacement.querySelector("img.loaded");
+    keepTabPanel(node, replacement, enter && !reuse);
+    if (enter && reuse)
+      playPluginMotion(
+        node,
+        [
+          { opacity: 0.91, transform: "translateY(4px)" },
+          { opacity: 1, transform: "none" },
+        ],
+        "--dur-fast",
+      );
+  }
   function tell(text, keep = false) {
     clearTimeout(toast);
     note.hidden = !text;
@@ -95,7 +164,7 @@ export function mountPage(container, sdk) {
       sdk
         .apiResponse("/" + name, body ? { method: "POST", body } : undefined, request.signal)
         .then((r) => r.json());
-    status.hidden = false;
+    status.hidden = !options.cancel;
     status.classList.toggle("an-quiet", Boolean(options.quiet));
     status.innerHTML =
       '<span class="an-busy">' +
@@ -112,6 +181,7 @@ export function mountPage(container, sdk) {
       if (request.signal.aborted) return;
       status.classList.remove("an-quiet");
       search.removeAttribute("aria-busy");
+      status.hidden = false;
       retry = () => read(label, work, apply, options);
       status.innerHTML =
         "<span>" +
@@ -122,6 +192,13 @@ export function mountPage(container, sdk) {
     }
   }
   function track() {
+    for (const [node, dispose] of menus)
+      if (!node.isConnected) {
+        dispose();
+        menus.delete(node);
+      }
+    for (const node of root.querySelectorAll(".an-menu"))
+      if (!menus.has(node)) menus.set(node, popoverMenu(node));
     observer.disconnect();
     for (const img of root.querySelectorAll("[data-cover]:not([src])")) observer.observe(img);
     for (const id of watching.keys()) indicate(id, true);
@@ -133,14 +210,15 @@ export function mountPage(container, sdk) {
       b.title = active ? "已在追，正在同步蜜柑" : "查看详情";
     }
   }
-  function paint() {
-    main.innerHTML = [discover, following, groups, rules, accounts][s.tab](s);
+  function paint(enter = false) {
+    render(main, [discover, following, groups, rules, accounts][s.tab](s), enter);
     track();
   }
   const season = () => ({ year: s.catalog?.year, season: s.catalog?.season });
   function leave() {
     resetRead();
-    main.hidden = search.hidden = false;
+    main.hidden = false;
+    search.hidden = s.tab > 2;
     pane.hidden = true;
     pane.replaceChildren();
     s.detail = null;
@@ -152,10 +230,14 @@ export function mountPage(container, sdk) {
     s.results = s.diff = null;
     s.collections = null;
     search.reset();
+    s.query = "";
+    q('[data-act="reset"]').hidden = true;
+    search.hidden = tab > 2;
+    search.elements.keyword.placeholder = ["搜索番剧", "搜索在追或字幕组", "搜索字幕组"][tab] || "搜索";
     ++previewId;
     const cached = ((tab === 0 || tab === 2) && s.catalog) || (tab === 1 && s.list && !dirty);
-    if (cached) paint();
-    else main.innerHTML = skeleton(tabs[tab]);
+    if (cached) paint(true);
+    else render(main, skeleton(tabs[tab]));
     return read(
       "更新" + tabs[tab] + "…",
       (get) =>
@@ -177,8 +259,13 @@ export function mountPage(container, sdk) {
           for (const row of [...data.items, ...data.blocked]) watch(row, false);
         }
         if (tab === 3) s.preview = data;
-        if (tab === 0 || tab === 2) s.catalog = data;
-        paint();
+        if (tab === 0 || tab === 2) {
+          if (tab === 2) s.coverage = null;
+          s.catalog = data;
+        }
+        paint(!cached);
+        if (tab === 2) void loadCoverage();
+        if (tab === 3 && state.indexing && !indexing) void refresh(true);
         if (state.mikan === "expired" || state.bangumi === "expired")
           tell("追番账号已过期，请到「账号与同步」重新登录", true);
         if (tab === 0 && !indexing && data.items.some((x) => x.updated && x.cn === undefined))
@@ -207,13 +294,21 @@ export function mountPage(container, sdk) {
     else
       pane.innerHTML =
         "<div>" +
-        btn("back", "← " + s.back, "an-link") +
+        btn("back", s.back, "an-link") +
         "</div>" +
         skeleton(
           "番剧详情",
           known().find((x) => x.id === id),
         );
     track();
+    playPluginMotion(
+      pane,
+      [
+        { opacity: 0.45, transform: "translateX(14px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      "--dur-base",
+    );
     scroll.scrollTop = 0;
     pane.querySelector("button").focus({ preventScroll: true });
     return read(
@@ -246,7 +341,7 @@ export function mountPage(container, sdk) {
       s.detail = data;
       if (data.sub) watch(data.sub, false);
       const focused = document.activeElement === pane.querySelector("button");
-      pane.innerHTML = detail(s);
+      render(pane, detail(s));
       track();
       if (focused) pane.querySelector("button").focus({ preventScroll: true });
       const bar = q(".an-eps");
@@ -256,6 +351,14 @@ export function mountPage(container, sdk) {
   function back() {
     leave();
     if (dirty && s.tab === 1) updateList();
+    playPluginMotion(
+      main,
+      [
+        { opacity: 0.55, transform: "translateX(-12px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      "--dur-base",
+    );
     origin?.focus({ preventScroll: true });
     scroll.scrollTop = position;
     track();
@@ -290,7 +393,8 @@ export function mountPage(container, sdk) {
         }
         if (s.detail?.id === row.id && s.detail.sub) {
           s.detail.sub.delivery = d;
-          q("[data-delivery]").textContent = d.message;
+          q("[data-delivery]").textContent = deliveryText(s.detail);
+          q("[data-sync]").innerHTML = deliveryLabel(row);
         }
         if (s.tab === 1 && s.list) {
           const old = [...s.list.items, ...s.list.blocked].find((x) => x.id === row.id);
@@ -305,6 +409,10 @@ export function mountPage(container, sdk) {
             const part = ".an-meta";
             slot.querySelector(part).replaceWith(next.querySelector(part));
           } else if (slot) slot.remove();
+          const caption = slot?.querySelector(".an-mini small");
+          if (caption && next) caption.textContent = next.querySelector(".an-mini small").textContent;
+          if (slot?.querySelector(".an-episode") && next)
+            slot.querySelector(".an-episode").replaceWith(next.querySelector(".an-episode"));
           const head = main.querySelector('[data-act="scope:2"]');
           if (head) head.textContent = view.content.querySelector('[data-act="scope:2"]').textContent;
         }
@@ -353,18 +461,31 @@ export function mountPage(container, sdk) {
     );
   }
 
-  async function refresh() {
+  async function loadCoverage() {
+    const catalog = s.catalog;
+    try {
+      const data = await api("group_coverage", season());
+      if (signal.aborted || s.catalog !== catalog || s.tab !== 2) return;
+      s.coverage = data;
+      paint();
+    } catch {
+      if (s.tab === 2) tell("覆盖率暂不可用，可刷新重试");
+    }
+  }
+  async function refresh(resume = false) {
     if (indexing) return;
     indexing = true;
     try {
-      await api("refresh");
+      if (!resume) await api("refresh");
+      if (q("#index-progress")) q("#index-progress").innerHTML = progress({ indexing: true });
       if (signal.aborted) return;
       async function check() {
         try {
           const state = await sdk.apiFetch("/status");
           if (signal.aborted) return;
+          if (q("#index-progress")) q("#index-progress").innerHTML = progress(state);
           if (state.indexing) {
-            indexTimer = setTimeout(check, 5000);
+            indexTimer = setTimeout(check, 1500);
             return;
           }
           indexing = false;
@@ -383,12 +504,13 @@ export function mountPage(container, sdk) {
               return;
             s.catalog = data;
             if (!main.contains(document.activeElement)) paint();
+            if (s.tab === 2) void loadCoverage();
           }
         } catch {
           indexing = false;
         }
       }
-      indexTimer = setTimeout(check, 5000);
+      indexTimer = setTimeout(check, 500);
     } catch (error) {
       indexing = false;
       throw error;
@@ -397,15 +519,17 @@ export function mountPage(container, sdk) {
   function compare(append = false) {
     const list = q("#compare");
     const expanded = append ? [...list.querySelectorAll("details[open]")].map((x) => x.dataset.release) : [];
-    list.innerHTML = releases(s);
-    for (const id of expanded) list.querySelector('[data-release="' + id + '"]').open = true;
+    render(list, releases(s), !append);
+    for (const id of expanded) list.querySelector('[data-release="' + id + '"]')?.setAttribute("open", "");
     if (!append) list.querySelector(".an-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
     markBusy();
   }
   function keyFor(button) {
     const [key, id] = button.dataset.act?.split(":") ?? [button.form?.id];
     if (["follow", "retry"].includes(key)) return "show:" + id;
-    if (["prefs", "unfollow", "lock"].includes(key)) return "show:" + s.openId;
+    if (["prefs", "unfollow", "lock"].includes(key))
+      return "show:" + (key === "unfollow" && id ? id : s.openId);
+    if (key === "prefer" || key === "block") return "preference:" + id;
     if (["login", "logout", "bind", "apply", "import"].includes(key)) return "account";
     return button.dataset.act ?? key;
   }
@@ -452,22 +576,16 @@ export function mountPage(container, sdk) {
         "aria-label",
         (sub ? "查看 " : "追番 ") + b.closest("article").querySelector("strong").textContent,
       );
-      b.textContent = sub ? "✓" : "＋";
+      b.innerHTML = icon(sub ? "check" : "plus", 20);
+      b.classList.toggle("is-on", !!sub);
     }
     if (s.detail?.id === id) {
       s.detail.sub = sub;
       const template = document.createElement("template");
       template.innerHTML = detail(s);
-      for (const selector of [".an-hero>button", "[data-delivery]"]) {
-        q(selector).replaceWith(template.content.querySelector(selector));
-      }
-      const form = q("#prefs");
-      const fresh = template.content.querySelector("#prefs");
-      form.querySelector("button").textContent = fresh.querySelector("button").textContent;
-      for (const old of form.parentNode.querySelectorAll('[data-act^="collect:"]')) old.remove();
-      for (const b of template.content.querySelectorAll('[data-act^="collect:"]')) form.after(b);
-      if (!sub || (form.elements.groups.value === "keep" && sub.groups.length <= 1)) form.replaceWith(fresh);
-      markBusy();
+      for (const selector of [".an-hero-actions", "[data-delivery]", "#prefs"])
+        pane.querySelector(selector).replaceWith(template.content.querySelector(selector));
+      track();
     }
     if (s.detail?.id === id) compare(true);
     dirty = true;
@@ -482,7 +600,18 @@ export function mountPage(container, sdk) {
   async function act(button) {
     const [key, arg] = button.dataset.act.split(":"),
       n = Number(arg),
-      x = s.detail;
+      x = s.detail ?? s.list?.items.find((row) => row.id === n);
+    if (key === "reset") return resetSearch();
+    if (key === "prefer" || key === "block") {
+      const r = s.status.rule;
+      const remove = (key === "prefer" ? r.preferredGroups : r.blockedGroups).includes(n);
+      const config = await api("preference", { id: n, mode: remove ? "reset" : key });
+      s.status.rule = config;
+      details.clear();
+      dirty = true;
+      if (s.tab === 2) paint();
+      return tell(remove ? "已恢复默认" : "已更新跨组择优偏好");
+    }
     if (key === "dismiss") {
       note.hidden = true;
       return;
@@ -534,11 +663,12 @@ export function mountPage(container, sdk) {
       s.mode = key === "latest" ? 1 : 0;
       s.filter = 0;
       search.reset();
-      return paint();
+      q('[data-act="reset"]').hidden = true;
+      return paint(true);
     }
-    if (["scope", "mode", "filter"].includes(key)) {
+    if (["scope", "mode", "filter", "kind"].includes(key)) {
       s[key] = n;
-      return paint();
+      return paint(true);
     }
     if (["view", "ep", "group", "more"].includes(key)) {
       if (key === "more") s.limit += 50;
@@ -658,6 +788,7 @@ export function mountPage(container, sdk) {
           .filter(Boolean);
     return {
       enabled: !!data.enabled,
+      resolution: data.resolution,
       minScore: +data.minScore,
       minVotes: +data.minVotes,
       wait: +data.wait,
@@ -683,8 +814,10 @@ export function mountPage(container, sdk) {
 
     if (form.id === "rules") {
       const config = rule(form);
-      await api("configure_bangumi_rules", config);
-      s.status.rule = config;
+      s.status.rule = await api("configure_bangumi_rules", config);
+      details.clear();
+      dirty = true;
+      live(form);
       return tell("已保存追番规则");
     }
     if (form.id === "prefs")
@@ -705,6 +838,8 @@ export function mountPage(container, sdk) {
       [
         "follow",
         "unfollow",
+        "prefer",
+        "block",
         "unblock",
         "apply",
         "logout",
@@ -720,6 +855,10 @@ export function mountPage(container, sdk) {
     else void act(item);
   };
   root.onchange = (evt) => {
+    if (["sort", "filter"].includes(evt.target.name)) {
+      s[evt.target.name] = Number(evt.target.value);
+      return paint(true);
+    }
     if (evt.target.name !== "season") return;
     const [year, season] = evt.target.value.split("-");
     void read(
@@ -735,10 +874,54 @@ export function mountPage(container, sdk) {
   root.onsubmit = (evt) => {
     evt.preventDefault();
     const form = evt.target;
-    if (form === search) return void searchFor(values(form).keyword);
+    if (form === search) {
+      const val = values(form).keyword.trim();
+      if (!val) return resetSearch();
+      if (s.tab === 0) void searchFor(val);
+      return;
+    }
     void perform(evt.submitter ?? form.querySelector("button"), () => submit(form));
   };
+  function resetSearch() {
+    search.reset();
+    s.query = "";
+    q('[data-act="reset"]').hidden = true;
+    if (s.tab === 0) {
+      resetRead();
+      s.results = null;
+      if (s.catalog) paint(true);
+      else load(0);
+    } else if ((s.tab === 2 && s.catalog) || (s.tab === 1 && s.list)) paint();
+    search.elements.keyword.focus();
+  }
+  root.onkeydown = (evt) => {
+    if (evt.key === "Escape" && !evt.isComposing && !evt.target.closest("dialog,.an-menu")) {
+      if (s.openId) back();
+      else if (!search.hidden) resetSearch();
+    }
+  };
+  root.addEventListener(
+    "toggle",
+    (ev) => {
+      if (ev.target.matches("details[open]"))
+        playPluginMotion(
+          ev.target.lastElementChild,
+          [
+            { opacity: 0.25, transform: "translateY(-5px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          "--dur-base",
+        );
+    },
+    true,
+  );
   root.oninput = (evt) => {
+    if (evt.target.form === search) {
+      s.query = evt.target.value.trim();
+      q('[data-act="reset"]').hidden = !evt.target.value;
+      if ((s.tab === 1 && s.list) || (s.tab === 2 && s.catalog)) paint();
+      else if (s.tab === 0 && search.hasAttribute("aria-busy")) resetRead();
+    }
     if (evt.target.form?.id === "rules") live(evt.target.form);
   };
   void load();
@@ -750,6 +933,8 @@ export function mountPage(container, sdk) {
     clearTimeout(toast);
     clearTimeout(delay);
     observer.disconnect();
+    for (const dispose of menus.values()) dispose();
+    for (const url of images.values()) URL.revokeObjectURL(url);
     root.remove();
   };
 }

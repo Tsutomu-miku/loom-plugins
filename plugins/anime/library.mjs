@@ -24,12 +24,29 @@ function basic(m) {
     seasons: m.seasons,
   };
 }
-const defaults = { enabled: false, minScore: 8, minVotes: 100, excludeTypes: [], excludeTags: [], wait: 6 };
+const defaults = {
+  preferredGroups: [],
+  blockedGroups: [],
+  resolution: "1080p",
+  enabled: false,
+  minScore: 8,
+  minVotes: 100,
+  excludeTypes: [],
+  excludeTags: [],
+  wait: 6,
+};
 function checkWait(value) {
   ensure(Number.isInteger(value) && value >= 0 && value <= 72, "等待时间应为 0 至 72 小时");
 }
 function validate(rule) {
   checkWait(rule.wait);
+  ensure(["1080p", "2160p"].includes(rule.resolution), "请选择清晰度");
+  for (const ids of [rule.preferredGroups, rule.blockedGroups])
+    ensure(
+      Array.isArray(ids) && ids.length <= 200 && ids.every(idOK) && new Set(ids).size === ids.length,
+      "字幕组列表无效",
+    );
+  ensure(!rule.preferredGroups.some((id) => rule.blockedGroups.includes(id)), "不能同时优先并屏蔽同一字幕组");
   ensure(
     typeof rule.enabled === "boolean" &&
       Number.isFinite(rule.minScore) &&
@@ -51,7 +68,21 @@ export function library(ctx, signal, request) {
   const store = openStore(ctx.dataDir),
     net = network(ctx, signal, request),
     pending = new Map();
-  const rules = () => store.get("rules") ?? defaults;
+  const rules = () => ({ ...defaults, ...store.get("rules") });
+  let progress = { completed: 0, total: 0, failed: 0 };
+  async function groupCoverage(input) {
+    const { items } = await season(input);
+    return store.coverage(items.map((x) => x.id));
+  }
+  function preference({ id, mode }) {
+    ensure(idOK(id) && ["prefer", "block", "reset"].includes(mode), "字幕组偏好无效");
+    const r = rules();
+    r.blockedGroups = r.blockedGroups.filter((v) => v !== id);
+    r.preferredGroups = r.preferredGroups.filter((v) => v !== id);
+    if (mode === "prefer") r.preferredGroups.unshift(id);
+    if (mode === "block") r.blockedGroups.push(id);
+    return configure(r);
+  }
   function once(key, fn) {
     if (!pending.has(key))
       pending.set(
@@ -205,7 +236,7 @@ export function library(ctx, signal, request) {
   }
   function decide(id, rows = store.rows(id)) {
     const sub = store.sub(id) ?? { id };
-    const picks = choose(rows, { ...sub, wait: sub.wait ?? rules().wait }, Date.now(), sub.locks);
+    const picks = choose(rows, { ...rules(), ...sub, wait: sub.wait ?? rules().wait }, Date.now(), sub.locks);
     store.record(id, picks);
     return picks;
   }
@@ -214,52 +245,27 @@ export function library(ctx, signal, request) {
     const [meta, rows] = await Promise.all([metadata(data).catch(() => ({})), releases(id)]);
     return { ...data, ...meta, sub: store.sub(id), rows, picks: decide(id, rows) };
   }
-  async function follow({ id, groups, wait }, source) {
-    const auto = source === "auto";
-    ensure(idOK(id), "请选择番剧");
-    const old = store.sub(id);
-    if (groups === undefined) groups = old?.groups ?? [];
-    if (wait === undefined) wait = old?.wait;
-    const item = await info(id);
-    if (wait != null) checkWait(wait);
-    ensure(
-      Array.isArray(groups) && groups.every((g) => item.groups.some((x) => x.id === g)),
-      "字幕组不属于这部番",
-    );
-    const rows = await releases(id);
-    if (auto && (store.sub(id) || store.blocked().some((x) => x.id === id) || !rules().enabled)) return;
-    const sub = {
-      ...old,
-      id,
-      title: item.title,
-      groups: [...new Set(groups)],
-      wait,
-      locks: old?.locks ?? {},
-      since: old?.since ?? Date.now(),
-      source: old?.source ?? (auto || source === "import" ? "Bangumi" : "Loom"),
-    };
-
-    const { delivery } = sync;
-    if (source === "pull") {
-      delivery.confirmed(sub, sub.groups);
-      decide(id, rows);
-      return store.sub(id);
+  async function waitForDelivery(id, timeout = 4500) {
+    const task = pending.get("deliver:" + id);
+    if (task) {
+      let timer;
+      try {
+        await Promise.race([
+          task,
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, timeout);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    const changed = old && !sameGroups(sub.groups, old.groups);
-    if (changed) delete sub.languages;
-    if (!old || changed || sub.delivery?.state === "manual") {
-      delivery.start(
-        sub,
-        changed && old.delivery?.state === "verified" && delivery.bound(id) ? old.delivery.groups : undefined,
-      );
-    } else store.follow(sub);
-    const saved = store.sub(id);
-    decide(id, rows);
-    if (delivery.pending(saved)) return delivery.publish(saved);
-    return saved;
+    return store.sub(id);
   }
-  function subscribe(input, auto = false) {
-    return sync.exclusive(() => follow(input, auto ? "auto" : "local"));
+  async function subscribe(input, auto = false) {
+    const saved = commit(input, auto ? "auto" : "local");
+    if (!saved || auto) return saved;
+    return waitForDelivery(saved.id);
   }
   function retry({ id }) {
     ensure(idOK(id), "请选择番剧");
@@ -304,11 +310,13 @@ export function library(ctx, signal, request) {
       }, true),
     ).catch(() => {});
   }
-  function panel(input) {
+  function commit(input, source = "local") {
     const { id } = input;
-    guard(id);
+    if (source === "local" || source === "auto") guard(id);
+    else ensure(idOK(id));
     const old = store.sub(id),
       base = store.get("base:" + id);
+    if (source === "auto" && (old || store.blocked().some((x) => x.id === id) || !rules().enabled)) return;
     const infoGroups = store.get("info:" + id)?.groups;
     const groups = input.groups === undefined ? (old?.groups ?? []) : input.groups;
     ensure(
@@ -326,8 +334,15 @@ export function library(ctx, signal, request) {
       wait,
       locks: old?.locks ?? {},
       since: old?.since ?? Date.now(),
-      source: old?.source ?? "Loom",
+      source: old?.source ?? (source === "import" || source === "auto" ? "Bangumi" : "Loom"),
     };
+    if (source === "pull") {
+      store.atomic(() => {
+        sync.delivery.confirmed(sub, sub.groups);
+        decide(id);
+      });
+      return store.sub(id);
+    }
     const changed = old && !sameGroups(groups, old.groups);
     if (changed) delete sub.languages;
     if (!old || changed || old.delivery?.state === "manual") {
@@ -387,7 +402,7 @@ export function library(ctx, signal, request) {
     const rows = store.rows(id);
     const pick =
       sub &&
-      choose(rows, { ...sub, wait: sub.wait ?? rules().wait }, Date.now(), sub.locks).find(
+      choose(rows, { ...rules(), ...sub, wait: sub.wait ?? rules().wait }, Date.now(), sub.locks).find(
         (x) => x.episode === episode,
       );
     ensure(sub && (pick?.release || releaseId !== undefined), "请先追番并选择有中文字幕的集数");
@@ -412,11 +427,38 @@ export function library(ctx, signal, request) {
     return picks;
   }
   function following() {
-    const counts = store.counts();
+    const counts = store.counts(),
+      latest = store.latest();
     return {
       items: store.subs().map(({ id, title, groups, since, source, delivery }) => {
-        const { cover, updated, seasons } = store.get("base:" + id) ?? {};
-        return { id, title, cover, updated, seasons, groups, since, source, delivery, ...counts.get(id) };
+        const { cover, updated, seasons, day } = store.get("base:" + id) ?? {};
+        const names = store.get("info:" + id)?.groups ?? [];
+        const { episode, language, status, due, groupId, group, time, locked } = latest.get(id) ?? {};
+        const ids = delivery?.groups?.length
+          ? delivery.groups
+          : groups.length
+            ? groups
+            : groupId
+              ? [groupId]
+              : [];
+        const groupNames = ids.map(
+          (g) => names.find((x) => x.id === g)?.name || (g === groupId && group) || "未知字幕组",
+        );
+        return {
+          id,
+          title,
+          cover,
+          updated: updated ?? (time ? new Date(time).toISOString() : null),
+          day,
+          seasons,
+          groups,
+          since,
+          source,
+          delivery,
+          groupNames,
+          latest: { episode, language, status, due, locked },
+          ...counts.get(id),
+        };
       }),
       blocked: store.blocked(),
     };
@@ -454,6 +496,7 @@ export function library(ctx, signal, request) {
         rule.excludeTypes.includes(x.type)
       )
         continue;
+      if (x.cn) x.cn = x.cn.filter((id) => !rule.blockedGroups.includes(id));
       const meta = store.get("meta:" + x.id);
       if (
         x.cn === undefined ||
@@ -475,7 +518,9 @@ export function library(ctx, signal, request) {
   }
   async function index({ auto = false } = {}) {
     return once("index", async () => {
+      progress = { completed: 0, total: 0, failed: 0 };
       const { items } = await season();
+      progress.total = items.filter((x) => x.updated).length;
       const failed = [];
       for (const x of items
         .filter((x) => x.updated)
@@ -487,6 +532,9 @@ export function library(ctx, signal, request) {
           await releases(x.id, x.updated);
         } catch {
           failed.push(x.id);
+        } finally {
+          progress.completed++;
+          progress.failed = failed.length;
         }
       }
       if (auto && rules().enabled) {
@@ -500,14 +548,25 @@ export function library(ctx, signal, request) {
     });
   }
   function configure(input) {
-    const value = validate({ ...rules(), ...input });
-    store.set("rules", value);
+    const old = rules();
+    const value = validate({ ...old, ...input });
+    const preferencesChanged = ["preferredGroups", "blockedGroups"].some(
+      (k) => JSON.stringify(old[k]) !== JSON.stringify(value[k]),
+    );
     store.atomic(() => {
-      for (const sub of store.subs()) decide(sub.id);
+      store.set("rules", value);
+      for (const sub of store.subs()) {
+        if (
+          old.resolution !== value.resolution ||
+          (old.wait !== value.wait && sub.wait == null) ||
+          (!sub.groups.length && preferencesChanged)
+        )
+          decide(sub.id);
+      }
     });
     return value;
   }
-  const sync = syncService({ ctx, store, net, info, search, subscribe: follow });
+  const sync = syncService({ ctx, store, net, info, search, subscribe: commit, waitForDelivery });
   async function tick() {
     await once("tick", async () => {
       for (const row of store.blocked())
@@ -548,7 +607,12 @@ export function library(ctx, signal, request) {
             })
             .catch(() => {});
       }
-      if (rules().enabled) await index({ auto: true });
+      if (rules().enabled) {
+        await index({ auto: true });
+        await Promise.allSettled(
+          [...pending].filter(([k]) => k.startsWith("deliver:")).map(([, task]) => task),
+        );
+      }
       await sync.check();
     });
   }
@@ -557,6 +621,7 @@ export function library(ctx, signal, request) {
     rule: rules(),
     subs: store.subs().length,
     indexing: pending.has("index"),
+    progress: { ...progress },
   });
   return {
     season,
@@ -569,8 +634,10 @@ export function library(ctx, signal, request) {
     retryPanel,
     listing,
     following,
-    waitForDelivery: (id) => pending.get("deliver:" + id),
-    panel,
+    waitForDelivery,
+    groupCoverage,
+    preference,
+    panel: commit,
     unblock,
     lock,
     configure,

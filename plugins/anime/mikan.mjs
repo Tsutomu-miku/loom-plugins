@@ -101,14 +101,26 @@ export function selectEpisodes(rows, sub, now) {
     const parsed = parseRelease(row.title);
     if (!parsed || sub.done?.[parsed.episode] || parsed.episode < (sub.fromEpisode ?? 1)) continue;
     const old = choices.get(parsed.episode);
+    const preferred = sub.preferredGroups ?? [];
+    const preference = preferred.indexOf(row.subtitleGroupId);
+    const weight = preference < 0 ? 0 : preferred.length - preference;
+    const quality = sub.resolution === "2160p" ? /2160P|4K/i : /1080P/i;
+    const resolution = Number(quality.test(row.title));
     const better =
       !old ||
       parsed.rank > old.rank ||
-      (parsed.rank === old.rank && (time < old.time || (time === old.time && row.id > old.release)));
+      (parsed.rank === old.rank &&
+        (weight > old.weight ||
+          (weight === old.weight &&
+            (resolution > old.resolution ||
+              (resolution === old.resolution &&
+                (time < old.time || (time === old.time && row.id > old.release)))))));
     const first = Math.min(old?.first ?? time, time);
     const pick = better
       ? {
           ...parsed,
+          weight,
+          resolution,
           release: row.id,
           hash: row.hash.toLowerCase(),
           group: label(row.subtitleGroupName),

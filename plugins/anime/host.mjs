@@ -6,6 +6,9 @@ const id = { type: "integer", minimum: 1 },
 const wait = { type: "integer", minimum: 0, maximum: 72 };
 const exclusions = { type: "array", items: str, maxItems: 80 };
 const rule = {
+  preferredGroups: { type: "array", items: id },
+  blockedGroups: { type: "array", items: id },
+  resolution: { type: "string", enum: ["1080p", "2160p"] },
   minScore: { type: "number", minimum: 0, maximum: 10 },
   minVotes: { type: "integer", minimum: 0 },
   excludeTags: exclusions,
@@ -108,6 +111,8 @@ export function apply(ctx) {
       },
     });
   }
+  route("POST", "/group_coverage", (l, x) => l.groupCoverage(x));
+  route("POST", "/preference", (l, x) => l.preference(x));
   route("GET", "/following", (l) => l.following());
   route("GET", "/status", (l) => l.status());
   ctx.registerRoute({

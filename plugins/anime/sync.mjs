@@ -5,7 +5,7 @@ import { deliveryService, sameGroups } from "./delivery.mjs";
 
 // Bulk sync is preview-first. Recompute against both sources on confirmation;
 // a retry after partial success proposes only the remaining operations.
-export function syncService({ ctx, store, net, info, search, subscribe }) {
+export function syncService({ ctx, store, net, info, search, subscribe, waitForDelivery }) {
   const kv = ctx.kv;
   let busy = false,
     idle = Promise.resolve(),
@@ -146,7 +146,7 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
     });
   }
   async function account({ op, ...input }) {
-    return exclusive(async () => {
+    const result = await exclusive(async () => {
       if (op === "login") await net.login(input);
       else if (op === "bind") await net.bind(input.token);
       else if (op === "logout" && ["mikan", "bangumi"].includes(input.name)) kv.delete(input.name);
@@ -166,6 +166,7 @@ export function syncService({ ctx, store, net, info, search, subscribe }) {
       } else ensure(false, "未知账号操作");
       return status();
     });
+    return op === "import" && result?.id ? waitForDelivery(result.id) : result;
   }
   async function check() {
     if (busy || state("mikan") !== "connected" || Date.now() - store.stamp("authCheck") < 6 * 3600000) return;
