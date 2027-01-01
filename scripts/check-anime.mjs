@@ -132,6 +132,23 @@ try {
     assert.equal(await page.evaluate(() => window.posted), 1);
     assert.equal(await page.locator("nav .is-active").innerText(), "账号与同步");
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await tab(0);
+    const keyword = page.locator("#search input");
+    await keyword.fill("测试");
+    await keyword.press("Escape");
+    assert.equal(await keyword.inputValue(), "");
+    assert.equal(await page.locator('#search [data-act="reset"]').isVisible(), false);
+    await page.locator('select[name="filter"]').selectOption("1");
+    await page.locator(".an-tile").waitFor();
+    assert.equal(await page.locator('.an-plus svg[viewBox="0 0 24 24"]').count(), 1);
+    assert.equal(await page.locator(".an-frame .an-plus").count(), 1);
+    assert.equal(
+      await page
+        .locator(".an-cover")
+        .first()
+        .evaluate((el) => window.getComputedStyle(el).aspectRatio),
+      "3 / 4",
+    );
     await page.evaluate(() => window.dispose());
     assert.deepEqual(errors, []);
     console.log(width, "slow navigation, retry, paging, stale searches, single write, account draft OK");

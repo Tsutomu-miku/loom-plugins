@@ -515,3 +515,41 @@ test("an explicit group to cross-group change verifies the replacement", async (
   );
   assert.equal(l.following().items[0].delivery.state, "verified");
 });
+
+test("cross-group policies respect language, quality, explicit subscriptions and individual locks", () => {
+  const rows = [
+    [1, 1, "简日双语", "1080p"],
+    [2, 1, "简日双语", "4K"],
+    [3, 2, "简日双语", "720p"],
+    [4, 3, "繁日双语", "1080p"],
+  ].map(([id, subtitleGroupId, language, res]) => {
+    const r = release(id, language, now - id * hour);
+    return normalize({ ...r, subtitleGroupId, title: r.title + "[" + res + "]" }, 22);
+  });
+  const pick = (opts = {}, locks = {}) => choose(rows, { id: 22, ...opts }, now, locks)[0].release;
+  assert.equal(pick(), 1);
+  assert.equal(pick({ resolution: "2160p" }), 2);
+  assert.equal(pick({ preferredGroups: [3, 2] }), 3);
+  assert.equal(pick({ blockedGroups: [1, 2] }), 4);
+  assert.equal(pick({ blockedGroups: [1], groups: [1] }), 1);
+  assert.equal(pick({ blockedGroups: [1] }, { 1: 2 }), 2);
+});
+test("following and progress expose real picks, group and coverage after indexing", async (t) => {
+  const { l } = await connected(t);
+  await l.index();
+  assert.ok(l.status().progress.total > 0);
+  assert.equal(l.status().progress.completed, l.status().progress.total);
+  assert.equal((await l.groupCoverage({}))[2], 1);
+  await l.subscribe({ id: 22 });
+  const [row] = l.following().items;
+  assert.deepEqual(row.groupNames, ["组2"]);
+  assert.equal(row.latest.episode, 1);
+  assert.equal(row.latest.language, "简日双语");
+  assert.equal(row.latest.status, "selected");
+  assert.ok(row.updated);
+  l.preference({ id: 2, mode: "prefer" });
+  assert.deepEqual(l.status().rule.preferredGroups, [2]);
+  l.preference({ id: 2, mode: "block" });
+  assert.deepEqual(l.status().rule.preferredGroups, []);
+  assert.deepEqual(l.status().rule.blockedGroups, [2]);
+});
