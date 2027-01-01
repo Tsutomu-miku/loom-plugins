@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { apply } from "../plugins/anime/host.mjs";
 import { deliveryService } from "../plugins/anime/delivery.mjs";
+import { syncService } from "../plugins/anime/sync.mjs";
 import { library } from "../plugins/anime/library.mjs";
 import { choose, normalize } from "../plugins/anime/store.mjs";
 const now = Date.now(),
@@ -552,4 +553,54 @@ test("following and progress expose real picks, group and coverage after indexin
   l.preference({ id: 2, mode: "block" });
   assert.deepEqual(l.status().rule.preferredGroups, []);
   assert.deepEqual(l.status().rule.blockedGroups, [2]);
+});
+
+test("bulk previews scope push, reuse catalog matches, limit cold fanout and recheck before apply", async () => {
+  const rows = Array.from({ length: 9 }, (_, i) => ({
+    bangumiId: i + 1,
+    bangumiTitle: "番" + i,
+    subtitleGroupName: "组1",
+  }));
+  const item = { groups: [{ id: 1, name: "组1" }] };
+  const store = {
+    blocked: () => [],
+    subs: () => [],
+    sub: () => null,
+    stamp: () => Date.now() - 7200000,
+    get: () => item,
+  };
+  let active = 0,
+    peak = 0,
+    calls = 0;
+  const sync = syncService({
+    ctx: { kv: new Map() },
+    store,
+    net: { subscriptions: async () => rows },
+    info: async (id) => {
+      calls++;
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return id === 1 ? { groups: [] } : item;
+    },
+  });
+  assert.equal((await sync.mikan({ direction: "push" })).changes.length, 0);
+  const preview = await sync.mikan({ direction: "both" });
+  assert.equal(calls, 0);
+  assert.equal(preview.changes.length, 9);
+  await assert.rejects(sync.mikan(preview), /变化/);
+  assert.equal(calls, 9);
+  assert.equal(peak, 3);
+  store.stamp = () => 0;
+  calls = 0;
+  await sync.mikan({ direction: "push" });
+  assert.equal(calls, 0);
+  const cold = await sync.mikan({ direction: "both" });
+  assert.equal(calls, 9);
+  assert.equal(cold.conflicts.length, 1);
+  assert.deepEqual(
+    cold.changes.map((x) => x.id),
+    [2, 3, 4, 5, 6, 7, 8, 9],
+  );
 });
