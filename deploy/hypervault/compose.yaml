@@ -1,0 +1,27 @@
+# Build the pinned, patched source first. No image pull or automatic startup.
+name: loom-hypervault
+services:
+  receiver:
+    image: loom-hypervault:527dc52-loom1
+    pull_policy: never
+    network_mode: host
+    restart: "no"
+    stop_grace_period: 30s
+    environment:
+      PUID: "${HV_UID:?set an unprivileged user id}"
+      PGID: "${HV_GID:?set a group id}"
+      HOST_IP: "${HV_LAN_IP:?set the LAN address of this NAS}"
+      WEB_ALLOW: "127.0.0.1/32"
+      WEB_PASSWORD: "${HV_PASSWORD:?set a dedicated web password}"
+      TZ: Asia/Shanghai
+    volumes:
+      - type: bind
+        source: "${HV_ROOT:?set an absolute, dedicated test directory}/data"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${HV_ROOT:?set an absolute, dedicated test directory}/storage"
+        target: /backups
+        bind:
+          create_host_path: false

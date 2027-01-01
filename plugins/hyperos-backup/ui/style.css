@@ -1,0 +1,52 @@
+@scope ([data-loom-plugin="hyperos-backup"]) {
+  .hv-summary:not([hidden]) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .hv-summary strong {
+    display: block;
+    font-size: var(--text-kpi);
+    color: var(--text-primary);
+    margin-top: 8px;
+  }
+  .hv-list {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .hv-snapshot {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 16px;
+    overflow-wrap: anywhere;
+  }
+  .hv-meta,
+  .hv-info,
+  .hv-summary {
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .hv-meta,
+  .hv-info:not(:empty) {
+    margin-top: 6px;
+    font-size: var(--text-sm);
+  }
+  @media (max-width: 767px) {
+    .hv-snapshot {
+      grid-template-columns: 1fr auto;
+      gap: 12px;
+    }
+    .hv-snapshot > div {
+      grid-column: 1/-1;
+    }
+    .hv-snapshot > span {
+      justify-self: start;
+    }
+    .hv-summary .lm-card {
+      padding: 12px 8px;
+      font-size: var(--text-sm);
+    }
+  }
+}

@@ -1,0 +1,200 @@
+diff --git a/backend/cmd/hypervault/main.go b/backend/cmd/hypervault/main.go
+index 13d022e..b427498 100644
+--- a/backend/cmd/hypervault/main.go
++++ b/backend/cmd/hypervault/main.go
+@@ -169,7 +169,7 @@ func main() {
+ 	}
+
+ 	httpServer := &http.Server{
+-		Addr:              fmt.Sprintf("0.0.0.0:%d", cfg.WebPort),
++		Addr:              fmt.Sprintf("127.0.0.1:%d", cfg.WebPort),
+ 		Handler:           srv.Handler(),
+ 		ReadHeaderTimeout: 15 * time.Second,
+ 	}
+@@ -178,7 +178,7 @@ func main() {
+ 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+ 	go func() {
+-		log.Printf("HyperVault v%s listening on http://0.0.0.0:%d", config.Version, cfg.WebPort)
++		log.Printf("HyperVault v%s listening on http://127.0.0.1:%d", config.Version, cfg.WebPort)
+ 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+ 			log.Fatalf("http server error: %v", err)
+ 		}
+diff --git a/backend/internal/backup/backup.go b/backend/internal/backup/backup.go
+index 6809657..1366f36 100644
+--- a/backend/internal/backup/backup.go
++++ b/backend/internal/backup/backup.go
+@@ -544,7 +544,9 @@ func VerifySnapshot(snapshotPath string, checkMD5 bool) (VerifyReport, error) {
+
+ 	var items []DescriptorItem
+ 	descPath := filepath.Join(snapshotPath, "descript.xml")
+-	if desc, err := ParseDescriptor(descPath); err == nil && len(desc.Items) > 0 {
++	desc, parseErr := ParseDescriptor(descPath)
++	validManifest := parseErr == nil && len(desc.Items) > 0
++	if validManifest {
+ 		items = desc.Items
+ 	} else {
+ 		// Fallback: group discovered files natively
+@@ -713,7 +715,11 @@ func VerifySnapshot(snapshotPath string, checkMD5 bool) (VerifyReport, error) {
+ 		report.Items = append(report.Items, res)
+ 	}
+
+-	if report.FailedItems == 0 {
++	end, endErr := os.Lstat(filepath.Join(snapshotPath, "end"))
++	if !validManifest || report.TotalItems == 0 || endErr != nil || !end.Mode().IsRegular() {
++		// A fallback inventory cannot prove completeness, even when every remaining file is readable.
++		report.Status = "failed"
++	} else if report.FailedItems == 0 {
+ 		report.Status = "passed"
+ 	} else if report.PassedItems > 0 {
+ 		report.Status = "warning"
+diff --git a/backend/internal/backup/integrity_test.go b/backend/internal/backup/integrity_test.go
+new file mode 100644
+index 0000000..31c8ce4
+--- /dev/null
++++ b/backend/internal/backup/integrity_test.go
+@@ -0,0 +1,51 @@
++package backup
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestVerificationNeedsManifestAndEnd(t *testing.T) {
++	for _, tc := range []struct {
++		name, xml string
++		end       bool
++	}{
++		{"broken", "<bad", true},
++		{"empty", "<MIUI-backup/>", true},
++		{"truncated", "<MIUI-backup>", true},
++		{"unfinished", `<MIUI-backup><package name="a.bak" size="1"/></MIUI-backup>`, false},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			root := t.TempDir()
++			dir := filepath.Join(root, "backups", "AllBackup", "20261231_120000")
++			if err := os.MkdirAll(dir, 0700); err != nil {
++				t.Fatal(err)
++			}
++			put := func(name, data string) {
++				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
++					t.Fatal(err)
++				}
++			}
++			put("descript.xml", tc.xml)
++			if tc.end {
++				put("end", "")
++			}
++			if tc.name != "empty" {
++				put("a.bak", "a")
++			}
++			snaps := ScanAccount("test", root)
++			if len(snaps) != 1 {
++				t.Fatal("expected one snapshot")
++			}
++			report, err := VerifySnapshot(dir, true)
++			if err != nil {
++				t.Fatal(err)
++			}
++			t.Logf("scan=%s verify=%s items=%d", snaps[0].Status, report.Status, report.TotalItems)
++			if report.Status == "passed" {
++				t.Error("unconfirmed backup was marked passed")
++			}
++		})
++	}
++}
+diff --git a/backend/internal/retention/retention.go b/backend/internal/retention/retention.go
+index 79c7318..f7aff7d 100644
+--- a/backend/internal/retention/retention.go
++++ b/backend/internal/retention/retention.go
+@@ -41,7 +41,7 @@ func Evaluate(
+ 	// Group full & app snapshots by (accountId, deviceDir, kind)
+ 	groups := make(map[string][]backup.Snapshot)
+ 	for _, s := range snapshots {
+-		if s.Kind == "album" || s.Status == "in_progress" || s.Pinned {
++		if s.Kind == "album" || s.Status != "complete" || s.Pinned {
+ 			continue
+ 		}
+ 		if isProtected != nil && isProtected(s.Path) {
+@@ -92,7 +92,17 @@ func Execute(
+ 	accountDirFn func(accountID string) (string, error),
+ 	isProtected func(path string) bool,
+ ) RunResult {
+-	cands := Evaluate(snapshots, policy, time.Now().UTC(), isProtected)
++	// A pair of marker files alone is insufficient to displace an older backup.
++	eligible := make([]backup.Snapshot, 0, len(snapshots))
++	for _, snap := range snapshots {
++		if snap.Status != "complete" || snap.Pinned || snap.Kind == "album" {
++			continue
++		}
++		if report, err := backup.VerifySnapshot(snap.Path, false); err == nil && report.Status == "passed" {
++			eligible = append(eligible, snap)
++		}
++	}
++	cands := Evaluate(eligible, policy, time.Now().UTC(), isProtected)
+ 	res := RunResult{
+ 		DryRun:      dryRun,
+ 		EvaluatedAt: time.Now().UTC().Format(time.RFC3339),
+diff --git a/backend/internal/retention/unfinished_test.go b/backend/internal/retention/unfinished_test.go
+new file mode 100644
+index 0000000..8033d80
+--- /dev/null
++++ b/backend/internal/retention/unfinished_test.go
+@@ -0,0 +1,55 @@
++package retention
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/tetagoddy/hypervault/internal/backup"
++	"github.com/tetagoddy/hypervault/internal/config"
++)
++
++func TestUnfinishedDoesNotDisplaceLastComplete(t *testing.T) {
++	now := time.Now().UTC()
++	snaps := []backup.Snapshot{
++		{AccountID: "test", Kind: "full", Path: "good", Status: "complete", ModTime: now.Add(-time.Hour).Format(time.RFC3339)},
++		{AccountID: "test", Kind: "full", Path: "unfinished", Status: "descriptor_only", ModTime: now.Format(time.RFC3339)},
++	}
++	if c := Evaluate(snaps, config.RetentionPolicy{KeepCount: 1}, now, nil); len(c) != 0 {
++		t.Errorf("unexpected removal: %+v", c)
++	}
++}
++
++func TestDryRunRejectsBrokenNewerSnapshot(t *testing.T) {
++	root := t.TempDir()
++	var snaps []backup.Snapshot
++	for i, name := range []string{"good", "broken"} {
++		dir := filepath.Join(root, name)
++		if err := os.Mkdir(dir, 0700); err != nil {
++			t.Fatal(err)
++		}
++		content := `<MIUI-backup><package name="a.bak" size="1"/></MIUI-backup>`
++		if i == 1 {
++			content = "<bad"
++		}
++		for file, data := range map[string]string{"descript.xml": content, "a.bak": "a", "end": ""} {
++			if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
++				t.Fatal(err)
++			}
++		}
++		snaps = append(snaps, backup.Snapshot{Kind: "full", Status: "complete", Path: dir, ModTime: time.Unix(int64(i), 0).UTC().Format(time.RFC3339)})
++	}
++	dryRun := func() []Candidate {
++		return Execute(snaps, config.RetentionPolicy{KeepCount: 1}, true, nil, nil).Candidates
++	}
++	if c := dryRun(); len(c) != 0 {
++		t.Fatalf("corrupt snapshot displaced a good one: %+v", c)
++	}
++	if err := os.WriteFile(filepath.Join(snaps[1].Path, "descript.xml"), []byte(`<MIUI-backup><package name="a.bak" size="1"/></MIUI-backup>`), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if c := dryRun(); len(c) != 1 || c[0].Path != snaps[0].Path {
++		t.Fatalf("expected normal count policy after repair: %+v", c)
++	}
++}
