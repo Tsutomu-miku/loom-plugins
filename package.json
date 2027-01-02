@@ -20,8 +20,8 @@
     "check:styles": "node scripts/check-ui-css.mjs",
     "create:plugin": "node scripts/create-plugin.mjs",
     "check:sdk": "node scripts/check-sdk.mjs",
-    "format:check": "prettier --check \"packages/plugin-ui/**/*.{ts,tsx,css,mjs}\" \"plugins/*/src/**/*.{ts,tsx,css}\" scripts/{build,create-plugin,check-sdk,check-template,check-anime,check-core,check-remaining,core-fixtures,check-ops,ops-fixtures,render-components}.mjs",
-    "test:browser": "node scripts/check-template.mjs && node scripts/check-anime.mjs && node scripts/check-core.mjs && node scripts/check-core.mjs --ops && node scripts/check-core.mjs --remaining"
+    "format:check": "prettier --check \"packages/plugin-ui/**/*.{ts,tsx,css,mjs}\" \"plugins/*/src/**/*.{ts,tsx,css}\" scripts/{build,create-plugin,check-sdk,check-template,check-workbench,check-anime,check-core,check-remaining,core-fixtures,check-ops,ops-fixtures,render-components}.mjs",
+    "test:browser": "node scripts/check-template.mjs && node scripts/check-anime.mjs && node scripts/check-core.mjs && node scripts/check-core.mjs --ops && node scripts/check-core.mjs --remaining && node scripts/check-workbench.mjs"
   },
   "devDependencies": {
     "@larksuiteoapi/node-sdk": "1.79.0",

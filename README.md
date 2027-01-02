@@ -118,11 +118,8 @@ node scripts/check-anime.mjs ../loom
 
 运行 `npm run create:plugin -- sample-page` 生成可直接构建的页面。新插件使用 [React 插件底座](packages/plugin-ui/README.md)，参考 `plugins/anime/src`。宿主按 `plugin.yaml` 加载 `dist`，不在 NAS 上安装前端依赖。
 
-## 现有原生 JS 插件维护
+## 验证插件界面
 
-- 从 `src/ui/styles.js` 复用界面组件。运行 `npm run build` 同步生成文件，渠道插件从 `src/channels` 构建。
-- 标准页用 `.lm-page`、`pageHead` 和 `.lm-card`。设置页传入 `embedded: sdk.embedded`，用 `settingRow` 和 `toggleSwitch` 展示配置。分栏工作区和画布保留自己的布局。
-- 入口调用 `usePluginStyles`。在对应插件的 `@scope` 中使用宿主字号、圆角和颜色变量。视口断点为 768 和 1024 像素，局部布局可用容器查询。
-- 页面导航用 `.lm-tabs`，视图筛选用 `.lm-segmented`。开关用 `.lm-switch`，多选与确认勾选用 `.lm-check`。复用 `emptyState` 和 `popoverMenu`。
-- 输入和确认使用 `promptDialog` 与 `confirmDialog`。破坏性操作传入 `destructive: true`、目标名称和影响说明，默认聚焦取消。轮询只更新变动区域，保留焦点、编辑和展开状态。
+- 使用 `mountPlugin`、共享组件和插件内 Portal。设置页根据 `sdk.embedded` 隐藏重复的标题。轮询保留编辑和展开状态。清单显式声明 `styles: [style.css]`。
+- 提交构建后的入口、样式与许可。CI 对照同级 Loom 主分支构建宿主，执行 SDK、类型、构建产物、样式、单元测试和 Chromium 检查。浏览器用例使用隔离数据，覆盖脚手架和各插件。
 - `npm run check:hig` 扫描所有插件，不接受豁免。额外的本地插件可用 `npm run check:hig -- /path/to/study-memory` 一并检查，目录名应与插件 ID 相同。该检查也会在 lint 和 test 前执行。提交前另跑 `npm run check:styles -- ../loom/web/src`，并在桌面和手机宽度走查交互。

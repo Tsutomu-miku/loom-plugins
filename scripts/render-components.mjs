@@ -9,6 +9,8 @@ const {
     resolveDir: process.cwd(),
     contents: `
  import {renderToStaticMarkup} from "react-dom/server"
+ import {Switch} from "./packages/plugin-ui"
+ export const switchMarkup=label=>renderToStaticMarkup(<Switch disabled aria-label={label}/>)
  import {Canvas,Value} from "./plugins/workflows/src/canvas"
  import {SchemaFields} from "./plugins/workflows/src/inspector"
  import {words} from "./plugins/workflows/src/copy"
@@ -53,6 +55,7 @@ const {
   define: { "process.env.NODE_ENV": '"production"' },
 });
 export const {
+  switchMarkup,
   canvas,
   formatValue,
   schemaForm,

@@ -10,38 +10,6 @@ const hostBundles = new Map();
 for (const plugin of ["memory", "loom-bot", "mail-source"])
   await copyFile("src/context/external-text.mjs", `plugins/${plugin}/external-text.mjs`);
 
-for (const plugin of [
-  "ai-engines",
-  "connectors",
-  "docker-manager",
-  "host-ops",
-  "loom-bot",
-  "mail-source",
-  "hyperos-backup",
-  "memory",
-  "nas-dashboard",
-  "notification-center",
-  "reverse-proxy",
-  "scheduler",
-  "subscriptions",
-  "workflows",
-]) {
-  if (!reactUI(plugin)) await copyFile("src/ui/styles.js", `plugins/${plugin}/ui/generated-styles.js`);
-}
-
-for (const id of [
-  "notification-center",
-  "memory",
-  "workflows",
-  "scheduler",
-  "reverse-proxy",
-  "connectors",
-  "mail-source",
-  "host-ops",
-  "ai-engines",
-])
-  if (!reactUI(id)) await copyFile("src/ui/patch.js", `plugins/${id}/ui/generated-patch.js`);
-
 const shared = { bundle: true, format: "esm", metafile: true, legalComments: "none" };
 const node = { platform: "node", target: "node24" };
 
@@ -122,17 +90,7 @@ const channelsHost = await build({
   entryPoints: ["src/channels/entry.mjs"],
   outfile: "plugins/channels/host.mjs",
 });
-if (reactUI("channels")) hostBundles.set("channels", [channelsHost, feishuSdk]);
-else {
-  const channelsUi = await build({
-    ...shared,
-    platform: "browser",
-    entryPoints: ["src/channels/ui.js"],
-    outfile: "plugins/channels/ui/entry.js",
-  });
-  await writeNotices("channels", [channelsHost, channelsUi, feishuSdk]);
-  await copyFile("src/channels/style.css", "plugins/channels/ui/style.css");
-}
+hostBundles.set("channels", [channelsHost, feishuSdk]);
 
 const schedulerHost = await build({
   ...shared,
@@ -163,15 +121,17 @@ await build({
 });
 for (const id of readdirSync("plugins").sort()) {
   const bundles = hostBundles.get(id) ?? [];
-  if (reactUI(id)) {
-    const manifest = parse(await readFile(`plugins/${id}/plugin.yaml`, "utf8"));
-    const { ui } = manifest;
+  const manifest = parse(await readFile(`plugins/${id}/plugin.yaml`, "utf8"));
+  const { ui } = manifest;
+  if (ui || reactUI(id)) {
+    if (!reactUI(id) || existsSync(`plugins/${id}/ui`)) throw Error(id + ": migrate UI to src/entry.tsx");
     if (
       manifest.id !== id ||
       ui?.mode !== "module" ||
       ui.dir !== "dist" ||
       ui.entry !== "entry.js" ||
-      (ui.styles && !ui.styles.includes("style.css"))
+      !Array.isArray(ui.styles) ||
+      !ui.styles.includes("style.css")
     )
       throw Error(id + ": expected module dist/entry.js and dist/style.css");
     const bundle = await buildPlugin(id);

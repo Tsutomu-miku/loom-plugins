@@ -9,8 +9,9 @@ const findings = {};
 for (const root of roots) {
   const id = basename(root),
     react = existsSync(join(root, "src/entry.tsx")),
-    ui = join(root, react ? "dist" : "ui");
-  if (react) {
+    ui = join(root, "dist");
+  if (!react || existsSync(join(root, "ui"))) throw Error("Expected React source without legacy UI: " + id);
+  {
     for (const dir of ["packages/plugin-ui", join(root, "src")]) {
       for (const file of readdirSync(dir, { recursive: true }).filter((p) => /\.tsx?$/.test(p))) {
         const code = readFileSync(join(dir, file), "utf8");
@@ -32,7 +33,7 @@ for (const root of roots) {
   for (const required of ["entry.js", "style.css"])
     if (!existsSync(join(ui, required))) findings[id + "/" + required] = ["missing file"];
   for (const path of readdirSync(ui, { recursive: true }).filter((p) => /\.(?:css|[cm]?js)$/.test(p))) {
-    if (react && path === "entry.js") continue; // Check authored TSX above, not bundled vendor internals.
+    if (path === "entry.js") continue; // Check authored TSX above, not bundled vendor internals.
     const text = readFileSync(join(ui, path), "utf8");
     const errors = path.endsWith(".css") ? checkCss(text, id) : checkScript(text, path === "entry.js");
     if (errors.length) findings[id + "/" + path] = errors;
