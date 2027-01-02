@@ -1,14 +1,15 @@
 api_version: hub-plugin/v1
 id: host-ops
 name: 主机运维
-version: 1.0.1
+version: 1.1.0
 description: 在隔离工作区查询与分析，目录变更经人工确认后执行。
 tags: [ops, host]
 host: { entry: host.mjs }
 skills: [skills/host-ops.md]
 ui:
   mode: module
-  dir: ui
+  dir: dist
+  styles: [style.css]
   entry: entry.js
   slots:
     - { slot: sidebar.nav, id: host-ops.nav, group: 主机与运维, label: 主机运维, icon: Wrench, route: /p/host-ops, order: 15 }

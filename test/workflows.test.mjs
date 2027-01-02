@@ -10,10 +10,8 @@ import { apply } from "../plugins/workflows/host.mjs";
 import { compare, interpolate, outputData } from "../plugins/workflows/model.mjs";
 import { createWorkflows } from "../plugins/workflows/runner.mjs";
 import { fromTemplate } from "../plugins/workflows/templates.mjs";
-import { canvas, formatValue, replaySteps } from "../plugins/workflows/ui/canvas.js";
-import { operandText, parseOperand, variablePaths } from "../plugins/workflows/ui/inspector.js";
-import { schemaForm, setSchemaValue } from "../plugins/workflows/ui/schema-form.js";
-import { view } from "../plugins/workflows/ui/view.js";
+import { canvas, formatValue, schemaForm, view } from "../scripts/render-components.mjs";
+import { replaySteps, operandText, parseOperand, variablePaths, setSchemaValue } from "../plugins/workflows/src/model.ts";
 
 const nonce = () => "run_" + randomUUID();
 const action = (id, name, input, onError) => ({ id, type: "action", fqn: name,
@@ -210,7 +208,7 @@ test("canvas derives historical branches, escapes names, and preserves typed and
   assert.deepEqual(variablePaths(steps, 1, {}, run).map(item => item.path), ["steps.gate.data", "steps.gate.data.matched"]);
   const schema = { properties: { flag: { type: "boolean" }, count: { type: "integer" }, state: { enum: [1, false] } } };
   const input = { count: "{{inputs.count}}", detail: { kept: true } };
-  assert.match(schemaForm(schema, input, ui), /data-schema-field="count" data-schema-kind="string" value="\{\{inputs.count\}\}"/);
+  assert.match(schemaForm(schema, {...input, state:"{{inputs.state}}"}, ui), /data-schema-field="count" data-schema-kind="string"[^>]*value="\{\{inputs.count\}\}"/);
   assert.deepEqual(setSchemaValue(input, schema, "state", "enum", "1"), { ...input, state: false });
   for (const value of ["true", "6", "{{inputs.n}}", 9, false, { equals: 1 }]) assert.deepEqual(parseOperand(operandText(value)), value);
 });

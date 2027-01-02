@@ -9,6 +9,13 @@ const {
     resolveDir: process.cwd(),
     contents: `
  import {renderToStaticMarkup} from "react-dom/server"
+ import {Canvas,Value} from "./plugins/workflows/src/canvas"
+ import {SchemaFields} from "./plugins/workflows/src/inspector"
+ import {words} from "./plugins/workflows/src/copy"
+ export const view=locale=>({t:k=>words[k]?.[locale==="en"?1:0]??k})
+ export const canvas=(steps,actions,{t},opts)=>renderToStaticMarkup(<Canvas {...{steps,actions,t,...opts}}/>)
+ export const formatValue=(value,steps,actions,{t})=>renderToStaticMarkup(<Value {...{value,steps,actions,t}}/>)
+ export const schemaForm=(schema,input,{t})=>renderToStaticMarkup(<SchemaFields {...{schema,input,t}}/>)
  import {Markdown} from "./packages/plugin-ui/markdown"
  import {Hero,Trends} from "./plugins/nas-dashboard/src/charts"
  import {Services,ServiceIcon,Cloud,Banner} from "./plugins/nas-dashboard/src/services"
@@ -32,7 +39,7 @@ const {
       name: "node-dependencies",
       setup(builder) {
         builder.onResolve(
-          { filter: /^(react|lucide-react|radix-ui|clsx|class-variance-authority|tailwind-merge)/ },
+          { filter: /^(@tanstack|react|lucide-react|radix-ui|clsx|class-variance-authority|tailwind-merge)/ },
           ({ path }) => ({ path: import.meta.resolve(path), external: true }),
         );
       },
@@ -46,6 +53,10 @@ const {
   define: { "process.env.NODE_ENV": '"production"' },
 });
 export const {
+  canvas,
+  formatValue,
+  schemaForm,
+  view,
   markdown,
   snapshotMarkup,
   heroView,
