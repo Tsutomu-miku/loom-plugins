@@ -20,13 +20,14 @@
     "check:styles": "node scripts/check-ui-css.mjs",
     "create:plugin": "node scripts/create-plugin.mjs",
     "check:sdk": "node scripts/check-sdk.mjs",
-    "format:check": "prettier --check \"packages/plugin-ui/**/*.{ts,tsx,css,mjs}\" \"plugins/*/src/**/*.{ts,tsx,css}\" scripts/{build,create-plugin,check-sdk,check-template,check-anime,check-core,core-fixtures,check-ops,ops-fixtures,render-components}.mjs",
-    "test:browser": "node scripts/check-template.mjs && node scripts/check-anime.mjs && node scripts/check-core.mjs && node scripts/check-core.mjs --ops"
+    "format:check": "prettier --check \"packages/plugin-ui/**/*.{ts,tsx,css,mjs}\" \"plugins/*/src/**/*.{ts,tsx,css}\" scripts/{build,create-plugin,check-sdk,check-template,check-anime,check-core,check-remaining,core-fixtures,check-ops,ops-fixtures,render-components}.mjs",
+    "test:browser": "node scripts/check-template.mjs && node scripts/check-anime.mjs && node scripts/check-core.mjs && node scripts/check-core.mjs --ops && node scripts/check-core.mjs --remaining"
   },
   "devDependencies": {
     "@larksuiteoapi/node-sdk": "1.79.0",
     "@tailwindcss/cli": "^4.3.5",
     "@tanstack/react-query": "^5.109.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "class-variance-authority": "^0.7.1",

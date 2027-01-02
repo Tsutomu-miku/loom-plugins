@@ -1,0 +1,69 @@
+.lm-card,
+.lm-row-main,
+form,
+details,
+.lm-actions {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lm-actions {
+  flex-wrap: wrap;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+summary {
+  cursor: pointer;
+}
+.lm-row-main strong {
+  display: block;
+}
+.lm-row,
+.lm-card-head {
+  flex-wrap: wrap;
+}
+.lm-row-main {
+  flex: 1 1 180px;
+}
+.lm-field input,
+.lm-field button {
+  width: 100%;
+  min-width: 0;
+}
+.lm-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 767px) {
+  .lm-row > .lm-actions {
+    width: 100%;
+  }
+  .lm-actions button {
+    min-height: 40px;
+  }
+}
+.channel .lm-actions {
+  flex: 1 1 320px;
+}
+.pair-code {
+  font: var(--text-page-title) var(--font-mono);
+  letter-spacing: 0.2em;
+}
+canvas {
+  margin: auto;
+  max-width: 100%;
+  height: auto;
+}
+.lm-tabs {
+  flex-wrap: wrap;
+}

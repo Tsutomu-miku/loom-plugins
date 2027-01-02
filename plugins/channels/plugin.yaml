@@ -1,14 +1,15 @@
 api_version: hub-plugin/v1
 id: channels
 name: 通信渠道
-version: 1.3.0
+version: 1.4.0
 description: 统一管理微信 iLink、QQ、飞书与 Webhook 的收发渠道。
 tags: [channels]
 host:
   entry: ./host.mjs
 ui:
   mode: module
-  dir: ui
+  dir: dist
+  styles: [style.css]
   entry: entry.js
   slots:
     - slot: sidebar.nav
