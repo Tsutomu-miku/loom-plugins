@@ -1,7 +1,7 @@
 api_version: hub-plugin/v1
 id: connectors
 name: 外部连接器
-version: 0.5.1
+version: 0.6.0
 description: 接入自托管服务，将实时摘要和常用操作提供给看板与 Loom Bot。
 tags: [nas, ops, integrations]
 skills: [skills/connectors-api-guide.md]
@@ -9,7 +9,8 @@ host:
   entry: ./host.mjs
 ui:
   mode: module
-  dir: ui
+  dir: dist
+  styles: [style.css]
   entry: entry.js
   slots:
     - { slot: sidebar.nav, id: connectors.nav, label: 外部连接器, group: 工具与集成, route: /p/connectors, icon: Plug, order: 30 }

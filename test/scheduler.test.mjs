@@ -3,7 +3,7 @@ import test from "node:test";
 import { setImmediate as wait } from "node:timers/promises";
 import { createScheduler, apply } from "../src/scheduler/host.mjs";
 import { occurrences } from "../src/scheduler/cron.mjs";
-import { canAutoRefresh, describeSchedule } from "../plugins/scheduler/ui/entry.js";
+import { canAutoRefresh, describeSchedule } from "../plugins/scheduler/src/schedule.ts";
 
 const initial = Date.parse("2026-12-01T00:00:15Z");
 const runId = "run_01234567-0123-0123-0123-0123456789ab";
