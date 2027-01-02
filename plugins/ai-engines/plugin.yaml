@@ -1,13 +1,14 @@
 api_version: hub-plugin/v1
 id: ai-engines
 name: AI 引擎
-version: 0.2.6
+version: 0.3.0
 description: 管理本机默认 AI 工具并发现模型与推理档位。
 tags: [ai]
 host: { entry: ./host.mjs }
 ui:
   mode: module
-  dir: ui
+  dir: dist
+  styles: [style.css]
   entry: entry.js
   slots:
     - { slot: sidebar.nav, id: ai-engines.nav, label: AI 引擎, group: AI 协作, route: /p/ai-engines, icon: Cpu, order: 35 }

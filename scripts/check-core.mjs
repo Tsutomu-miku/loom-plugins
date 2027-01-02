@@ -8,16 +8,20 @@ import { parse } from "yaml";
 import { fixtures } from "./core-fixtures.mjs";
 import { fixtures as opsFixtures } from "./ops-fixtures.mjs";
 import { exercise } from "./check-ops.mjs";
+import { fixtures as moreFixtures, exerciseRemaining } from "./check-remaining.mjs";
+const remaining = process.argv.includes("--remaining");
 const operations = process.argv.includes("--ops");
-const loom = resolve(process.argv.slice(2).find((arg) => arg !== "--ops") || "../loom");
+const loom = resolve(process.argv.slice(2).find((arg) => !arg.startsWith("--")) || "../loom");
 const { chromium } = createRequire(join(loom, "package.json"))("playwright");
 const browser = await chromium.launch({
   executablePath: process.env.LOCAL_CHROMIUM,
   args: ["--disable-gpu", "--no-proxy-server"],
 });
-const ids = operations
-  ? ["scheduler", "workflows", "connectors", "reverse-proxy", "host-ops"]
-  : ["nas-dashboard", "docker-manager", "loom-bot", "memory", "notification-center"];
+const ids = remaining
+  ? Object.keys(moreFixtures())
+  : operations
+    ? ["scheduler", "workflows", "connectors", "reverse-proxy", "host-ops"]
+    : ["nas-dashboard", "docker-manager", "loom-bot", "memory", "notification-center"];
 const manifest = {
   profile: { name: "studio", title: "Studio" },
   revision: "demo",
@@ -50,7 +54,7 @@ async function check(id, width, colorScheme, remote = false, english = false) {
     colorScheme,
     reducedMotion: width === 390 ? "reduce" : "no-preference",
   });
-  const data = operations ? opsFixtures() : fixtures(),
+  const data = remaining ? moreFixtures() : operations ? opsFixtures() : fixtures(),
     errors = [],
     calls = [],
     writes = [],
@@ -140,6 +144,11 @@ async function check(id, width, colorScheme, remote = false, english = false) {
   const mount = page.locator('#content .plugin-mount[data-loom-plugin="' + id + '"]');
   const button = (name) => mount.getByRole("button", { name, exact: true }).first();
   const ready = {
+    "ai-engines": ".ae-engine",
+    subscriptions: ".bill",
+    "mail-source": ".mail-message",
+    channels: ".channel",
+    "hyperos-backup": ".hv-group",
     scheduler: ".scheduler-job",
     workflows: ".wf-card",
     connectors: ".con-card",
@@ -207,6 +216,7 @@ async function check(id, width, colorScheme, remote = false, english = false) {
         path: join(process.env.LOOM_SHOTS, id + "-" + width + "-" + colorScheme + ".png"),
       });
     if (!english && !remote) {
+      if (remaining) await exerciseRemaining({ id, button, mount, page, writes, checkWidth });
       if (operations) await exercise({ id, page, mount, width, button, writes, checkWidth, colorScheme });
       if (id === "nas-dashboard") {
         const chart = mount.locator(".nas-chart-surface").first();
@@ -371,7 +381,7 @@ try {
     for (const theme of ["dark", "light"])
       for (const id of ids) if (!process.env.ONLY || process.env.ONLY === id) await check(id, width, theme);
   if (!process.env.ONLY) {
-    if (!operations) await check("loom-bot", 1440, "light", false, true);
+    if (!operations && !remaining) await check("loom-bot", 1440, "light", false, true);
     for (const id of ids) await check(id, 1440, "dark", true);
   }
 } finally {

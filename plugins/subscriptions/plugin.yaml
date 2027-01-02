@@ -1,7 +1,7 @@
 api_version: "hub-plugin/v1"
 id: "subscriptions"
 name: "个人订阅账单"
-version: "0.1.2"
+version: 0.2.0
 description: "基于微内核隔离 KV 与 L2 UI 插件实现的轻量个人订阅与续费统计插件（非 NAS 场景示范）。"
 tags: ["personal", "finance", "subscriptions"]
 
@@ -25,7 +25,8 @@ host:
 
 ui:
   mode: "module"
-  dir: "./ui"
+  dir: dist
+  styles: [style.css]
   entry: "entry.js"
   slots:
     - slot: "sidebar.nav"
