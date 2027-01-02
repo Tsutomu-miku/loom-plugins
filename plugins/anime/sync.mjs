@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { ensure, idOK, label } from "./mikan.mjs";
 
-import { deliveryService, sameGroups } from "./delivery.mjs";
+import { deliveryService, feedLanguage, sameGroups } from "./delivery.mjs";
 
 // Bulk sync is preview-first. Recompute against both sources on confirmation;
 // a retry after partial success proposes only the remaining operations.
@@ -71,6 +71,7 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
         }
         const group = matches[0].id;
         if (!r.groups.includes(group)) r.groups.push(group);
+        if (Object.hasOwn(r.languages, group) && r.languages[group] !== row.language) r.unknown = true;
         r.languages[group] = row.language;
       }
     }
@@ -83,12 +84,17 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
     return remote;
   }
   const delivery = deliveryService({ ctx, store, net, readRemote });
-  async function mikan({ direction = "pull", revision } = {}) {
+  async function mikan({ direction = "pull", revision, ids } = {}) {
     return exclusive(async () => {
-      ensure(["pull", "push", "both"].includes(direction), "请选择同步方向");
+      ensure(["pull", "push", "both", "chs"].includes(direction), "请选择同步方向");
+      const simplify = direction === "chs";
+      ensure(ids === undefined || simplify, "仅简中修正支持选择番剧");
       const blocked = new Set(store.blocked().map((x) => x.id));
-      const scope =
-        direction === "push" ? new Set([...blocked, ...store.subs().map((s) => s.id)]) : undefined;
+      const scope = simplify
+        ? new Set(store.subs().map((s) => s.id))
+        : direction === "push"
+          ? new Set([...blocked, ...store.subs().map((s) => s.id)])
+          : undefined;
       const remote = await readRemote(undefined, { scope, preview: !revision }),
         changes = [],
         conflicts = [];
@@ -96,6 +102,18 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
         const local = store.sub(r.id);
         if (r.unknown) {
           conflicts.push({ ...r, reason: "字幕组无法唯一匹配" });
+          continue;
+        }
+        if (simplify) {
+          if (!local || blocked.has(r.id)) continue;
+          const wanted = delivery.target(local);
+          if (!wanted.length || !sameGroups(wanted, r.groups)) {
+            conflicts.push({ ...r, reason: "请先核对两端字幕组" });
+            continue;
+          }
+          const groups = r.groups.filter((g) => r.languages[g] === "ALL");
+          if (groups.length)
+            changes.push({ ...r, groups, op: "chs", previous: r.groups, source: local.source });
           continue;
         }
         if (blocked.has(r.id)) {
@@ -121,7 +139,7 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
             );
         }
       }
-      if (direction !== "pull")
+      if (!simplify && direction !== "pull")
         for (const s of store.subs())
           if (!remote.has(s.id)) {
             const groups = delivery.target(s);
@@ -151,21 +169,50 @@ export function syncService({ ctx, store, net, info, search, subscribe, waitForD
         return { changes, conflicts, revision: hash, direction };
       }
       ensure(hash === revision, "清单已变化，请重新预览");
-      for (const change of changes) {
+      if (simplify) {
+        ensure(
+          Array.isArray(ids) &&
+            ids.length &&
+            ids.every(idOK) &&
+            new Set(ids).size === ids.length &&
+            ids.every((id) => changes.some((c) => c.id === id)),
+          "请从预览中选择要改为简中的番剧",
+        );
+      }
+      const selected = simplify ? changes.filter((c) => ids.includes(c.id)) : changes;
+      const written = new Set();
+      for (const change of selected) {
         const { id, groups, op } = change;
         if (op === "import") {
           await subscribe({ id, groups, wait: store.sub(id)?.wait }, "pull");
           store.follow({ ...store.sub(id), source: "蜜柑", languages: change.languages });
-        } else {
-          if (op === "remove" || op === "replace") await net.write(id, null, false);
-          if (op === "remove") store.set("remove:" + id, null);
-          if (op !== "remove") {
-            for (const g of groups) await net.write(id, g, true, change.languages?.[g]);
-            delivery.confirmed(store.sub(id), groups);
-          }
+          continue;
+        }
+        // SubscribeBangumi updates language in place. Never unsubscribe for a language change.
+        if (op === "remove" || op === "replace") await net.write(id, null, false);
+        if (op === "remove") store.set("remove:" + id, null);
+        else {
+          for (const g of groups) await net.write(id, g, true, feedLanguage(change, g));
+          written.add(id);
         }
       }
-      return { applied: changes.length, conflicts };
+      // One paginated read for the batch, including the retained groups on a language edit.
+      if (written.size) {
+        const after = await readRemote(undefined, { scope: written, preview: true });
+        for (const change of selected) {
+          if (!written.has(change.id)) continue;
+          const row = after.get(change.id);
+          ensure(
+            row &&
+              !row.unknown &&
+              sameGroups(simplify ? change.previous : change.groups, row.groups) &&
+              change.groups.every((g) => row.languages[g] === feedLanguage(change, g)),
+            "蜜柑未确认订阅或语言，请重新预览",
+          );
+          delivery.confirmed({ ...store.sub(change.id), languages: row.languages }, row.groups);
+        }
+      }
+      return { applied: selected.length, conflicts };
     });
   }
   async function account({ op, ...input }) {

@@ -71,12 +71,17 @@ function fixture(t) {
       model.writes.push([p, payload]);
       if (model.echo && p === "/Home/UnsubscribeBangumi")
         model.items = model.items.filter((x) => x.bangumiId !== payload.BangumiID);
-      if (model.echo && p === "/Home/SubscribeBangumi")
+      if (model.echo && p === "/Home/SubscribeBangumi") {
+        model.items = model.items.filter(
+          (x) => x.bangumiId !== payload.BangumiID || x.subtitleGroupId !== payload.SubtitleGroupID,
+        );
         model.items.push({
+          language: model.forcedLanguage ?? ["ALL", "CHS", "CHT"][payload.Language ?? 0],
           bangumiId: payload.BangumiID,
           subtitleGroupId: payload.SubtitleGroupID,
           bangumiTitle: "番剧",
         });
+      }
       if (model.lost) throw Error("no response");
       return Response.json({ success: true });
     }
@@ -169,8 +174,12 @@ test("form CSRF, encrypted-store boundary, revision conflicts, imports, write-ba
   model.items = [];
   const push = await l.sync.mikan({ direction: "both" });
   assert.deepEqual(model.writes, []);
+  model.echo = true;
   await l.sync.mikan(push);
-  assert.deepEqual(model.writes[0], ["/Home/SubscribeBangumi", { BangumiID: 22, SubtitleGroupID: 1 }]);
+  assert.deepEqual(model.writes[0], [
+    "/Home/SubscribeBangumi",
+    { BangumiID: 22, SubtitleGroupID: 1, Language: 1 },
+  ]);
   model.items = [{ bangumiId: 22, bangumiTitle: "番剧", subtitleGroupId: 2 }];
   assert.equal((await l.sync.mikan({ direction: "both" })).conflicts.length, 1);
   l.unsubscribe({ id: 22 });
@@ -295,7 +304,9 @@ test("automatic push selects one group, verifies RSS membership and never replay
   assert.equal(sub.delivery.state, "verified");
   assert.deepEqual(sub.groups, []);
   assert.deepEqual(sub.delivery.groups, [2]);
-  assert.deepEqual(model.writes, [["/Home/SubscribeBangumi", { BangumiID: 22, SubtitleGroupID: 2 }]]);
+  assert.deepEqual(model.writes, [
+    ["/Home/SubscribeBangumi", { BangumiID: 22, SubtitleGroupID: 2, Language: 1 }],
+  ]);
   await l.subscribe({ id: 22 });
   await l.tick();
   for (const direction of ["push", "pull", "both"])
@@ -603,4 +614,67 @@ test("bulk previews scope push, reuse catalog matches, limit cold fanout and rec
     cold.changes.map((x) => x.id),
     [2, 3, 4, 5, 6, 7, 8, 9],
   );
+});
+
+test("Mikan simplified-only correction is opt-in, scoped and updates ALL in place", async (t) => {
+  const { l, model } = await connected(t);
+  await l.subscribe({ id: 22, groups: [1, 2] });
+  assert.deepEqual(
+    model.writes.map(([, p]) => p.Language),
+    [1, 1],
+  );
+  model.items[0].language = "ALL";
+  model.items[1].language = "CHT";
+  model.items.push({ bangumiId: 99, subtitleGroupId: 1, language: "ALL" });
+  model.writes = [];
+  const preview = await l.sync.mikan({ direction: "chs" });
+  assert.deepEqual(
+    preview.changes.map((c) => [c.op, c.id, c.groups]),
+    [["chs", 22, [1]]],
+  );
+  for (const ids of [undefined, [], [99], [22, 22]])
+    await assert.rejects(l.sync.mikan({ ...preview, ids }), /选择/);
+  model.items[0].language = "CHT";
+  await assert.rejects(l.sync.mikan({ ...preview, ids: [22] }), /变化/);
+  model.items[0].language = "ALL";
+  assert.equal(model.writes.length, 0);
+  assert.equal((await l.sync.mikan({ ...preview, ids: [22] })).applied, 1);
+  assert.deepEqual(model.writes, [
+    ["/Home/SubscribeBangumi", { BangumiID: 22, SubtitleGroupID: 1, Language: 1 }],
+  ]);
+  assert.deepEqual(
+    model.items.map((x) => x.language),
+    ["CHT", "ALL", "CHS"],
+  );
+  assert.deepEqual((await l.sync.mikan({ direction: "chs" })).changes, []);
+  assert.deepEqual((await l.sync.mikan({ direction: "push" })).changes, []);
+});
+
+test("same group is insufficient when Mikan ignores the language", async (t) => {
+  const { l, model } = await connected(t, { forcedLanguage: "ALL" });
+  const saved = await l.subscribe({ id: 22, groups: [1] });
+  assert.equal(saved.delivery.state, "conflict");
+  assert.match(saved.delivery.message, /语言/);
+  const diff = await l.sync.mikan({ direction: "chs" });
+  await assert.rejects(l.sync.mikan({ ...diff, ids: [22] }), /未确认/);
+  assert.equal(model.writes.length, 2);
+  model.items[0].subtitleGroupId = 2;
+  const drift = await l.sync.mikan({ direction: "chs" });
+  assert.equal(drift.changes.length, 0);
+  assert.equal(drift.conflicts.length, 1);
+});
+
+test("bulk restore converts API language strings to the numeric Mikan form", async (t) => {
+  for (const [language, expected] of [
+    ["ALL", 1],
+    ["CHS", 1],
+    ["CHT", 2],
+  ]) {
+    const { l, model } = await connected(t);
+    model.items = [{ bangumiId: 22, subtitleGroupId: 1, language }];
+    await l.sync.mikan(await l.sync.mikan());
+    model.items = [];
+    await l.sync.mikan(await l.sync.mikan({ direction: "push" }));
+    assert.equal(model.writes[0][1].Language, expected);
+  }
 });

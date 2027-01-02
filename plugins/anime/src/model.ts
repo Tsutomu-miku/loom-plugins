@@ -83,7 +83,13 @@ export type Preview = { matches: Show[]; unchecked: number };
 export type Diff = {
   direction: string;
   revision: string;
-  changes: { op: "add" | "remove" | "replace" | "import"; title: string; groupNames?: string[] }[];
+  changes: {
+    id: number;
+    op: "chs" | "add" | "remove" | "replace" | "import";
+    source?: string;
+    title: string;
+    groupNames?: string[];
+  }[];
   conflicts: { title: string; reason: string }[];
 };
 export const now = new Date(Date.now() + 28800000);

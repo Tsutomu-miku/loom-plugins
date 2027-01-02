@@ -9,6 +9,7 @@ import {
   Tv,
   RefreshCw,
   User,
+  Languages,
   ArrowDownToLine,
   ArrowUpFromLine,
 } from "lucide-react";
@@ -171,6 +172,79 @@ export function Rules() {
   );
 }
 type Collection = { items: { id: number; type: number; name: string }[] };
+function LanguageReview({ diff, close }: { diff: Diff; close: () => void }) {
+  const { run, busy, confirmAction } = useAnime();
+  const [ids, select] = useState<number[]>([]);
+  const applying = busy("apply");
+  const all = ids.length === diff.changes.length;
+  const bangumi = diff.changes.filter((c) => c.source === "Bangumi");
+  const others = diff.changes.filter((c) => c.source !== "Bangumi");
+  function apply() {
+    confirmAction({
+      title: "将 " + ids.length + " 部改为简中订阅？",
+      description: "只修改蜜柑的语言筛选，保留原字幕组。仅有繁中的发布可能收不到。已提交的下载不受影响。",
+      accept: async () => {
+        if (
+          await run(
+            "apply",
+            "sync_mikan",
+            { direction: "chs", revision: diff.revision, ids },
+            "蜜柑已确认简中订阅",
+          )
+        )
+          close();
+      },
+    });
+  }
+  return (
+    <>
+      <p>
+        仅列出两端字幕组一致、蜜柑未限制语言的在追番剧。改为简中后，只有繁中的发布可能收不到。不会修改其他订阅或清理已下载文件。
+      </p>
+      {diff.changes.length ? (
+        <>
+          <div className="an-controls">
+            {bangumi.length > 0 && (
+              <Button disabled={applying} onClick={() => select(bangumi.map((c) => c.id))}>
+                仅选 Bangumi {bangumi.length} 部
+              </Button>
+            )}
+            <Button disabled={applying} onClick={() => select(all ? [] : diff.changes.map((c) => c.id))}>
+              {all ? "清空选择" : "全选"} {diff.changes.length} 部
+            </Button>
+            <Button variant="primary" disabled={!ids.length} busy={applying} onClick={apply}>
+              改为简中 {ids.length} 部
+            </Button>
+          </div>
+          {[...bangumi, ...others].map((c) => (
+            <Setting
+              key={c.id}
+              title={c.title}
+              hint={[c.source, c.groupNames?.join("、")].filter(Boolean).join(" · ")}
+            >
+              <Switch
+                aria-label={"选择 " + c.title}
+                disabled={applying}
+                checked={ids.includes(c.id)}
+                onCheckedChange={(checked) =>
+                  select((prev) => (checked ? [...prev, c.id] : prev.filter((id) => id !== c.id)))
+                }
+              />
+            </Setting>
+          ))}
+        </>
+      ) : (
+        <p>没有可改为简中的订阅</p>
+      )}
+      {diff.conflicts.map((x, i) => (
+        <p key={i}>
+          跳过 {x.title} · {x.reason}
+        </p>
+      ))}
+    </>
+  );
+}
+
 export function Accounts() {
   const { sdk, status, confirmAction, run, busy } = useAnime();
   const [direction, set] = useState(""),
@@ -206,21 +280,29 @@ export function Accounts() {
       >
         <p>
           {mi
-            ? "登录后新增追番会自动写入蜜柑。跨组择优等选定中文字幕组后写入一个组，MP 读取该组的 RSS。换组与确认退订将同步蜜柑。仅加密保存会话及 RSS 令牌。"
+            ? "登录后新增追番会自动写入蜜柑。新订阅和换组默认只订简中。MP 读取蜜柑 RSS，仍可能收到多个清晰度的版本。已有订阅可单独核对。"
             : "绑定后可对照「在看」「想看」，逐部导入。收藏写回可在已追番剧详情中选择。"}
         </p>
         {on ? (
           <>
             {mi ? (
               <div className="an-controls">
-                {["pull", "push", "both"].map((key, i) => (
+                {["pull", "push", "both", "chs"].map((key, i) => (
                   <Button
                     key={key}
                     busy={direction === key && sync.isFetching}
                     onClick={() => (direction === key ? void sync.refetch() : set(key))}
                   >
-                    {i === 0 ? <ArrowDownToLine /> : i === 1 ? <ArrowUpFromLine /> : <RefreshCw />}
-                    {["从蜜柑导入", "写入蜜柑", "双向合并"][i]}
+                    {i === 0 ? (
+                      <ArrowDownToLine />
+                    ) : i === 1 ? (
+                      <ArrowUpFromLine />
+                    ) : i === 2 ? (
+                      <RefreshCw />
+                    ) : (
+                      <Languages />
+                    )}
+                    {["从蜜柑导入", "写入蜜柑", "双向合并", "核对简中订阅"][i]}
                   </Button>
                 ))}
               </div>
@@ -294,14 +376,20 @@ export function Accounts() {
             <Button onClick={() => set("")}>取消核对</Button>
           ) : sync.error ? (
             <Failure query={sync} />
+          ) : diff && direction === "chs" ? (
+            <LanguageReview key={diff.revision} diff={diff} close={() => set("")} />
           ) : diff ? (
             <>
               {diff.changes.map((x, i) => (
                 <p key={i}>
                   {
-                    { remove: "蜜柑退订", add: "写入蜜柑", import: "导入本地", replace: "替换蜜柑字幕组" }[
-                      x.op
-                    ]
+                    {
+                      chs: "改为简中",
+                      remove: "蜜柑退订",
+                      add: "写入蜜柑",
+                      import: "导入本地",
+                      replace: "替换蜜柑字幕组",
+                    }[x.op]
                   }{" "}
                   · {x.title} · {x.groupNames?.join("、") || "跨组"}
                 </p>
