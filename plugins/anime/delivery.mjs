@@ -5,6 +5,9 @@ import { idOK, ensure } from "./mikan.mjs";
 
 export const sameGroups = (a, b) => [...a].sort().join() === [...b].sort().join();
 
+// Preserve an explicit traditional-only import. Never publish a new ALL feed.
+export const feedLanguage = (sub, group) => (sub.languages?.[group] === "CHT" ? "CHT" : "CHS");
+
 export function deliveryService({ ctx, store, net, readRemote }) {
   const auth = () => ctx.kv.get("mikan");
   function binding() {
@@ -85,10 +88,15 @@ export function deliveryService({ ctx, store, net, readRemote }) {
     const read = async () => (await readRemote(id)).get(id);
     const matches = (row) => row && !row.unknown && sameGroups(row.groups, groups);
     const conflict = () => save(sub, "conflict", "蜜柑已有不同字幕组，请核对同步差异", groups);
+    const verify = (row) => {
+      if (!groups.every((g) => row.languages[g] === feedLanguage(sub, g)))
+        return save(sub, "conflict", "蜜柑订阅语言不符，请在账号与同步核对简中订阅", groups);
+      return confirmed({ ...sub, languages: row.languages }, groups);
+    };
     let sent = sub.delivery?.state === "checking";
     try {
       let row = await read();
-      if (matches(row)) return confirmed(sub, groups);
+      if (matches(row)) return verify(row);
       if (row) {
         if (!previous || row.unknown || !sameGroups(previous, row.groups)) return conflict();
         ensure(bound(id));
@@ -98,7 +106,7 @@ export function deliveryService({ ctx, store, net, readRemote }) {
           await net.write(id, null, false);
           row = await read();
         }
-        if (matches(row)) return confirmed(sub, groups);
+        if (matches(row)) return verify(row);
         if (row && (row.unknown || !sameGroups(previous, row.groups))) return conflict();
         if (row) return save(sub, "checking", "旧组退订待核实", groups, { previous, removing: true });
         sent = false;
@@ -107,9 +115,9 @@ export function deliveryService({ ctx, store, net, readRemote }) {
         ensure(bound(id));
         save(sub, "checking", "蜜柑写入待核实", groups);
         sent = true;
-        for (const group of groups) await net.write(id, group, true);
+        for (const group of groups) await net.write(id, group, true, feedLanguage(sub, group));
         row = await read();
-        if (matches(row)) return confirmed(sub, groups);
+        if (matches(row)) return verify(row);
         if (row) return conflict();
       }
     } catch {

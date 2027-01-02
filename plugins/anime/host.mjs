@@ -50,7 +50,11 @@ export function apply(ctx) {
     [
       "sync_mikan",
       "蜜柑同步，默认预览，确认差异后传 revision 执行",
-      { direction: { type: "string", enum: ["pull", "push", "both"] }, revision: str },
+      {
+        direction: { type: "string", enum: ["pull", "push", "both", "chs"] },
+        revision: str,
+        ids: { type: "array", items: id, uniqueItems: true, minItems: 1 },
+      },
       [],
       (l, x) => l.sync.mikan(x),
       "write",

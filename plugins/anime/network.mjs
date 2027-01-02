@@ -131,12 +131,18 @@ export function network(ctx, signal, request = fetch) {
     kv.set("mikan", auth);
     return response;
   }
-  async function write(id, group, subscribe, language) {
+  // Mikan's web form takes numeric values. The subscription API returns strings.
+  async function write(id, group, subscribe, language = "CHS") {
+    if (subscribe) ensure(idOK(group) && ["CHS", "CHT"].includes(language), "请核对字幕组和订阅语言");
     const { token } = await privateMikan("/Home/AntiforgeryToken");
     ensure(token);
     const result = await privateMikan("/Home/" + (subscribe ? "SubscribeBangumi" : "UnsubscribeBangumi"), {
       token,
-      payload: { BangumiID: id, SubtitleGroupID: group ?? null, Language: language ?? undefined },
+      payload: {
+        BangumiID: id,
+        SubtitleGroupID: group ?? null,
+        Language: subscribe ? (language === "CHT" ? 2 : 1) : undefined,
+      },
     });
     ensure(result.success === true, "蜜柑未确认操作，请重新预览");
   }

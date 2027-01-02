@@ -33,6 +33,7 @@ try {
       covers = 0,
       attempts = 0;
     const slow = Promise.withResolvers();
+    const corrections = [];
     const item = {
       id: 23,
       title: "示例新番",
@@ -100,6 +101,23 @@ try {
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
             "base64",
           ),
+        });
+      }
+      if (p === "/sync_mikan" && r.request().postDataJSON().direction === "chs") {
+        const input = r.request().postDataJSON();
+        if (input.revision) corrections.push(input);
+        return r.fulfill({
+          json: {
+            revision: "preview",
+            changes: [23, 24].map((id) => ({
+              op: "chs",
+              id,
+              source: id === 23 ? "Bangumi" : "蜜柑",
+              title: "示例" + id,
+              groupNames: ["字幕组"],
+            })),
+            conflicts: [],
+          },
         });
       }
       if (p === "/subscribe") {
@@ -199,6 +217,18 @@ try {
     slow.resolve();
     await page.waitForResponse("**/subscribe");
     assert.equal(await page.locator("#bind input").inputValue(), "draft");
+    await page.getByText("核对简中订阅").click();
+    await page.getByText("改为简中 0 部").waitFor();
+    assert(await page.getByText("改为简中 0 部").isDisabled());
+    await page.getByRole("switch", { name: "选择 示例23" }).click();
+    await page.getByText("全选 2 部").click();
+    await page.getByText("仅选 Bangumi 1 部").click();
+    await page.getByText("改为简中 1 部").click();
+    await page.getByRole("alertdialog").waitFor();
+    assert.equal(corrections.length, 0);
+    await page.getByRole("button", { name: "确认", exact: true }).click();
+    await page.getByText("改为简中 1 部").waitFor({ state: "detached" });
+    assert.deepEqual(corrections, [{ direction: "chs", revision: "preview", ids: [23] }]);
     assert.equal(writes, 1);
     await tab(1);
     await page.locator(".an-menu button").first().click();
